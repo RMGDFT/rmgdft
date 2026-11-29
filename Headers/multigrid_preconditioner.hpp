@@ -86,7 +86,6 @@ template <typename LowT> class MultigridPreconditioner {
             cur_nx = (cur_nx + 1) / 2;
             cur_ny = (cur_ny + 1) / 2;
             cur_nz = (cur_nz + 1) / 2;
-printf("PPPP  %d  %d  %d\n",cur_nx, cur_ny, cur_nz);
         }
 
         levels_.at(0).lambda_min = static_cast<float>(fine_lambda_min);
