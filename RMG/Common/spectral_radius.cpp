@@ -147,16 +147,15 @@ template <typename OrbitalType> double spectral_radius_coarse (Kpoint<OrbitalTyp
         sum = 1.0 / sqrt(sum);
         for(int i=0;i < u.pbasis;i++) psi0[i] *= sum;
     }
-    //printf("EEEE  %14.8f\n",eig);
     return eig;
 }
 
 
 double coarse_lambda_max(int level)
 {
-    return 1.08*ct.cradius * std::pow(4.0, level);
+    return 1.05*ct.cradius / 4.0;
 }
 double coarse_lambda_min(int level)
 {
-    return 0.08*1.08*ct.cradius * std::pow(4.0, level);
+    return 0.08*1.05*ct.cradius / 4.0;
 }

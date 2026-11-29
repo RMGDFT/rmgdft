@@ -86,6 +86,7 @@ template <typename LowT> class MultigridPreconditioner {
             cur_nx = (cur_nx + 1) / 2;
             cur_ny = (cur_ny + 1) / 2;
             cur_nz = (cur_nz + 1) / 2;
+printf("PPPP  %d  %d  %d\n",cur_nx, cur_ny, cur_nz);
         }
 
         levels_.at(0).lambda_min = static_cast<float>(fine_lambda_min);
@@ -139,8 +140,6 @@ template <typename LowT> class MultigridPreconditioner {
     MultigridPreconditioner &
     operator=(const MultigridPreconditioner &) = delete;
 
-    // Fast k-point stencil update reusing initial fine_lambda_min,
-    // fine_lambda_max, and helmholtz_shift
     void update_stencils(
         const std::vector<StencilTap<std::complex<double>>> &fine_taps_8th,
         const std::vector<std::vector<StencilTap<std::complex<double>>>>
@@ -150,19 +149,24 @@ template <typename LowT> class MultigridPreconditioner {
 
         fine_stencil_ = make_custom_stencil<WeightT, 4, 104>(fine_taps_8th);
 
+        constexpr int N_SAMPLE = 16;
+        constexpr double TWO_PI_OVER_N =
+            2.0 * 3.14159265358979323846 / static_cast<double>(N_SAMPLE);
+
         for (int l = 1; l < num_levels_; ++l) {
             size_t ul = static_cast<size_t>(l);
             size_t idx = ul - 1;
+
+            double level_shift = helmholtz_shift_ * std::pow(4.0, l - 1);
 
             std::vector<StencilTap<std::complex<double>>> helm_taps =
                 coarse_taps_2nd_per_level.at(idx);
             bool found_center = false;
             double off_diag_abs_sum = 0.0;
             double diag_real = 0.0;
-
             for (auto &tap : helm_taps) {
                 if (tap.dx == 0 && tap.dy == 0 && tap.dz == 0) {
-                    tap.weight += std::complex<double>(helmholtz_shift_, 0.0);
+                    tap.weight += std::complex<double>(level_shift, 0.0);
                     diag_real += tap.weight.real();
                     found_center = true;
                 } else {
@@ -173,26 +177,50 @@ template <typename LowT> class MultigridPreconditioner {
                 helm_taps.insert(
                     helm_taps.begin(),
                     StencilTap<std::complex<double>>{
-                        0, 0, 0, std::complex<double>(helmholtz_shift_, 0.0)});
-                diag_real += helmholtz_shift_;
+                        0, 0, 0, std::complex<double>(level_shift, 0.0)});
+                diag_real += level_shift;
             }
 
             coarse_stencils_.at(idx) =
                 make_custom_stencil<WeightT, 1, 20>(helm_taps);
 
-            //double gershgorin_max =
-            //    1.05 * std::max(1e-6, diag_real + off_diag_abs_sum);
-            //printf("DDDD  %d  %f  %f\n",l,coarse_lambda_max(l+1), gershgorin_max);
-            double gershgorin_max = coarse_lambda_max(l+1);
-#if 0
-     // This doesn't work as well as the simple update below
-            double gershgorin_min =
-                (l == num_levels_ - 1)
-                    ? std::max(1e-6, helmholtz_shift_)
-                    : std::max(helmholtz_shift_, 0.25 * gershgorin_max);
-#endif
-            //double gershgorin_min = 0.08*gershgorin_max;
-            double gershgorin_min = coarse_lambda_min(l+1);
+            // Tight spectral upper bound across all 13 Bravais lattices:
+            // Fourier symbol maximum over [0, 2*pi)^3, capped by Gershgorin bound.
+            double gershgorin_bound = diag_real + off_diag_abs_sum;
+            double fourier_max = 0.0;
+            for (int ix = 0; ix < N_SAMPLE; ++ix) {
+                double tx = ix * TWO_PI_OVER_N;
+                for (int iy = 0; iy < N_SAMPLE; ++iy) {
+                    double ty = iy * TWO_PI_OVER_N;
+                    for (int iz = 0; iz < N_SAMPLE; ++iz) {
+                        double tz = iz * TWO_PI_OVER_N;
+                        double eig_val = 0.0;
+                        for (const auto &tap : helm_taps) {
+                            double phase =
+                                tx * tap.dx + ty * tap.dy + tz * tap.dz;
+                            eig_val += tap.weight.real() * std::cos(phase) -
+                                       tap.weight.imag() * std::sin(phase);
+                        }
+                        if (eig_val > fourier_max) {
+                            fourier_max = eig_val;
+                        }
+                    }
+                }
+            }
+
+            // Single 1.05 safety margin (no double 1.05 multiplication)
+            double spec_max = std::min(gershgorin_bound, 1.02 * fourier_max);
+            double gershgorin_max = 1.05 * std::max(1e-6, spec_max);
+            double gershgorin_min = 0.08 * gershgorin_max;
+
+            if (l == num_levels_ - 1) {
+                // Damped Jacobi on the coarsest grid via degenerate Chebyshev
+                gershgorin_max = std::max(gershgorin_max, 1.25 * diag_real);
+                gershgorin_min = 0.999 * gershgorin_max;
+    // Match RMGDFT CPU's damped Jacobi (omega = 6.0 / 7.0 -> theta = (7.0 / 6.0) * diag_real)
+    gershgorin_max = (7.0 / 6.0) * diag_real;
+    gershgorin_min = 0.999 * gershgorin_max;
+            }
 
             levels_.at(ul).lambda_min = static_cast<float>(gershgorin_min);
             levels_.at(ul).lambda_max = static_cast<float>(gershgorin_max);
@@ -228,7 +256,7 @@ template <typename LowT> class MultigridPreconditioner {
             launch_restrict_3d<LowT, 4, 1>(
                 d_r0, d_rhs_.at(1), my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
-                crse.Gy, crse.Gz, stream);
+                crse.Gy, crse.Gz, periodic, stream);
         }
 
         // 2. Downward sweep across coarse levels 1 .. num_levels_ - 2
@@ -247,19 +275,30 @@ template <typename LowT> class MultigridPreconditioner {
 
             launch_shifted_hamiltonian<LowT, 1, 20>(
                 d_e_.at(ul), d_cheb_Au_, d_zero_vloc_, d_zero_eig_,
-                my_band_states_, fine.Nx, fine.Ny, fine.Nz, fine.Gx, fine.Gy,
-                fine.Gz, st_c, periodic, stream);
+                my_band_states_, fine.Nx, fine.Ny, fine.Nz,
+                fine.Gx, fine.Gy, fine.Gz, st_c, periodic, stream);
+
             compute_residual_vec<LowT, 1>(d_rhs_.at(ul), d_cheb_Au_,
                                           d_res_scratch_, fine, stream);
-
             launch_fill_periodic_halo<LowT, 1>(
                 d_res_scratch_, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, periodic, stream);
             launch_restrict_3d<LowT, 1, 1>(
                 d_res_scratch_, d_rhs_.at(un), my_band_states_, fine.Nx,
                 fine.Ny, fine.Nz, fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny,
-                crse.Nz, crse.Gx, crse.Gy, crse.Gz, stream);
+                crse.Nz, crse.Gx, crse.Gy, crse.Gz, periodic, stream);
+
+            // Scale restricted residual by 4.0f since level `un` uses the fixed 2h_0 stencil (key * 2.0)
+            dim3 threads_c(64, 4, 1);
+            dim3 blocks_c(static_cast<unsigned int>((crse.Nz + 63) / 64),
+                          static_cast<unsigned int>((crse.Ny + 3) / 4),
+                          static_cast<unsigned int>(my_band_states_ * crse.Nx));
+            chebyshev_zero_guess_init_kernel<LowT, 1>
+                <<<blocks_c, threads_c, 0, stream>>>(
+                    d_rhs_.at(un), d_cheb_d_, d_rhs_.at(un), 4.0f,
+                    crse.Nx, crse.Ny, crse.Nz, crse.Gx, crse.Gy, crse.Gz);
         }
+
         // 3. Coarsest Grid Helmholtz Solve (Level num_levels_ - 1)
         {
             size_t ulast = static_cast<size_t>(num_levels_ - 1);
@@ -285,7 +324,7 @@ template <typename LowT> class MultigridPreconditioner {
             launch_prolongate_add_3d<LowT, 1, 1>(
                 d_e_.at(un), d_e_.at(ul), my_band_states_, fine.Nx, fine.Ny,
                 fine.Nz, fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz,
-                crse.Gx, crse.Gy, crse.Gz, stream);
+                crse.Gx, crse.Gy, crse.Gz, periodic, stream);
             chebyshev_smooth_batched<LowT, 1, 20>(
                 d_e_.at(ul), d_cheb_d_, d_cheb_Au_, d_rhs_.at(ul), d_zero_vloc_,
                 d_zero_eig_, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
@@ -307,7 +346,7 @@ template <typename LowT> class MultigridPreconditioner {
             launch_prolongate_add_3d<LowT, 4, 1>(
                 d_e_.at(1), d_e0, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
-                crse.Gy, crse.Gz, stream);
+                crse.Gy, crse.Gz, periodic, stream);
         }
     }
     int num_levels() const { return num_levels_; }

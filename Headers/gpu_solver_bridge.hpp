@@ -7,6 +7,38 @@
 #include <type_traits>
 #include <vector>
 
+inline int compute_safe_coarse_levels(int Nx0, int Ny0, int Nz0,
+                                      int requested_coarse_levels,
+                                      int min_coarse_dim = 6) {
+    int safe_coarse = 0;
+    int nx = Nx0;
+    int ny = Ny0;
+    int nz = Nz0;
+
+    while (safe_coarse < requested_coarse_levels) {
+        // Match RMGDFT CPU: stop coarsening as soon as any dimension becomes odd
+        if ((nx % 2 != 0) || (ny % 2 != 0) || (nz % 2 != 0)) {
+            break;
+        }
+
+        int next_nx = nx / 2;
+        int next_ny = ny / 2;
+        int next_nz = nz / 2;
+
+        if (next_nx < min_coarse_dim || next_ny < min_coarse_dim ||
+            next_nz < min_coarse_dim) {
+            break;
+        }
+
+        nx = next_nx;
+        ny = next_ny;
+        nz = next_nz;
+        ++safe_coarse;
+    }
+
+    return safe_coarse;
+}
+
 struct GpuSubBox3D {
     int x0 = 0, y0 = 0, z0 = 0;
     int nx = 0, ny = 0, nz = 0;
@@ -56,6 +88,7 @@ template <typename Canonical64T> class GpuSolverBridge {
               parent_comm, max_block_states, Nx, Ny, Nz, my_box, mg_num_levels,
               fine_taps_8th.data(), static_cast<int>(fine_taps_8th.size()),
               [&]() {
+                  mg_num_levels = compute_safe_coarse_levels(Nx, Ny, Nz, mg_num_levels, 6);
                   std::vector<const GpuStencilTap *> ptrs;
                   ptrs.reserve(coarse_taps_2nd.size());
                   for (const auto &lvl : coarse_taps_2nd)

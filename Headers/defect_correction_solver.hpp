@@ -259,7 +259,7 @@ void run_single_defect_correction_gpu(
         // Line minimization for lambda on vcycle >= 2 (diis_hist_len >= 3,
         // matches MgEigState.cpp line 82)
         std::vector<RealT> h_lambdas(static_cast<size_t>(my_states),
-                                     static_cast<RealT>(-fg_step));
+                                     static_cast<RealT>(-0.5*fg_step));
         if (diis_hist_len >= 2) {
             // d_r_32 = r_init = eig * u0 - H * u0 (using d_saved_psi,
             // d_vnl_band, and d_r_wave scratch)
