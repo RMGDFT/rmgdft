@@ -207,18 +207,26 @@ template <typename LowT> class MultigridPreconditioner {
                 }
             }
 
-            // Single 1.05 safety margin (no double 1.05 multiplication)
-            double spec_max = std::min(gershgorin_bound, 1.02 * fourier_max);
-            double gershgorin_max = 1.05 * std::max(1e-6, spec_max);
-            double gershgorin_min = 0.08 * gershgorin_max;
+            double gershgorin_upper = diag_real + off_diag_abs_sum;
+            double gershgorin_lower = std::max(0.0, diag_real - off_diag_abs_sum);
+            double spec_max = std::min(gershgorin_upper, 1.02 * fourier_max);
+
+            // Use unscaled helmholtz_shift_ (constant across all levels l) so every level
+            // in the V-cycle uses the exact same safety_margin:
+            // - Extreme large cells like (392, 44, 44) (helmholtz_shift_ ~ 2.6e-8 < 1e-6): 1.15 + 0.105
+            // - All normal cells (1x & 2x hex and cubic, helmholtz_shift_ ~ 2.7e-5): uniform 1.03 + 0.08
+            bool extreme_large_cell = (helmholtz_shift_ < 1e-6);
+
+            double safety_margin = extreme_large_cell ? 1.15 : 1.03;
+            double min_ratio     = extreme_large_cell ? 0.105 : 0.08;
+
+            double gershgorin_max = safety_margin * std::max(1e-6, spec_max);
+            double gershgorin_min = std::max(min_ratio * gershgorin_max, 0.95 * gershgorin_lower);
 
             if (l == num_levels_ - 1) {
-                // Damped Jacobi on the coarsest grid via degenerate Chebyshev
-                gershgorin_max = std::max(gershgorin_max, 1.25 * diag_real);
+                // Match RMGDFT CPU's damped Jacobi (omega = 6.0 / 7.0 -> theta = (7.0 / 6.0) * diag_real)
+                gershgorin_max = (7.0 / 6.0) * diag_real;
                 gershgorin_min = 0.999 * gershgorin_max;
-    // Match RMGDFT CPU's damped Jacobi (omega = 6.0 / 7.0 -> theta = (7.0 / 6.0) * diag_real)
-    gershgorin_max = (7.0 / 6.0) * diag_real;
-    gershgorin_min = 0.999 * gershgorin_max;
             }
 
             levels_.at(ul).lambda_min = static_cast<float>(gershgorin_min);
