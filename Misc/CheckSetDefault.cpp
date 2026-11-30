@@ -124,12 +124,12 @@ void CheckSetDefault(void)
             ct.norm_conserving_pp = false;
         }
     }
-    if(nc_count && us_count)
+    if(nc_count && us_count && my_rank == 0)
     {
         rmg::error("Mixing norm conserving and ultrasoft pseudopotentials is not supported. Check your input files.\n");
     }
 
-    if(us_count && ct.use_rmm_diis)
+    if(us_count && ct.use_rmm_diis && my_rank == 0)
     {
         printf("Ultrasoft pseudopotentials detected. RMM-DIIS disabled and preconditioner threshold set to 1.0e-1.\n");
         ct.use_rmm_diis = false;
@@ -256,5 +256,15 @@ void CheckSetDefault(void)
         // Full coalesce is controlled by coalesce_type so turn partials off
         pct.coalesce_factor = 1;
         ct.coalesce_states = false;
+#if !HIP_ENABLED
+        ct.coalesce_type = NO_COALESCE;
+        if(my_rank==0)
+            printf("Disabling full coalescence as it's only available for HIP builds.\n");
+#endif
+        if(!ct.norm_conserving_pp && my_rank==0)
+            printf("Disabling full coalescence as it's only available for norm conserviing pseudopotentials.\n");
+
+        if(!ct.noncoll && my_rank==0)
+            printf("Disabling full coalescence as it's not available for noncollinear magnetism.\n");
     }
 }
