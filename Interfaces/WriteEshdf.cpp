@@ -55,7 +55,12 @@ class kpoint {
 
 eshdfFile::eshdfFile(const string& hdfFileName) {
     remove(hdfFileName.c_str());
-    file = H5Fcreate(hdfFileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    // Close the groups left open by the writers when the file is closed, so that the file
+    // is complete as soon as the destructor returns.
+    hid_t fapl = H5Pcreate(H5P_FILE_ACCESS);
+    H5Pset_fclose_degree(fapl, H5F_CLOSE_STRONG);
+    file = H5Fcreate(hdfFileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    H5Pclose(fapl);
 }
 
 eshdfFile::~eshdfFile() {

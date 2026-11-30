@@ -313,8 +313,14 @@ public:
     /** the sprocessor topology used during a restart run */
     bool write_serial_restart;
 
-    /** If true also implies write_serial_restart */
+    /** Write the QMCPACK file at the end of the run. The legacy writer also needs the serial restart files. */
     bool write_qmcpack_restart;
+
+    /** Write the QMCPACK file from memory with all ranks, without serial restart files */
+    bool qmcpack_restart_parallel;
+
+    /** Number of states per k-point and spin written to the QMCPACK file (0 = all) */
+    int qmcpack_restart_states;
     bool write_qmcpack_restart_localized;
     int qmc_nband;
 
