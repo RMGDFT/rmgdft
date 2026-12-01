@@ -1,5 +1,6 @@
 #pragma once
 
+#include "xplatform.h"
 #include "custom_stencils.hpp"
 #include "periodic_halo.hpp"
 #include <algorithm>
@@ -7,20 +8,9 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <hip/hip_runtime.h>
 #include <vector>
+#include "rmgtypedefs.h"
 
-#ifndef HIP_DEVICE
-#define HIP_DEVICE __attribute__((device))
-#endif
-
-#ifndef HIP_GLOBAL
-#define HIP_GLOBAL __attribute__((global))
-#endif
-
-#ifndef HIP_RESTRICT
-#define HIP_RESTRICT __restrict__
-#endif
 
 constexpr int DOT_BLOCK_SIZE = 256;
 
@@ -138,7 +128,7 @@ inline void chebyshev_smooth_batched(
         &stencil,
     float lambda_min, float lambda_max, int degree,
     bool zero_initial_guess = true, bool periodic = true,
-    hipStream_t stream = nullptr) {
+    gpuStream_t stream = nullptr) {
     if (my_band_states <= 0 || degree <= 0)
         return;
 
@@ -294,7 +284,7 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
                         std::complex<double> *d_dot_partials,
                         int my_band_states, int Nx, int Ny, int Nz, int Gx,
                         int Gy, int Gz, int num_blocks = 256,
-                        hipStream_t stream = nullptr) {
+                        gpuStream_t stream = nullptr) {
     std::vector<std::array<std::complex<double>, 9>> result(
         static_cast<size_t>(std::max(0, my_band_states)));
     if (my_band_states <= 0)
@@ -307,10 +297,10 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
     size_t total_partials = static_cast<size_t>(my_band_states) *
                             static_cast<size_t>(num_blocks) * 6;
     std::vector<std::complex<double>> h_partials(total_partials);
-    (void)hipMemcpyAsync(h_partials.data(), d_dot_partials,
+    (void)gpuMemcpyAsync(h_partials.data(), d_dot_partials,
                          total_partials * sizeof(std::complex<double>),
-                         hipMemcpyDeviceToHost, stream);
-    (void)hipStreamSynchronize(stream);
+                         gpuMemcpyDeviceToHost, stream);
+    (void)gpuStreamSynchronize(stream);
     for (int b = 0; b < my_band_states; ++b) {
         size_t ub = static_cast<size_t>(b);
         std::array<std::complex<double>, 6> sums{};
@@ -482,7 +472,7 @@ template <typename WaveT, int HaloRadius>
 inline void launch_apply_fp32_correction(
     WaveT *d_psi, const typename PrecisionTraits<WaveT>::LowT *d_corr_32,
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    hipStream_t stream = nullptr, float timestep = 0.6f) {
+    gpuStream_t stream = nullptr, float timestep = 0.6f) {
     if (my_band_states <= 0)
         return;
     dim3 threads(64, 4, 1);
@@ -564,7 +554,7 @@ inline void launch_renormalize_wavefunctions(
     WaveT *d_psi, double *d_norm_partials,
     typename PrecisionTraits<WaveT>::RealT *d_inv_norms, double vel,
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    int num_blocks = 256, hipStream_t stream = nullptr) {
+    int num_blocks = 256, gpuStream_t stream = nullptr) {
     if (my_band_states <= 0)
         return;
     using RealT = typename PrecisionTraits<WaveT>::RealT;
@@ -577,10 +567,10 @@ inline void launch_renormalize_wavefunctions(
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
     std::vector<double> h_partials(total_partials);
-    (void)hipMemcpyAsync(h_partials.data(), d_norm_partials,
-                         total_partials * sizeof(double), hipMemcpyDeviceToHost,
+    (void)gpuMemcpyAsync(h_partials.data(), d_norm_partials,
+                         total_partials * sizeof(double), gpuMemcpyDeviceToHost,
                          stream);
-    (void)hipStreamSynchronize(stream);
+    (void)gpuStreamSynchronize(stream);
     double scale_vol = (vel > 0.0) ? vel : 1.0;
     std::vector<RealT> h_inv_norms(static_cast<size_t>(my_band_states),
                                    RealT{1});
@@ -595,9 +585,9 @@ inline void launch_renormalize_wavefunctions(
                 static_cast<RealT>(1.0 / std::sqrt(sum * scale_vol));
         }
     }
-    (void)hipMemcpyAsync(d_inv_norms, h_inv_norms.data(),
+    (void)gpuMemcpyAsync(d_inv_norms, h_inv_norms.data(),
                          static_cast<size_t>(my_band_states) * sizeof(RealT),
-                         hipMemcpyHostToDevice, stream);
+                         gpuMemcpyHostToDevice, stream);
     dim3 scale_threads(64, 4, 1);
     dim3 scale_blocks(static_cast<unsigned int>((Nz + 63) / 64),
                       static_cast<unsigned int>((Ny + 3) / 4),

@@ -3,7 +3,6 @@
 #include <cassert>
 #include <complex>
 #include <cstdint>
-#include <hip/hip_runtime.h>
 
 template <typename LowT>
 __device__ __forceinline__ LowT scale_real_fp32(float s, LowT v);
@@ -204,7 +203,7 @@ void launch_restrict_3d(const LowT *d_r_fine, LowT *d_r_coarse,
                         int my_band_states, int Nx_f, int Ny_f, int Nz_f,
                         int Gx_f, int Gy_f, int Gz_f, int Nx_c, int Ny_c,
                         int Nz_c, int Gx_c, int Gy_c, int Gz_c,
-                        bool periodic = true, hipStream_t stream = nullptr) {
+                        bool periodic = true, gpuStream_t stream = nullptr) {
     if (my_band_states <= 0)
         return;
     assert(Gx_f == Nx_f + 2 * HaloFine);
@@ -231,7 +230,7 @@ void launch_prolongate_add_3d(const LowT *d_e_coarse, LowT *d_e_fine,
                               int Gx_f, int Gy_f, int Gz_f, int Nx_c, int Ny_c,
                               int Nz_c, int Gx_c, int Gy_c, int Gz_c,
                               bool periodic = true,
-                              hipStream_t stream = nullptr) {
+                              gpuStream_t stream = nullptr) {
     if (my_band_states <= 0)
         return;
 

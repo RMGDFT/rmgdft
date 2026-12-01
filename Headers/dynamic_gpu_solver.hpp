@@ -13,7 +13,6 @@
 #include <cassert>
 #include <cmath>
 #include <complex>
-#include <hip/hip_runtime.h>
 #include <map>
 #include <memory>
 #include <mpi.h>
@@ -100,39 +99,39 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                             static_cast<size_t>(Gy_) * static_cast<size_t>(Gz_);
         size_t band_elems = safe_states * grid_elems;
 
-        (void)hipMalloc(&raw_psi_band_, band_elems * sizeof(Wave64T));
-        (void)hipMalloc(&raw_vnl_band_, band_elems * sizeof(Wave64T));
-        (void)hipMalloc(&raw_r_wave_, band_elems * sizeof(Wave64T));
-        (void)hipMalloc(&raw_p_wave_, band_elems * sizeof(Wave64T));
-        (void)hipMalloc(&raw_vloc_wave_, grid_elems * sizeof(double));
-        (void)hipMalloc(&d_vloc_32_, grid_elems * sizeof(float));
-        (void)hipMalloc(&raw_eig_wave_, safe_states * sizeof(double));
-        (void)hipMalloc(&d_eig_32_, safe_states * sizeof(float));
+        (void)gpuMalloc(&raw_psi_band_, band_elems * sizeof(Wave64T));
+        (void)gpuMalloc(&raw_vnl_band_, band_elems * sizeof(Wave64T));
+        (void)gpuMalloc(&raw_r_wave_, band_elems * sizeof(Wave64T));
+        (void)gpuMalloc(&raw_p_wave_, band_elems * sizeof(Wave64T));
+        (void)gpuMalloc(&raw_vloc_wave_, grid_elems * sizeof(double));
+        (void)gpuMalloc(&d_vloc_32_, grid_elems * sizeof(float));
+        (void)gpuMalloc(&raw_eig_wave_, safe_states * sizeof(double));
+        (void)gpuMalloc(&d_eig_32_, safe_states * sizeof(float));
 
-        (void)hipMalloc(&d_r_32_, band_elems * sizeof(LowT));
-        (void)hipMalloc(&d_e_32_, band_elems * sizeof(LowT));
+        (void)gpuMalloc(&d_r_32_, band_elems * sizeof(LowT));
+        (void)gpuMalloc(&d_e_32_, band_elems * sizeof(LowT));
 
-        (void)hipMalloc(&d_diis_coeffs_, safe_states * MAX_DIIS * sizeof(LowT));
-        (void)hipMalloc(&d_dot_partials_, safe_states * DOT_BLOCKS * 6 *
+        (void)gpuMalloc(&d_diis_coeffs_, safe_states * MAX_DIIS * sizeof(LowT));
+        (void)gpuMalloc(&d_dot_partials_, safe_states * DOT_BLOCKS * 6 *
                                               sizeof(std::complex<double>));
-        (void)hipMalloc(&d_norm_partials_,
+        (void)gpuMalloc(&d_norm_partials_,
                         safe_states * DOT_BLOCKS * 2 * sizeof(double));
-        (void)hipMalloc(&raw_inv_norms_, safe_states * sizeof(double));
+        (void)gpuMalloc(&raw_inv_norms_, safe_states * sizeof(double));
 
         // Probe CartesianWavefunctionTransposer once to record the exact block
         // state index assigned to each local GPU slot b in [0, my_max_states_).
         discover_local_state_indices(my_box, grid_elems);
 
-        (void)hipMemset(raw_psi_band_, 0, band_elems * sizeof(Wave64T));
-        (void)hipMemset(raw_vnl_band_, 0, band_elems * sizeof(Wave64T));
-        (void)hipMemset(raw_r_wave_, 0, band_elems * sizeof(Wave64T));
-        (void)hipMemset(raw_p_wave_, 0, band_elems * sizeof(Wave64T));
-        (void)hipMemset(d_r_32_, 0, band_elems * sizeof(LowT));
-        (void)hipMemset(d_e_32_, 0, band_elems * sizeof(LowT));
+        (void)gpuMemset(raw_psi_band_, 0, band_elems * sizeof(Wave64T));
+        (void)gpuMemset(raw_vnl_band_, 0, band_elems * sizeof(Wave64T));
+        (void)gpuMemset(raw_r_wave_, 0, band_elems * sizeof(Wave64T));
+        (void)gpuMemset(raw_p_wave_, 0, band_elems * sizeof(Wave64T));
+        (void)gpuMemset(d_r_32_, 0, band_elems * sizeof(LowT));
+        (void)gpuMemset(d_e_32_, 0, band_elems * sizeof(LowT));
     }
 
     ~DynamicPrecisionGpuSolver() {
-        (void)hipDeviceSynchronize();
+        (void)gpuDeviceSynchronize();
         mg_.reset();
         transposer_32_.reset();
         transposer_64_.reset();
@@ -143,34 +142,34 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         block_diis_.clear();
 
         if (d_diis_coeffs_ != nullptr)
-            (void)hipFree(d_diis_coeffs_);
+            (void)gpuFree(d_diis_coeffs_);
         if (d_dot_partials_ != nullptr)
-            (void)hipFree(d_dot_partials_);
+            (void)gpuFree(d_dot_partials_);
         if (d_norm_partials_ != nullptr)
-            (void)hipFree(d_norm_partials_);
+            (void)gpuFree(d_norm_partials_);
         if (raw_inv_norms_ != nullptr)
-            (void)hipFree(raw_inv_norms_);
+            (void)gpuFree(raw_inv_norms_);
 
         if (raw_psi_band_ != nullptr)
-            (void)hipFree(raw_psi_band_);
+            (void)gpuFree(raw_psi_band_);
         if (raw_vnl_band_ != nullptr)
-            (void)hipFree(raw_vnl_band_);
+            (void)gpuFree(raw_vnl_band_);
         if (raw_r_wave_ != nullptr)
-            (void)hipFree(raw_r_wave_);
+            (void)gpuFree(raw_r_wave_);
         if (raw_p_wave_ != nullptr)
-            (void)hipFree(raw_p_wave_);
+            (void)gpuFree(raw_p_wave_);
         if (raw_vloc_wave_ != nullptr)
-            (void)hipFree(raw_vloc_wave_);
+            (void)gpuFree(raw_vloc_wave_);
         if (d_vloc_32_ != nullptr)
-            (void)hipFree(d_vloc_32_);
+            (void)gpuFree(d_vloc_32_);
         if (raw_eig_wave_ != nullptr)
-            (void)hipFree(raw_eig_wave_);
+            (void)gpuFree(raw_eig_wave_);
         if (d_eig_32_ != nullptr)
-            (void)hipFree(d_eig_32_);
+            (void)gpuFree(d_eig_32_);
         if (d_r_32_ != nullptr)
-            (void)hipFree(d_r_32_);
+            (void)gpuFree(d_r_32_);
         if (d_e_32_ != nullptr)
-            (void)hipFree(d_e_32_);
+            (void)gpuFree(d_e_32_);
 
         int finalized = 0;
         MPI_Finalized(&finalized);
@@ -200,28 +199,28 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
 
     template <typename VlocT>
     void upload_local_potential(const VlocT *h_vloc_padded,
-                                hipStream_t stream = nullptr) {
+                                gpuStream_t stream = nullptr) {
         size_t grid_elems = static_cast<size_t>(Gx_) *
                             static_cast<size_t>(Gy_) * static_cast<size_t>(Gz_);
-        (void)hipMemcpyAsync(raw_vloc_wave_, h_vloc_padded,
-                             grid_elems * sizeof(VlocT), hipMemcpyHostToDevice,
+        (void)gpuMemcpyAsync(raw_vloc_wave_, h_vloc_padded,
+                             grid_elems * sizeof(VlocT), gpuMemcpyHostToDevice,
                              stream);
 
         if constexpr (std::is_same_v<VlocT, float>) {
-            (void)hipMemcpyAsync(d_vloc_32_, h_vloc_padded,
+            (void)gpuMemcpyAsync(d_vloc_32_, h_vloc_padded,
                                  grid_elems * sizeof(float),
-                                 hipMemcpyHostToDevice, stream);
+                                 gpuMemcpyHostToDevice, stream);
         } else {
             std::vector<float> h_v32(grid_elems);
             for (size_t i = 0; i < grid_elems; ++i) {
                 h_v32.at(i) = static_cast<float>(*(h_vloc_padded + i));
             }
-            (void)hipMemcpyAsync(d_vloc_32_, h_v32.data(),
+            (void)gpuMemcpyAsync(d_vloc_32_, h_v32.data(),
                                  grid_elems * sizeof(float),
-                                 hipMemcpyHostToDevice, stream);
-            (void)hipStreamSynchronize(stream);
+                                 gpuMemcpyHostToDevice, stream);
+            (void)gpuStreamSynchronize(stream);
         }
-        (void)hipStreamSynchronize(stream);
+        (void)gpuStreamSynchronize(stream);
         reset_diis_history();
     }
 
@@ -232,7 +231,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                                   double eig_mix_fraction = 0.7,
                                   double eig_max_step = 1.0e6,
                                   double fg_step = 1.0,
-                                  hipStream_t stream = nullptr) {
+                                  gpuStream_t stream = nullptr) {
         static_assert(
             std::is_same_v<WaveT, Wave32T> || std::is_same_v<WaveT, Wave64T>,
             "WaveT must match either 32-bit or 64-bit solver precision");
@@ -253,12 +252,12 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             }
             bstate.raw_hist_psi.at(MAX_DIIS - 1) = tmp_psi;
             bstate.d_hist_r.at(MAX_DIIS - 1) = tmp_r;
-            (void)hipMemcpyAsync(
+            (void)gpuMemcpyAsync(
                 bstate.raw_hist_psi_ptrs, bstate.raw_hist_psi.data(),
-                MAX_DIIS * sizeof(void *), hipMemcpyHostToDevice, stream);
-            (void)hipMemcpyAsync(bstate.d_hist_r_ptrs, bstate.d_hist_r.data(),
+                MAX_DIIS * sizeof(void *), gpuMemcpyHostToDevice, stream);
+            (void)gpuMemcpyAsync(bstate.d_hist_r_ptrs, bstate.d_hist_r.data(),
                                  MAX_DIIS * sizeof(LowT *),
-                                 hipMemcpyHostToDevice, stream);
+                                 gpuMemcpyHostToDevice, stream);
         }
         int my_active_states = 0;
         for (int b = 0; b < my_max_states_; ++b) {
@@ -284,14 +283,14 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
         RealT *d_eig_wave = reinterpret_cast<RealT *>(raw_eig_wave_);
         if (my_max_states_ > 0) {
-            (void)hipMemcpyAsync(d_eig_wave, h_eig_wave.data(),
+            (void)gpuMemcpyAsync(d_eig_wave, h_eig_wave.data(),
                                  static_cast<size_t>(my_max_states_) *
                                      sizeof(RealT),
-                                 hipMemcpyHostToDevice, stream);
-            (void)hipMemcpyAsync(d_eig_32_, h_eig_32.data(),
+                                 gpuMemcpyHostToDevice, stream);
+            (void)gpuMemcpyAsync(d_eig_32_, h_eig_32.data(),
                                  static_cast<size_t>(my_max_states_) *
                                      sizeof(float),
-                                 hipMemcpyHostToDevice, stream);
+                                 gpuMemcpyHostToDevice, stream);
         }
         WaveT *d_psi = reinterpret_cast<WaveT *>(raw_psi_band_);
         WaveT *d_vnl = reinterpret_cast<WaveT *>(raw_vnl_band_);
@@ -377,7 +376,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
         Wave64T *d_psi = reinterpret_cast<Wave64T *>(raw_psi_band_);
         transposer_64_->forward(h_tags.data(), d_psi);
-        (void)hipDeviceSynchronize();
+        (void)gpuDeviceSynchronize();
         size_t interior_sample =
             (static_cast<size_t>(4) * static_cast<size_t>(Gy_) +
              static_cast<size_t>(4)) *
@@ -385,10 +384,10 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             static_cast<size_t>(4);
         for (int b = 0; b < my_max_states_; ++b) {
             Wave64T sample{};
-            (void)hipMemcpy(&sample,
+            (void)gpuMemcpy(&sample,
                             d_psi + static_cast<size_t>(b) * grid_elems +
                                 interior_sample,
-                            sizeof(Wave64T), hipMemcpyDeviceToHost);
+                            sizeof(Wave64T), gpuMemcpyDeviceToHost);
             double real_tag = 0.0;
             if constexpr (std::is_same_v<Wave64T, double>) {
                 real_tag = sample;
@@ -411,19 +410,19 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         size_t band_elems = safe_states * grid_elems;
         for (int m = 0; m < MAX_DIIS; ++m) {
             size_t um = static_cast<size_t>(m);
-            (void)hipMalloc(&st.raw_hist_psi.at(um),
+            (void)gpuMalloc(&st.raw_hist_psi.at(um),
                             band_elems * sizeof(Wave64T));
-            (void)hipMalloc(&st.d_hist_r.at(um), band_elems * sizeof(LowT));
-            (void)hipMemset(st.raw_hist_psi.at(um), 0,
+            (void)gpuMalloc(&st.d_hist_r.at(um), band_elems * sizeof(LowT));
+            (void)gpuMemset(st.raw_hist_psi.at(um), 0,
                             band_elems * sizeof(Wave64T));
-            (void)hipMemset(st.d_hist_r.at(um), 0, band_elems * sizeof(LowT));
+            (void)gpuMemset(st.d_hist_r.at(um), 0, band_elems * sizeof(LowT));
         }
-        (void)hipMalloc(&st.raw_hist_psi_ptrs, MAX_DIIS * sizeof(void *));
-        (void)hipMalloc(&st.d_hist_r_ptrs, MAX_DIIS * sizeof(LowT *));
-        (void)hipMemcpy(st.raw_hist_psi_ptrs, st.raw_hist_psi.data(),
-                        MAX_DIIS * sizeof(void *), hipMemcpyHostToDevice);
-        (void)hipMemcpy(st.d_hist_r_ptrs, st.d_hist_r.data(),
-                        MAX_DIIS * sizeof(LowT *), hipMemcpyHostToDevice);
+        (void)gpuMalloc(&st.raw_hist_psi_ptrs, MAX_DIIS * sizeof(void *));
+        (void)gpuMalloc(&st.d_hist_r_ptrs, MAX_DIIS * sizeof(LowT *));
+        (void)gpuMemcpy(st.raw_hist_psi_ptrs, st.raw_hist_psi.data(),
+                        MAX_DIIS * sizeof(void *), gpuMemcpyHostToDevice);
+        (void)gpuMemcpy(st.d_hist_r_ptrs, st.d_hist_r.data(),
+                        MAX_DIIS * sizeof(LowT *), gpuMemcpyHostToDevice);
         auto inserted = block_diis_.emplace(block_state_offset, st);
         return inserted.first->second;
     }
@@ -431,14 +430,14 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         for (int m = 0; m < MAX_DIIS; ++m) {
             size_t um = static_cast<size_t>(m);
             if (st.raw_hist_psi.at(um) != nullptr)
-                (void)hipFree(st.raw_hist_psi.at(um));
+                (void)gpuFree(st.raw_hist_psi.at(um));
             if (st.d_hist_r.at(um) != nullptr)
-                (void)hipFree(st.d_hist_r.at(um));
+                (void)gpuFree(st.d_hist_r.at(um));
         }
         if (st.raw_hist_psi_ptrs != nullptr)
-            (void)hipFree(st.raw_hist_psi_ptrs);
+            (void)gpuFree(st.raw_hist_psi_ptrs);
         if (st.d_hist_r_ptrs != nullptr)
-            (void)hipFree(st.d_hist_r_ptrs);
+            (void)gpuFree(st.d_hist_r_ptrs);
     }
     MPI_Comm comm_ = MPI_COMM_NULL;
     int n_ranks_ = 0;

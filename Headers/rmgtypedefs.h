@@ -140,6 +140,7 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
 #endif
     #include <hip/hip_runtime.h>
     #define gpuError_t hipError_t
+    #define gpuStream_t hipStream_t
     #define gpublasStatus_t hipblasStatus_t
     #define gpuMemcpyKind hipMemcpyKind
     #define gpuMemcpyHostToHost hipMemcpyHostToHost
@@ -154,6 +155,13 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuHostRegisterDefault hipHostRegisterDefault
     #define gpuHostRegisterPortable hipHostRegisterPortable 
     #define gpuHostRegisterMapped hipHostRegisterMapped
+    #define gpuMemcpy2DAsync hipMemcpy2DAsync
+    #define gpuMemset hipMemset
+    #define gpuMemsetAsync hipMemsetAsync
+    #define gpuDeviceSynchronize hipDeviceSynchronize
+    #define gpuStreamCreate hipStreamCreate
+    #define gpuStreamDestroy hipStreamDestroy
+    #define gpuMalloc hipMalloc
 
 #elif CUDA_ENABLED
     #define gpuError_t cudaError_t
@@ -171,6 +179,14 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuHostRegisterDefault cudaHostRegisterDefault
     #define gpuHostRegisterPortable cudaHostRegisterPortable 
     #define gpuHostRegisterMapped cudaHostRegisterMapped
+    #define gpuMemcpy2DAsync cudaMemcpy2DAsync
+    #define gpuMemset cudaMemset
+    #define gpuMemsetAsync cudaMemsetAsync
+    #define gpuDeviceSynchronize cudaDeviceSynchronize
+    #define gpuStreamCreate cudaStreamCreate
+    #define gpuStreamDestroy cudaStreamDestroy
+    #define gpuMalloc cudaMalloc
+
 #elif SYCL_ENABLED
     #define gpuError_t int
     #define gpuMemcpyHostToDevice 0

@@ -7,7 +7,6 @@
 
 #include <cmath>
 #include <complex>
-#include <hip/hip_runtime.h>
 #include <vector>
 
 template <typename WaveT>
@@ -18,7 +17,7 @@ inline void launch_eval_full_residual_wave(
     typename PrecisionTraits<WaveT>::LowT *d_r_32, int my_states, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz,
     const std::vector<StencilTap<std::complex<double>>> &fine_taps,
-    hipStream_t stream = nullptr) {
+    gpuStream_t stream = nullptr) {
     launch_fine_residual_and_downcast<WaveT>(
         d_u, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, my_states, Nx, Ny, Nz, Gx,
         Gy, Gz, fine_taps, stream, d_r_wave);
@@ -132,7 +131,7 @@ inline void launch_rmg_mgsmoother_gpu(
     const std::vector<StencilTap<std::complex<double>>> &fine_taps, float lmin,
     float lmax, int order, int my_states, int Nx, int Ny, int Nz, int Gx,
     int Gy, int Gz, double vel, bool periodic, double eig_mix_fraction = 0.7,
-    double eig_max_step = 0.25, hipStream_t stream = nullptr,
+    double eig_max_step = 0.25, gpuStream_t stream = nullptr,
     bool print_diag = false) {
     (void)print_diag;
     if (my_states <= 0)

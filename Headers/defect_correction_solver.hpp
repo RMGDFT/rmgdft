@@ -165,7 +165,7 @@ void run_single_defect_correction_gpu(
     int diis_hist_len, int my_states, int Nx, int Ny, int Nz, int Gx, int Gy,
     int Gz, double vel = 1.0, bool periodic = true,
     double eig_mix_fraction = 0.7, double eig_max_step = 1.0e6,
-    double fg_step = 1.0, hipStream_t stream = nullptr) {
+    double fg_step = 1.0, gpuStream_t stream = nullptr) {
     if (my_states <= 0)
         return;
     using LowT = typename PrecisionTraits<WaveT>::LowT;
@@ -218,10 +218,10 @@ void run_single_defect_correction_gpu(
             h_overlaps.at(static_cast<size_t>(b)) =
                 ov_gram.at(static_cast<size_t>(b)).at(1);
         }
-        (void)hipMemcpyAsync(d_dot_partials, h_overlaps.data(),
+        (void)gpuMemcpyAsync(d_dot_partials, h_overlaps.data(),
                              static_cast<size_t>(my_states) *
                                  sizeof(std::complex<double>),
-                             hipMemcpyHostToDevice, stream);
+                             gpuMemcpyHostToDevice, stream);
 
         project_correction_orthogonal_kernel<WaveT, 4>
             <<<blocks, threads, 0, stream>>>(d_psi_band, d_e_32, d_dot_partials,
@@ -252,10 +252,10 @@ void run_single_defect_correction_gpu(
                         c_vec.at(static_cast<size_t>(m)));
             }
         }
-        (void)hipMemcpyAsync(d_diis_coeffs, h_coeffs.data(),
+        (void)gpuMemcpyAsync(d_diis_coeffs, h_coeffs.data(),
                              static_cast<size_t>(my_states * diis_hist_len) *
                                  sizeof(LowT),
-                             hipMemcpyHostToDevice, stream);
+                             gpuMemcpyHostToDevice, stream);
         // Line minimization for lambda on vcycle >= 2 (diis_hist_len >= 3,
         // matches MgEigState.cpp line 82)
         std::vector<RealT> h_lambdas(static_cast<size_t>(my_states),
@@ -275,7 +275,7 @@ void run_single_defect_correction_gpu(
                                 static_cast<size_t>(Gx) *
                                 static_cast<size_t>(Gy) *
                                 static_cast<size_t>(Gz) * sizeof(WaveT);
-            (void)hipMemsetAsync(d_r_wave, 0, band_bytes, stream);
+            (void)gpuMemsetAsync(d_r_wave, 0, band_bytes, stream);
             launch_fill_periodic_halo<WaveT, 4>(d_p_wave, my_states, Nx, Ny, Nz,
                                                 Gx, Gy, Gz, periodic, stream);
             launch_eval_full_residual_wave<WaveT>(
@@ -303,9 +303,9 @@ void run_single_defect_correction_gpu(
             Gx, Gy, Gz);
         // Reuse d_inv_norms (already allocated to safe_states * sizeof(RealT))
         // to hold per-band lambdas
-        (void)hipMemcpyAsync(d_inv_norms, h_lambdas.data(),
+        (void)gpuMemcpyAsync(d_inv_norms, h_lambdas.data(),
                              static_cast<size_t>(my_states) * sizeof(RealT),
-                             hipMemcpyHostToDevice, stream);
+                             gpuMemcpyHostToDevice, stream);
         rmm_step_axpy_per_band_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
             d_r_wave, d_p_wave, d_psi_band, d_inv_norms, Nx, Ny, Nz, Gx, Gy,
             Gz);

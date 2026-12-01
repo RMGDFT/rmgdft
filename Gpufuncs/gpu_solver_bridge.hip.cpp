@@ -3,6 +3,7 @@
 #include <cassert>
 #include "main.h"
 #include "transition.h"
+#include "rmgtypedefs.h"
 
 namespace {
 

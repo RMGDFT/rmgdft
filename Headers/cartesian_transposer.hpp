@@ -5,17 +5,11 @@
 #include <cassert>
 #include <complex>
 #include <cstdint>
-#include <hip/hip_runtime.h>
 #include <mpi.h>
 #include <vector>
+#include "rmgtypedefs.h"
+#include "xplatform.h"
 
-#ifndef HIP_GLOBAL
-#define HIP_GLOBAL __attribute__((global))
-#endif
-
-#ifndef HIP_RESTRICT
-#define HIP_RESTRICT __restrict
-#endif
 
 template <typename T> inline MPI_Datatype get_mpi_type();
 
@@ -215,17 +209,17 @@ template <typename T> class CartesianWavefunctionTransposer {
         assert(elem_offsets_.at(static_cast<size_t>(n_ranks_)) ==
                interior_grid_);
 
-        (void)hipMalloc(&d_boxes_,
+        (void)gpuMalloc(&d_boxes_,
                         static_cast<size_t>(n_ranks_) * sizeof(SubBox3D));
-        (void)hipMemcpy(d_boxes_, boxes_.data(),
+        (void)gpuMemcpy(d_boxes_, boxes_.data(),
                         static_cast<size_t>(n_ranks_) * sizeof(SubBox3D),
-                        hipMemcpyHostToDevice);
+                        gpuMemcpyHostToDevice);
 
-        (void)hipMalloc(&d_elem_offsets_,
+        (void)gpuMalloc(&d_elem_offsets_,
                         static_cast<size_t>(n_ranks_ + 1) * sizeof(size_t));
-        (void)hipMemcpy(d_elem_offsets_, elem_offsets_.data(),
+        (void)gpuMemcpy(d_elem_offsets_, elem_offsets_.data(),
                         static_cast<size_t>(n_ranks_ + 1) * sizeof(size_t),
-                        hipMemcpyHostToDevice);
+                        gpuMemcpyHostToDevice);
 
         build_alltoallv_tables();
 
@@ -243,24 +237,24 @@ template <typename T> class CartesianWavefunctionTransposer {
         size_t num_slots = (n_uniform_batches_ > 1) ? 2 : 1;
         for (size_t i = 0; i < 2; ++i) {
             if (i < num_slots) {
-                (void)hipMalloc(&d_domain_stage_.at(i), domain_stage_bytes);
-                (void)hipMalloc(&d_band_stage_.at(i), band_stage_bytes);
+                (void)gpuMalloc(&d_domain_stage_.at(i), domain_stage_bytes);
+                (void)gpuMalloc(&d_band_stage_.at(i), band_stage_bytes);
             }
-            (void)hipStreamCreate(&copy_stream_.at(i));
-            (void)hipStreamCreate(&work_stream_.at(i));
+            (void)gpuStreamCreate(&copy_stream_.at(i));
+            (void)gpuStreamCreate(&work_stream_.at(i));
         }
     }
     CartesianWavefunctionTransposer() {
-        (void)hipDeviceSynchronize();
-        (void)hipFree(d_boxes_);
-        (void)hipFree(d_elem_offsets_);
+        (void)gpuDeviceSynchronize();
+        (void)gpuFree(d_boxes_);
+        (void)gpuFree(d_elem_offsets_);
         for (size_t i = 0; i < 2; ++i) {
             if (d_domain_stage_.at(i) != nullptr)
-                (void)hipFree(d_domain_stage_.at(i));
+                (void)gpuFree(d_domain_stage_.at(i));
             if (d_band_stage_.at(i) != nullptr)
-                (void)hipFree(d_band_stage_.at(i));
-            (void)hipStreamDestroy(copy_stream_.at(i));
-            (void)hipStreamDestroy(work_stream_.at(i));
+                (void)gpuFree(d_band_stage_.at(i));
+            (void)gpuStreamDestroy(copy_stream_.at(i));
+            (void)gpuStreamDestroy(work_stream_.at(i));
         }
         int finalized = 0;
         MPI_Finalized(&finalized);
@@ -284,9 +278,9 @@ template <typename T> class CartesianWavefunctionTransposer {
         for (int step = 0; step < n_uniform_batches_; ++step) {
             size_t cur = static_cast<size_t>(step % 2);
             size_t nxt = static_cast<size_t>((step + 1) % 2);
-            (void)hipStreamSynchronize(copy_stream_.at(cur));
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
             if (step + 1 < n_uniform_batches_ && domain_batch_elems > 0) {
-                (void)hipStreamSynchronize(work_stream_.at(nxt));
+                (void)gpuStreamSynchronize(work_stream_.at(nxt));
                 size_t next_off =
                     static_cast<size_t>(step + 1) * domain_batch_elems;
                 stage_pair_h2d(h_pinned_a + next_off, h_pinned_b + next_off,
@@ -303,33 +297,33 @@ template <typename T> class CartesianWavefunctionTransposer {
                 d_band_stage_.at(cur), d_gpu_band_a + band_off,
                 d_gpu_band_b + band_off, b_local_, work_stream_.at(cur));
         }
-        (void)hipDeviceSynchronize();
+        (void)gpuDeviceSynchronize();
         if (rem_states_ > 0) {
             forward_pair_remainder(h_pinned_a, h_pinned_b, d_gpu_band_a,
                                    d_gpu_band_b);
-            (void)hipDeviceSynchronize();
+            (void)gpuDeviceSynchronize();
         }
     }
     void forward(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
         size_t domain_batch_elems =
             static_cast<size_t>(batch_states_) * my_g_local_;
         if (n_uniform_batches_ > 0 && domain_batch_elems > 0) {
-            (void)hipMemcpyAsync(d_domain_stage_.at(0), h_pinned_domain,
+            (void)gpuMemcpyAsync(d_domain_stage_.at(0), h_pinned_domain,
                                  domain_batch_elems * sizeof(T),
-                                 hipMemcpyHostToDevice, copy_stream_.at(0));
+                                 gpuMemcpyHostToDevice, copy_stream_.at(0));
         }
         for (int step = 0; step < n_uniform_batches_; ++step) {
             size_t cur = static_cast<size_t>(step % 2);
             size_t nxt = static_cast<size_t>((step + 1) % 2);
-            (void)hipStreamSynchronize(copy_stream_.at(cur));
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
             if (step + 1 < n_uniform_batches_ && domain_batch_elems > 0) {
-                (void)hipStreamSynchronize(work_stream_.at(nxt));
+                (void)gpuStreamSynchronize(work_stream_.at(nxt));
                 const T *h_nxt =
                     h_pinned_domain +
                     static_cast<size_t>(step + 1) * domain_batch_elems;
-                (void)hipMemcpyAsync(d_domain_stage_.at(nxt), h_nxt,
+                (void)gpuMemcpyAsync(d_domain_stage_.at(nxt), h_nxt,
                                      domain_batch_elems * sizeof(T),
-                                     hipMemcpyHostToDevice,
+                                     gpuMemcpyHostToDevice,
                                      copy_stream_.at(nxt));
             }
             MPI_Alltoallv(d_domain_stage_.at(cur), u_sendcounts_.data(),
@@ -342,10 +336,10 @@ template <typename T> class CartesianWavefunctionTransposer {
             launch_3d_transpose(d_band_stage_.at(cur), d_dst, b_local_, true,
                                 work_stream_.at(cur));
         }
-        (void)hipDeviceSynchronize();
+        (void)gpuDeviceSynchronize();
         if (rem_states_ > 0) {
             forward_remainder(h_pinned_domain, d_gpu_cartesian_band);
-            (void)hipDeviceSynchronize();
+            (void)gpuDeviceSynchronize();
         }
     }
     void inverse(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
@@ -358,9 +352,9 @@ template <typename T> class CartesianWavefunctionTransposer {
         for (int step = 0; step < n_uniform_batches_; ++step) {
             size_t cur = static_cast<size_t>(step % 2);
             size_t nxt = static_cast<size_t>((step + 1) % 2);
-            (void)hipStreamSynchronize(work_stream_.at(cur));
+            (void)gpuStreamSynchronize(work_stream_.at(cur));
             if (step + 1 < n_uniform_batches_) {
-                (void)hipStreamSynchronize(copy_stream_.at(nxt));
+                (void)gpuStreamSynchronize(copy_stream_.at(nxt));
                 const T *d_nxt = d_gpu_cartesian_band +
                                  static_cast<size_t>((step + 1) * b_local_) *
                                      gpu_allocated_grid_;
@@ -374,16 +368,16 @@ template <typename T> class CartesianWavefunctionTransposer {
             if (domain_batch_elems > 0) {
                 T *h_dst = h_pinned_domain +
                            static_cast<size_t>(step) * domain_batch_elems;
-                (void)hipMemcpyAsync(h_dst, d_domain_stage_.at(cur),
+                (void)gpuMemcpyAsync(h_dst, d_domain_stage_.at(cur),
                                      domain_batch_elems * sizeof(T),
-                                     hipMemcpyDeviceToHost,
+                                     gpuMemcpyDeviceToHost,
                                      copy_stream_.at(cur));
             }
         }
-        (void)hipDeviceSynchronize();
+        (void)gpuDeviceSynchronize();
         if (rem_states_ > 0) {
             inverse_remainder(d_gpu_cartesian_band, h_pinned_domain);
-            (void)hipDeviceSynchronize();
+            (void)gpuDeviceSynchronize();
         }
     }
     int my_band_states() const {
@@ -399,22 +393,22 @@ template <typename T> class CartesianWavefunctionTransposer {
 
   private:
     void stage_pair_h2d(const T *h_a, const T *h_b, T *d_pair_dst,
-                        int states_per_peer, hipStream_t stream) {
+                        int states_per_peer, gpuStream_t stream) {
         size_t peer_bytes =
             static_cast<size_t>(states_per_peer) * my_g_local_ * sizeof(T);
         if (peer_bytes == 0)
             return;
         size_t dst_pitch = 2 * peer_bytes;
         size_t height = static_cast<size_t>(n_ranks_);
-        (void)hipMemcpy2DAsync(d_pair_dst, dst_pitch, h_a, peer_bytes,
-                               peer_bytes, height, hipMemcpyHostToDevice,
+        (void)gpuMemcpy2DAsync(d_pair_dst, dst_pitch, h_a, peer_bytes,
+                               peer_bytes, height, gpuMemcpyHostToDevice,
                                stream);
-        (void)hipMemcpy2DAsync(
+        (void)gpuMemcpy2DAsync(
             reinterpret_cast<char *>(d_pair_dst) + peer_bytes, dst_pitch, h_b,
-            peer_bytes, peer_bytes, height, hipMemcpyHostToDevice, stream);
+            peer_bytes, peer_bytes, height, gpuMemcpyHostToDevice, stream);
     }
     void launch_3d_transpose(const T *src, T *dst, int b_loc, bool to_cartesian,
-                             hipStream_t stream) {
+                             gpuStream_t stream) {
         if (b_loc <= 0 || max_g_local_ == 0)
             return;
         dim3 threads(256);
@@ -427,7 +421,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             halo_.hx, halo_.hy, halo_.hz, to_cartesian);
     }
     void launch_3d_scatter_pair(const T *src_pair, T *dst_a, T *dst_b,
-                                int b_loc, hipStream_t stream) {
+                                int b_loc, gpuStream_t stream) {
         if (b_loc <= 0 || max_g_local_ == 0)
             return;
         dim3 threads(256);
@@ -507,15 +501,15 @@ template <typename T> class CartesianWavefunctionTransposer {
             size_t d_off = static_cast<size_t>(r2_sdispls_.at(p));
             size_t cnt = static_cast<size_t>(r_sendcounts_.at(p));
             if (cnt > 0) {
-                (void)hipMemcpyAsync(d_domain_stage_.at(0) + d_off,
+                (void)gpuMemcpyAsync(d_domain_stage_.at(0) + d_off,
                                      h_pinned_a + h_off, cnt * sizeof(T),
-                                     hipMemcpyHostToDevice, copy_stream_.at(0));
-                (void)hipMemcpyAsync(d_domain_stage_.at(0) + d_off + cnt,
+                                     gpuMemcpyHostToDevice, copy_stream_.at(0));
+                (void)gpuMemcpyAsync(d_domain_stage_.at(0) + d_off + cnt,
                                      h_pinned_b + h_off, cnt * sizeof(T),
-                                     hipMemcpyHostToDevice, copy_stream_.at(0));
+                                     gpuMemcpyHostToDevice, copy_stream_.at(0));
             }
         }
-        (void)hipStreamSynchronize(copy_stream_.at(0));
+        (void)gpuStreamSynchronize(copy_stream_.at(0));
         MPI_Alltoallv(d_domain_stage_.at(0), r2_sendcounts_.data(),
                       r2_sdispls_.data(), get_mpi_type<T>(),
                       d_band_stage_.at(0), r2_recvcounts_.data(),
@@ -535,11 +529,11 @@ template <typename T> class CartesianWavefunctionTransposer {
             static_cast<size_t>(n_uniform_batches_ * b_local_) *
             gpu_allocated_grid_;
         if (rem_elems > 0) {
-            (void)hipMemcpyAsync(d_domain_stage_.at(0),
+            (void)gpuMemcpyAsync(d_domain_stage_.at(0),
                                  h_pinned_domain + offset_elems,
-                                 rem_elems * sizeof(T), hipMemcpyHostToDevice,
+                                 rem_elems * sizeof(T), gpuMemcpyHostToDevice,
                                  copy_stream_.at(0));
-            (void)hipStreamSynchronize(copy_stream_.at(0));
+            (void)gpuStreamSynchronize(copy_stream_.at(0));
         }
         MPI_Alltoallv(d_domain_stage_.at(0), r_sendcounts_.data(),
                       r_sdispls_.data(), get_mpi_type<T>(), d_band_stage_.at(0),
@@ -563,16 +557,16 @@ template <typename T> class CartesianWavefunctionTransposer {
             launch_3d_transpose(d_gpu_cartesian_band + band_offset,
                                 d_band_stage_.at(0), my_rem_local_, false,
                                 work_stream_.at(0));
-            (void)hipStreamSynchronize(work_stream_.at(0));
+            (void)gpuStreamSynchronize(work_stream_.at(0));
         }
         MPI_Alltoallv(d_band_stage_.at(0), r_recvcounts_.data(),
                       r_rdispls_.data(), get_mpi_type<T>(),
                       d_domain_stage_.at(0), r_sendcounts_.data(),
                       r_sdispls_.data(), get_mpi_type<T>(), comm_);
         if (rem_elems > 0) {
-            (void)hipMemcpyAsync(h_pinned_domain + offset_elems,
+            (void)gpuMemcpyAsync(h_pinned_domain + offset_elems,
                                  d_domain_stage_.at(0), rem_elems * sizeof(T),
-                                 hipMemcpyDeviceToHost, copy_stream_.at(0));
+                                 gpuMemcpyDeviceToHost, copy_stream_.at(0));
         }
     }
     MPI_Comm comm_ = MPI_COMM_NULL;
@@ -599,8 +593,8 @@ template <typename T> class CartesianWavefunctionTransposer {
     size_t *d_elem_offsets_ = nullptr;
     std::array<T *, 2> d_domain_stage_ = {{nullptr, nullptr}};
     std::array<T *, 2> d_band_stage_ = {{nullptr, nullptr}};
-    std::array<hipStream_t, 2> copy_stream_ = {{nullptr, nullptr}};
-    std::array<hipStream_t, 2> work_stream_ = {{nullptr, nullptr}};
+    std::array<gpuStream_t, 2> copy_stream_ = {{nullptr, nullptr}};
+    std::array<gpuStream_t, 2> work_stream_ = {{nullptr, nullptr}};
     std::vector<int> u_sendcounts_, u_sdispls_, u_recvcounts_, u_rdispls_;
     std::vector<int> u2_sendcounts_, u2_sdispls_, u2_recvcounts_, u2_rdispls_;
     std::vector<int> r_sendcounts_, r_sdispls_, r_recvcounts_, r_rdispls_;

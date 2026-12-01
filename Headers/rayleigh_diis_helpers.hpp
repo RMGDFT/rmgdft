@@ -1,17 +1,15 @@
 #pragma once
 
+#include "xplatform.h"
 #include "chebyshev_rmmdiis.hpp"
 #include "custom_stencils.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
-#include <hip/hip_runtime.h>
 #include <vector>
+#include "rmgtypedefs.h"
 
-#ifndef HIP_DEVICE
-#define HIP_DEVICE __attribute__((device))
-#endif
 
 HIP_DEVICE inline std::complex<double> rayleigh_to_complex64(float x) {
     return std::complex<double>(static_cast<double>(x), 0.0);
@@ -166,7 +164,7 @@ inline void launch_compute_local_smoother_shifts(
     const WaveT *d_psi, const WaveT *d_vnl, double *d_dot_partials,
     const std::vector<float> &h_eig_32, float *d_eig_loc_32, double vel,
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    int num_blocks = 256, hipStream_t stream = nullptr) {
+    int num_blocks = 256, gpuStream_t stream = nullptr) {
     if (my_band_states <= 0)
         return;
 
@@ -181,10 +179,10 @@ inline void launch_compute_local_smoother_shifts(
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
     std::vector<double> h_partials(total_partials);
-    (void)hipMemcpyAsync(h_partials.data(), d_dot_partials,
-                         total_partials * sizeof(double), hipMemcpyDeviceToHost,
+    (void)gpuMemcpyAsync(h_partials.data(), d_dot_partials,
+                         total_partials * sizeof(double), gpuMemcpyDeviceToHost,
                          stream);
-    (void)hipStreamSynchronize(stream);
+    (void)gpuStreamSynchronize(stream);
 
     double scale_vol = (vel > 0.0) ? vel : 1.0;
     std::vector<float> h_eig_loc(static_cast<size_t>(my_band_states), 0.0f);
@@ -201,9 +199,9 @@ inline void launch_compute_local_smoother_shifts(
         h_eig_loc.at(ub) = static_cast<float>(eig_loc);
     }
 
-    (void)hipMemcpyAsync(d_eig_loc_32, h_eig_loc.data(),
+    (void)gpuMemcpyAsync(d_eig_loc_32, h_eig_loc.data(),
                          static_cast<size_t>(my_band_states) * sizeof(float),
-                         hipMemcpyHostToDevice, stream);
+                         gpuMemcpyHostToDevice, stream);
 }
 
 // Updates eigenvalues using exact full-Hamiltonian Rayleigh quotient:
@@ -218,7 +216,7 @@ inline void launch_exact_rayleigh_update(
     typename PrecisionTraits<WaveT>::RealT *d_eig_wave, float *d_eig_32,
     double beta_mix, double max_step, double vel, int my_band_states, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz, int num_blocks = 256,
-    hipStream_t stream = nullptr) {
+    gpuStream_t stream = nullptr) {
     if (my_band_states <= 0 || beta_mix == 0.0)
         return;
     using RealT = typename PrecisionTraits<WaveT>::RealT;
@@ -234,10 +232,10 @@ inline void launch_exact_rayleigh_update(
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
     std::vector<double> h_partials(total_partials);
-    (void)hipMemcpyAsync(h_partials.data(), d_dot_partials,
-                         total_partials * sizeof(double), hipMemcpyDeviceToHost,
+    (void)gpuMemcpyAsync(h_partials.data(), d_dot_partials,
+                         total_partials * sizeof(double), gpuMemcpyDeviceToHost,
                          stream);
-    (void)hipStreamSynchronize(stream);
+    (void)gpuStreamSynchronize(stream);
 
     double scale_vol = (vel > 0.0) ? vel : 1.0;
 
@@ -277,15 +275,15 @@ inline void launch_exact_rayleigh_update(
     }
 #endif
 
-    (void)hipMemcpyAsync(d_eig_32, h_eig_32.data(),
+    (void)gpuMemcpyAsync(d_eig_32, h_eig_32.data(),
                          static_cast<size_t>(my_band_states) * sizeof(float),
-                         hipMemcpyHostToDevice, stream);
+                         gpuMemcpyHostToDevice, stream);
     if (d_eig_wave != nullptr && reinterpret_cast<const void *>(d_eig_wave) !=
                                      reinterpret_cast<const void *>(d_eig_32)) {
-        (void)hipMemcpyAsync(d_eig_wave, h_eig_wave.data(),
+        (void)gpuMemcpyAsync(d_eig_wave, h_eig_wave.data(),
                              static_cast<size_t>(my_band_states) *
                                  sizeof(RealT),
-                             hipMemcpyHostToDevice, stream);
+                             gpuMemcpyHostToDevice, stream);
     }
 }
 template <typename FieldT, int HaloRadius>
@@ -348,7 +346,7 @@ compute_diis_gram_matrix(const std::array<LowT *, 3> &d_hist_r, int hist_len,
                          std::complex<double> *d_dot_partials,
                          int my_band_states, int Nx, int Ny, int Nz, int Gx,
                          int Gy, int Gz, int num_blocks = 256,
-                         hipStream_t stream = nullptr) {
+                         gpuStream_t stream = nullptr) {
     std::vector<std::vector<std::complex<double>>> grams(
         static_cast<size_t>(my_band_states),
         std::vector<std::complex<double>>(

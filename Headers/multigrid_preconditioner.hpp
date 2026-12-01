@@ -9,7 +9,6 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <hip/hip_runtime.h>
 #include <vector>
 
 double coarse_lambda_max(int level);
@@ -77,10 +76,10 @@ template <typename LowT> class MultigridPreconditioner {
                 max_state_elems = band_elems;
 
             if (l > 0) {
-                (void)hipMalloc(&d_e_.at(ul), band_elems * sizeof(LowT));
-                (void)hipMalloc(&d_rhs_.at(ul), band_elems * sizeof(LowT));
-                (void)hipMemset(d_e_.at(ul), 0, band_elems * sizeof(LowT));
-                (void)hipMemset(d_rhs_.at(ul), 0, band_elems * sizeof(LowT));
+                (void)gpuMalloc(&d_e_.at(ul), band_elems * sizeof(LowT));
+                (void)gpuMalloc(&d_rhs_.at(ul), band_elems * sizeof(LowT));
+                (void)gpuMemset(d_e_.at(ul), 0, band_elems * sizeof(LowT));
+                (void)gpuMemset(d_rhs_.at(ul), 0, band_elems * sizeof(LowT));
             }
 
             cur_nx = (cur_nx + 1) / 2;
@@ -97,17 +96,17 @@ template <typename LowT> class MultigridPreconditioner {
                                     static_cast<size_t>(levels_.at(1).Gz)
                               : 1;
         size_t safe_states = static_cast<size_t>(std::max(1, my_band_states_));
-        (void)hipMalloc(&d_zero_vloc_, lvl1_grid_elems * sizeof(float));
-        (void)hipMalloc(&d_zero_eig_, safe_states * sizeof(float));
-        (void)hipMemset(d_zero_vloc_, 0, lvl1_grid_elems * sizeof(float));
-        (void)hipMemset(d_zero_eig_, 0, safe_states * sizeof(float));
+        (void)gpuMalloc(&d_zero_vloc_, lvl1_grid_elems * sizeof(float));
+        (void)gpuMalloc(&d_zero_eig_, safe_states * sizeof(float));
+        (void)gpuMemset(d_zero_vloc_, 0, lvl1_grid_elems * sizeof(float));
+        (void)gpuMemset(d_zero_eig_, 0, safe_states * sizeof(float));
 
-        (void)hipMalloc(&d_cheb_d_, max_state_elems * sizeof(LowT));
-        (void)hipMalloc(&d_cheb_Au_, max_state_elems * sizeof(LowT));
-        (void)hipMalloc(&d_res_scratch_, max_state_elems * sizeof(LowT));
-        (void)hipMemset(d_cheb_d_, 0, max_state_elems * sizeof(LowT));
-        (void)hipMemset(d_cheb_Au_, 0, max_state_elems * sizeof(LowT));
-        (void)hipMemset(d_res_scratch_, 0, max_state_elems * sizeof(LowT));
+        (void)gpuMalloc(&d_cheb_d_, max_state_elems * sizeof(LowT));
+        (void)gpuMalloc(&d_cheb_Au_, max_state_elems * sizeof(LowT));
+        (void)gpuMalloc(&d_res_scratch_, max_state_elems * sizeof(LowT));
+        (void)gpuMemset(d_cheb_d_, 0, max_state_elems * sizeof(LowT));
+        (void)gpuMemset(d_cheb_Au_, 0, max_state_elems * sizeof(LowT));
+        (void)gpuMemset(d_res_scratch_, 0, max_state_elems * sizeof(LowT));
 
         coarse_stencils_.resize(
             static_cast<size_t>(std::max(0, num_levels_ - 1)));
@@ -115,24 +114,24 @@ template <typename LowT> class MultigridPreconditioner {
     }
 
     ~MultigridPreconditioner() {
-        (void)hipDeviceSynchronize();
+        (void)gpuDeviceSynchronize();
         for (int l = 1; l < num_levels_; ++l) {
             size_t ul = static_cast<size_t>(l);
             if (d_e_.at(ul) != nullptr)
-                (void)hipFree(d_e_.at(ul));
+                (void)gpuFree(d_e_.at(ul));
             if (d_rhs_.at(ul) != nullptr)
-                (void)hipFree(d_rhs_.at(ul));
+                (void)gpuFree(d_rhs_.at(ul));
         }
         if (d_zero_vloc_ != nullptr)
-            (void)hipFree(d_zero_vloc_);
+            (void)gpuFree(d_zero_vloc_);
         if (d_zero_eig_ != nullptr)
-            (void)hipFree(d_zero_eig_);
+            (void)gpuFree(d_zero_eig_);
         if (d_cheb_d_ != nullptr)
-            (void)hipFree(d_cheb_d_);
+            (void)gpuFree(d_cheb_d_);
         if (d_cheb_Au_ != nullptr)
-            (void)hipFree(d_cheb_Au_);
+            (void)gpuFree(d_cheb_Au_);
         if (d_res_scratch_ != nullptr)
-            (void)hipFree(d_res_scratch_);
+            (void)gpuFree(d_res_scratch_);
     }
 
     MultigridPreconditioner(const MultigridPreconditioner &) = delete;
@@ -237,7 +236,7 @@ template <typename LowT> class MultigridPreconditioner {
     void smooth_fine_level(LowT *d_e0, const LowT *d_r0, const float *d_vloc_0,
                            const float *d_eigvals_fp32, int degree,
                            bool zero_initial_guess, bool periodic,
-                           hipStream_t stream) {
+                           gpuStream_t stream) {
         if (my_band_states_ <= 0 || degree <= 0)
             return;
         const auto &fine = levels_.at(0);
@@ -249,7 +248,7 @@ template <typename LowT> class MultigridPreconditioner {
     }
 
     void coarse_helmholtz_correction(LowT *d_e0, const LowT *d_r0,
-                                     bool periodic, hipStream_t stream) {
+                                     bool periodic, gpuStream_t stream) {
         if (my_band_states_ <= 0 || num_levels_ <= 1)
             return;
 
@@ -349,7 +348,7 @@ template <typename LowT> class MultigridPreconditioner {
                             static_cast<size_t>(fine.Gx) *
                             static_cast<size_t>(fine.Gy) *
                             static_cast<size_t>(fine.Gz);
-            (void)hipMemsetAsync(d_e0, 0, elems0 * sizeof(LowT), stream);
+            (void)gpuMemsetAsync(d_e0, 0, elems0 * sizeof(LowT), stream);
             launch_prolongate_add_3d<LowT, 4, 1>(
                 d_e_.at(1), d_e0, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
@@ -366,7 +365,7 @@ template <typename LowT> class MultigridPreconditioner {
     template <typename T, int HaloRadius>
     void compute_residual_vec(const T *d_rhs, const T *d_Au, T *d_res_out,
                               const MultigridLevelConfig &lvl,
-                              hipStream_t stream) {
+                              gpuStream_t stream) {
         dim3 threads(64, 4, 1);
         dim3 blocks(static_cast<unsigned int>((lvl.Nz + 63) / 64),
                     static_cast<unsigned int>((lvl.Ny + 3) / 4),

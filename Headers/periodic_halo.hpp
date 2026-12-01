@@ -2,15 +2,8 @@
 
 #include <cassert>
 #include <cstdint>
-#include <hip/hip_runtime.h>
+#include "xplatform.h"
 
-#ifndef HIP_GLOBAL
-#define HIP_GLOBAL __attribute__((global))
-#endif
-
-#ifndef HIP_RESTRICT
-#define HIP_RESTRICT __restrict
-#endif
 
 // Sweep 1: Periodic X wrap
 template <typename FieldT, int HaloRadius>
@@ -101,7 +94,7 @@ template <typename FieldT, int HaloRadius>
 inline void launch_fill_periodic_halo(FieldT *d_field, int my_band_states,
                                       int Nx, int Ny, int Nz, int Gx, int Gy,
                                       int Gz, bool periodic = true,
-                                      hipStream_t stream = nullptr) {
+                                      gpuStream_t stream = nullptr) {
     if (my_band_states <= 0 || !periodic)
         return;
     assert(Gx == Nx + 2 * HaloRadius);

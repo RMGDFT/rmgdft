@@ -1,25 +1,13 @@
 #pragma once
 
+#include "xplatform.h"
 #include "periodic_halo.hpp"
 #include <cassert>
 #include <cmath>
 #include <complex>
 #include <cstddef>
-#include <hip/hip_runtime.h>
 #include <type_traits>
 #include <vector>
-
-#ifndef HIP_DEVICE
-#define HIP_DEVICE __attribute__((device))
-#endif
-
-#ifndef HIP_GLOBAL
-#define HIP_GLOBAL __attribute__((global))
-#endif
-
-#ifndef HIP_RESTRICT
-#define HIP_RESTRICT __restrict__
-#endif
 
 // ============================================================================
 // 1. PRECISION TRAITS & COMPLEX HELPERS
@@ -251,7 +239,7 @@ inline void launch_shifted_hamiltonian(
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
     const CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
         &stencil,
-    bool periodic = true, hipStream_t stream = nullptr) {
+    bool periodic = true, gpuStream_t stream = nullptr) {
     if (my_band_states <= 0)
         return;
 
@@ -318,7 +306,7 @@ inline void launch_fine_residual_and_downcast(
     typename PrecisionTraits<WaveT>::LowT *d_r_32, int my_band_states, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz,
     const std::vector<StencilTap<std::complex<double>>> &fine_taps,
-    hipStream_t stream = nullptr, WaveT *d_r_wave = nullptr) {
+    gpuStream_t stream = nullptr, WaveT *d_r_wave = nullptr) {
     if (my_band_states <= 0)
         return;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
