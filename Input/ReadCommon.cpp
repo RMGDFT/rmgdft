@@ -1048,13 +1048,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Grid coalescing factor.",
             "coalesce_factor must lie in the range (1,24). Resetting to default value of 4.", CONTROL_OPTIONS|EXPERT_OPTION);
 
-    If.RegisterInputKey("coalesce_type", NULL, &lc.coalesce_type, "none",
+    If.RegisterInputKey("coalesce_type", NULL, &lc.coalesce_type, "auto",
                      CHECK_AND_TERMINATE, OPTIONAL, coalesce_type,
 "RMG supports two types of grid coalescence, full is only "
 "available on systems with GPU aware MPI and is preferred "
 "when such hardware is available, partial can be used on "
 "systems with or without GPUs. ",
-                     "coalesce_type must be either \"none\", \"full\" or \"partial\". Terminating. ", CONTROL_OPTIONS|EXPERT_OPTION);
+                     "coalesce_type must be either \"auto\", \"none\", \"full\" or \"partial\". Terminating. ", CONTROL_OPTIONS|EXPERT_OPTION);
     
     If.RegisterInputKey("charge_density_mixing", &lc.init_mix, 0.0, 1.0, 0.5,
             CHECK_AND_FIX, OPTIONAL,
@@ -1301,6 +1301,10 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("verbose", &lc.verbose, false,
             "Flag for writing out extra information ", CONTROL_OPTIONS);
+
+    If.RegisterInputKey("flush_output", &lc.flush_output, false,
+            "If set to true SCF output is immediately flushed to stdout "
+            "which can be useful for debuggin but can degrade performance. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("folded_spectrum", &lc.use_folded_spectrum, false, 
             "When the number of eigenvectors is large using folded_spectrum is "

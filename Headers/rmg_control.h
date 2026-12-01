@@ -265,6 +265,9 @@ public:
     /** Flag for verbose output. Read from input file. 0=short output, 1=verbose */
     bool verbose;
 
+    /** flag to immediately flush output during the SCF loop. */
+    bool flush_output;
+
     /** Flag for write the pseudopotential  */
     bool write_pp_flag;
 

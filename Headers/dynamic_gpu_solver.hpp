@@ -6,6 +6,7 @@
 #include "defect_correction_solver.hpp"
 #include "multigrid_preconditioner.hpp"
 #include "rayleigh_diis_helpers.hpp"
+#include "RmgTimer.h"
 
 #include <algorithm>
 #include <array>
@@ -294,6 +295,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
         WaveT *d_psi = reinterpret_cast<WaveT *>(raw_psi_band_);
         WaveT *d_vnl = reinterpret_cast<WaveT *>(raw_vnl_band_);
+        RmgTimer *RT1 = new RmgTimer("3-MgridSubspace: fwd transpose");
         if constexpr (std::is_same_v<WaveT, Wave32T>) {
             transposer_32_->forward_pair(h_psi_block, h_vnl_block, d_psi,
                                          d_vnl);
@@ -301,6 +303,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             transposer_64_->forward_pair(h_psi_block, h_vnl_block, d_psi,
                                          d_vnl);
         }
+        delete RT1;
         if (my_active_states > 0) {
             std::array<WaveT *, 3> hist_psi_typed = {
                 {reinterpret_cast<WaveT *>(bstate.raw_hist_psi.at(0)),
@@ -319,11 +322,13 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                 Nz_, Gx_, Gy_, Gz_, vel_, periodic_, eig_mix_fraction,
                 eig_max_step, fg_step, stream);
         }
+        RT1 = new RmgTimer("3-MgridSubspace: inv transpose");
         if constexpr (std::is_same_v<WaveT, Wave32T>) {
             transposer_32_->inverse(d_psi, h_psi_block);
         } else {
             transposer_64_->inverse(d_psi, h_psi_block);
         }
+        delete RT1;
         // Gather updated eigenvalues across ranks via MPI_Allreduce(MPI_SUM)
         // using exact my_state_indices_
         std::vector<double> local_block_eigs(

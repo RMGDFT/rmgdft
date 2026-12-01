@@ -256,7 +256,7 @@ void CheckSetDefault(void)
         // Full coalesce is controlled by coalesce_type so turn partials off
         pct.coalesce_factor = 1;
         ct.coalesce_states = false;
-#if !HIP_ENABLED
+#if !HIP_ENABLED || !GPU_AWARE_MPI
         ct.coalesce_type = NO_COALESCE;
         if(my_rank==0)
             printf("Disabling full coalescence as it's only available for HIP builds.\n");
@@ -266,5 +266,14 @@ void CheckSetDefault(void)
 
         if(ct.noncoll && my_rank==0)
             printf("Disabling full coalescence as it's not available for noncollinear magnetism.\n");
+    }
+    else if(ct.coalesce_type == AUTO_COALESCE)
+    {
+        ct.coalesce_type = NO_COALESCE;
+#if HIP_ENABLED && GPU_AWARE_MPI
+        ct.coalesce_type = FULL_COALESCE;
+        if(my_rank==0)
+            printf("HIP and gpu aware mpi enabled so full coalescence is turned on.\n");
+#endif
     }
 }

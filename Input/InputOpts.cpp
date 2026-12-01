@@ -64,6 +64,7 @@
         {"none", 0},
         {"full", 1},
         {"partial", 2},
+        {"auto", 3},
         };
 
  std::unordered_map<std::string, int> lattice_units = {

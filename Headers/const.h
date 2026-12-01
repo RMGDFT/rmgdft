@@ -297,4 +297,5 @@
 #define NO_COALESCE  0
 #define FULL_COALESCE  1
 #define PARTIAL_COALESCE  2
+#define AUTO_COALESCE  3
 

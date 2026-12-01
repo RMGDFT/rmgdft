@@ -49,7 +49,7 @@ template <typename OrbitalType> bool Scf (
 {
     if(ct.verbose) {
         printf("PE: %d  start scf \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
 
 
@@ -302,12 +302,12 @@ template <typename OrbitalType> bool Scf (
     /* Take care of occupation filling */
     if(ct.verbose) {
         printf("PE: %d  start find Fermi \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     ct.efermi = Fill (Kptr, ct.occ_width, ct.nel, ct.occ_mix, ct.num_states, ct.occ_flag, ct.mp_order);
     if(ct.verbose) {
         printf("PE: %d  done find Fermi \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
 
     rmg::printlog ("\n");
@@ -318,24 +318,24 @@ template <typename OrbitalType> bool Scf (
     // Eigenvalues are based on in potentials and density
     if(ct.verbose) {
         printf("PE: %d  start GetTe \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     GetTe (rho, rhocore, rhoc, vh, vxc, Kptr, !ct.scf_steps);
     if(ct.verbose) {
         printf("PE: %d  donet GetTe \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
 
     /* Generate new density */
     RT1 = new RmgTimer("2-Scf steps: GetNewRho");
     if(ct.verbose) {
         printf("PE: %d  start GetNewRho \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     GetNewRho(Kptr, new_rho.data());
     if(ct.verbose) {
         printf("PE: %d  done GetNewRho \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     new_rho.get_oppo();
     delete(RT1);
@@ -537,7 +537,7 @@ template <typename OrbitalType> bool Scf (
     vh = vh_out;
     if(ct.verbose) {
         printf("PE: %d  done scf \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     return CONVERGED;
 }                               /* end scf */
