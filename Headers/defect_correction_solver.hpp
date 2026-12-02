@@ -1,5 +1,6 @@
 #pragma once
 
+#include "xplatform.h"
 #include "chebyshev_rmmdiis.hpp"
 #include "custom_stencils.hpp"
 #include "mg_smoother_gpu.hpp"
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <complex>
-#include <hip/hip_runtime.h>
 #include <vector>
 
 template <typename WaveT>

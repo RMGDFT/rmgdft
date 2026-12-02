@@ -161,8 +161,10 @@ void gpuPackSqToUpTr(std::complex<double> *matrix, std::complex<float> *packed, 
     
     // Bounded grid size safely handles any value of N up to hardware limits
     int gridSize = 4096; 
-
-    hipLaunchKernelGGL(packUpperTriangular, dim3(gridSize), dim3(blockSize), 0, 0, (Complex<double> *)matrix, (Complex<float> *)packed, N);
+    packUpperTriangular<<<dim3(gridSize), dim3(blockSize), 0, 0>>>(
+                       (Complex<double> *)matrix, 
+                       (Complex<float> *)packed, 
+                       N);
 }
 
 void gpuUnPackTrToSq(std::complex<double> *matrix, std::complex<float> *packed, size_t N)
@@ -175,8 +177,11 @@ void gpuUnPackTrToSq(double *matrix, float *packed, size_t N)
     
     // Bounded grid size safely handles any value of N up to hardware limits
     int gridSize = 4096;
-            
-    hipLaunchKernelGGL(unpackUpperTriangular, dim3(gridSize), dim3(blockSize), 0, 0, matrix, packed, N);
+    unpackUpperTriangular<<<dim3(gridSize), dim3(blockSize), 0, 0>>>(
+                          matrix, 
+                          packed, 
+                          N);
+        
     //hipDeviceSynchronize();
 }
 

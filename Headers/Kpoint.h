@@ -42,7 +42,7 @@
 #include <mpi.h>
 #include <boost/pool/pool.hpp>
 #include "GridObject.h"
-#if HIP_ENABLED && GPU_AWARE_MPI
+#if (HIP_ENABLED ||CUDA_ENABLED) && GPU_AWARE_MPI
     #include "gpu_solver_bridge.hpp"
 #endif
 
@@ -192,7 +192,7 @@ public:
     KpointType *nl_weight;
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     KpointType *nl_weight_gpu;
-#if HIP_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED
     GpuSolverBridge< KpointType > *mg_bridge = nullptr;
 #endif
 #endif

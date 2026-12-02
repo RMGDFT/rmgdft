@@ -75,7 +75,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
     int irem = this->nstates % bs;
     for(int ib=0;ib < nb;ib++)
     {
-#if HIP_ENABLED && GPU_AWARE_MPI
+#if (HIP_ENABLED || CUDA_ENABLED) && GPU_AWARE_MPI
          if(ct.coalesce_type == FULL_COALESCE)
              MgridSubspaceBlockedGpu (ib*bs, bs, bs, vtot_psi, vxc_psi);
          else
@@ -84,7 +84,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
     }
     if(irem)
     {
-#if HIP_ENABLED && GPU_AWARE_MPI
+#if (HIP_ENABLED || CUDA_ENABLED) && GPU_AWARE_MPI
          if(ct.coalesce_type == FULL_COALESCE)
             MgridSubspaceBlockedGpu(nb*bs, irem, bs, vtot_psi, vxc_psi);
          else
@@ -292,7 +292,7 @@ std::barrier<> bbarier(active_threads);
 }
 
 
-#if HIP_ENABLED && GPU_AWARE_MPI
+#if (HIP_ENABLED || CUDA_ENABLED) && GPU_AWARE_MPI
 #include "gpu_solver_bridge.hpp"
 #include "rmg_gpu_taps.hpp"
 #include "vloc_gather.hpp"

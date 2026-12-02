@@ -88,8 +88,11 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "DEBUG")
     set(CUDA_NVCC_FLAGS_DEBUG "${CUDA_NVCC_FLAGS_DEBUG} ${NV_SM} ${NV_COMP} -std=c++20 -DCUDA_API_PER_THREAD_DEFAULT_STREAM=1 --expt-relaxed-constexpr --extended-lambda")
 endif()
 
-set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} ${NV_SM} ${NV_COMP} -std=c++20 --expt-relaxed-constexpr --extended-lambda -I$(MPICH_DIR)/include -I$(MPI_CXX_COMPILER_INCLUDE_DIRS)" CACHE STRING "NVCC flags" FORCE)
+set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} ${NV_SM} ${NV_COMP} -std=c++20 --expt-relaxed-constexpr --extended-lambda -I$(MPICH_DIR)/include" CACHE STRING "NVCC flags" FORCE)
 
+if(MPI_CXX_INCLUDE_DIRS)
+    include_directories(${MPI_CXX_INCLUDE_DIRS})
+endif()
 
 add_definitions( "-DMIN_CUDA_ARCH=${MIN_ARCH}" )
 set(LIB_TYPE STATIC)
@@ -106,6 +109,7 @@ set(LIB_TYPE STATIC)
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuVxc_x_psi_noncoll.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuRhomatrixConvert.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuCommuteMatrix.cu
+  ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_solver_bridge.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_conversions.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuTiledM_transpose.cu)
 
