@@ -165,12 +165,12 @@ void GpuSolverBridge< Canonical64T >::solve_block_64(
 
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::pin_host_memory(void* ptr, std::size_t bytes) {
-    (void)hipHostRegister(ptr, bytes, hipHostRegisterDefault);
+    (void)gpuHostRegister(ptr, bytes, gpuHostRegisterDefault);
 }
 
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::unpin_host_memory(void* ptr) {
-    (void)hipHostUnregister(ptr);
+    (void)gpuHostUnregister(ptr);
 }
 
 template class GpuSolverBridge< double >;
