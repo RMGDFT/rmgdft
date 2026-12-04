@@ -31,8 +31,12 @@
     #define gpuStreamSynchronize    hipStreamSynchronize
     #define gpuGetLastError         hipGetLastError
     #define gpuGetErrorString       hipGetErrorString
+    #define gpuMemoryTypeDevice     hipMemoryTypeDevice
+    #define gpuPointerAttribute_t   hipPointerAttribute_t
+    #define gpuPointerGetAttributes hipPointerGetAttributes
+#endif
 
-#elif CUDA_ENABLED
+#if CUDA_ENABLED
     #include <cuda_runtime.h>
     #include <cublas_v2.h>
 
@@ -63,5 +67,8 @@
     #define gpuStreamSynchronize    cudaStreamSynchronize
     #define gpuGetLastError         cudaGetLastError
     #define gpuGetErrorString       cudaGetErrorString
+    #define gpuMemoryTypeDevice     cudaMemoryTypeDevice
+    #define gpuPointerAttribute_t   cudaPointerAttributes
+    #define gpuPointerGetAttributes cudaPointerGetAttributes
 #endif
 

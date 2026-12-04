@@ -20,7 +20,6 @@
  *
 */
 
-#if HIP_ENABLED
 #include "Gpufuncs.h"
 #include <hip/hip_runtime.h>
 #include <algorithm>
@@ -173,4 +172,3 @@ void gpu_psi_gather(T *block_matrix, T *distAij, int this_block_size_row, int ns
 template void gpu_psi_gather(double *, double *, int, int, int, int, int, int, int, int, int, int, int);
 template void gpu_psi_gather(std::complex<double> *, std::complex<double> *, int, int, int, int, int, int, int, int, int, int, int);
 
-#endif

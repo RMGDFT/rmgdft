@@ -189,6 +189,9 @@ void gpuPackSqToUpTr(double *matrix, float *packed, size_t N);
 void gpuUnPackTrToSq(double *matrix, float *packed, size_t N);
 void gpuPackSqToUpTr(std::complex<double> *matrix, std::complex<float> *packed, size_t N);
 void gpuUnPackTrToSq(std::complex<double> *matrix, std::complex<float> *packed, size_t N);
+template <typename T>
+void gpu_psi_gather(T *block_matrix, T *distAij, int this_block_size_row, int nstates, int num_blocks, 
+                    int nb, int mb, int mxllda, int ib, int myrow, int mycol, int nprow, int npcol);
 
 #endif
 

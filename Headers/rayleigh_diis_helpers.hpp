@@ -11,33 +11,51 @@
 #include "rmgtypedefs.h"
 
 
-HIP_DEVICE inline std::complex<double> rayleigh_to_complex64(float x) {
-    return std::complex<double>(static_cast<double>(x), 0.0);
+HIP_DEVICE inline Complex<double> rayleigh_to_complex64(float x) {
+    return Complex<double>(static_cast<double>(x), 0.0);
 }
-HIP_DEVICE inline std::complex<double> rayleigh_to_complex64(double x) {
-    return std::complex<double>(x, 0.0);
+
+HIP_DEVICE inline Complex<double> rayleigh_to_complex64(double x) {
+    return Complex<double>(x, 0.0);
 }
-HIP_DEVICE inline std::complex<double>
-rayleigh_to_complex64(std::complex<float> x) {
-    return std::complex<double>(static_cast<double>(x.real()),
-                                static_cast<double>(x.imag()));
+
+template <typename T>
+HIP_DEVICE inline Complex<double> rayleigh_to_complex64(const Complex<T> &x) {
+    return Complex<double>(static_cast<double>(x.real()),
+                           static_cast<double>(x.imag()));
 }
-HIP_DEVICE inline std::complex<double>
-rayleigh_to_complex64(std::complex<double> x) {
-    return x;
+
+template <typename T,
+          typename std::enable_if<
+              !std::is_same<Complex<T>, std::complex<T>>::value, int>::type = 0>
+HIP_DEVICE inline Complex<double>
+rayleigh_to_complex64(const std::complex<T> &x) {
+    const T *parts = reinterpret_cast<const T *>(&x);
+    return Complex<double>(static_cast<double>(parts[0]),
+                           static_cast<double>(parts[1]));
 }
 
 template <typename OutT>
-HIP_DEVICE inline OutT rayleigh_cast_from_complex64(std::complex<double> v) {
-    if constexpr (std::is_same_v<OutT, float>) {
-        return static_cast<float>(v.real());
-    } else if constexpr (std::is_same_v<OutT, double>) {
-        return v.real();
-    } else if constexpr (std::is_same_v<OutT, std::complex<float>>) {
-        return std::complex<float>(static_cast<float>(v.real()),
-                                   static_cast<float>(v.imag()));
-    } else {
+HIP_DEVICE inline OutT rayleigh_cast_from_complex64(const Complex<double> &v) {
+    if constexpr (std::is_same<OutT, Complex<float>>::value) {
+        return Complex<float>(static_cast<float>(v.real()),
+                              static_cast<float>(v.imag()));
+    } else if constexpr (std::is_same<OutT, Complex<double>>::value) {
         return v;
+    } else if constexpr (std::is_same<OutT, std::complex<float>>::value) {
+        std::complex<float> out;
+        float *parts = reinterpret_cast<float *>(&out);
+        parts[0] = static_cast<float>(v.real());
+        parts[1] = static_cast<float>(v.imag());
+        return out;
+    } else if constexpr (std::is_same<OutT, std::complex<double>>::value) {
+        std::complex<double> out;
+        double *parts = reinterpret_cast<double *>(&out);
+        parts[0] = v.real();
+        parts[1] = v.imag();
+        return out;
+    } else {
+        return static_cast<OutT>(v.real());
     }
 }
 
@@ -75,8 +93,8 @@ HIP_GLOBAL void batched_psi_res_dot_kernel(
                 static_cast<size_t>(Gz) +
             static_cast<size_t>(iz + HaloRadius);
 
-        std::complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
-        std::complex<double> rv = rayleigh_to_complex64(rb[g_idx]);
+        Complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
+        Complex<double> rv = rayleigh_to_complex64(rb[g_idx]);
         local_dot += pv.real() * rv.real() + pv.imag() * rv.imag();
     }
 
@@ -133,8 +151,10 @@ HIP_GLOBAL void batched_psi_vnl_dot_kernel(const WaveT *HIP_RESTRICT psi,
                 static_cast<size_t>(Gz) +
             static_cast<size_t>(iz + HaloRadius);
 
-        std::complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
-        std::complex<double> vnv = rayleigh_to_complex64(vnb[g_idx]);
+        //std::complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
+        //std::complex<double> vnv = rayleigh_to_complex64(vnb[g_idx]);
+        Complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
+        Complex<double> vnv = rayleigh_to_complex64(vnb[g_idx]);
         local_dot += pv.real() * vnv.real() + pv.imag() * vnv.imag();
     }
 
@@ -309,6 +329,7 @@ HIP_GLOBAL void copy_interior_field_kernel(const FieldT *HIP_RESTRICT src,
         static_cast<size_t>(iz + HaloRadius);
     dst[idx] = src[idx];
 }
+
 template <typename FieldT, int HaloRadius>
 HIP_GLOBAL void combine_diis_history_kernel(
     const FieldT *const *HIP_RESTRICT hist_ptrs,
@@ -331,19 +352,20 @@ HIP_GLOBAL void combine_diis_history_kernel(
          static_cast<size_t>(iy + HaloRadius)) *
             static_cast<size_t>(Gz) +
         static_cast<size_t>(iz + HaloRadius);
-    std::complex<double> acc{0.0, 0.0};
+    Complex<double> acc{0.0, 0.0};
     for (int m = 0; m < hist_len; ++m) {
-        std::complex<double> cm = rayleigh_to_complex64(
+        Complex<double> cm = rayleigh_to_complex64(
             coeffs[static_cast<size_t>(b * hist_len + m)]);
-        std::complex<double> vm = rayleigh_to_complex64(hist_ptrs[m][idx]);
+        Complex<double> vm = rayleigh_to_complex64(hist_ptrs[m][idx]);
         acc += cm * vm;
     }
     dst[idx] = rayleigh_cast_from_complex64<FieldT>(acc);
 }
+
 template <typename LowT, int HaloRadius>
 inline std::vector<std::vector<std::complex<double>>>
 compute_diis_gram_matrix(const std::array<LowT *, 3> &d_hist_r, int hist_len,
-                         std::complex<double> *d_dot_partials,
+                         Complex<double> *d_dot_partials,
                          int my_band_states, int Nx, int Ny, int Nz, int Gx,
                          int Gy, int Gz, int num_blocks = 256,
                          gpuStream_t stream = nullptr) {
@@ -356,16 +378,20 @@ compute_diis_gram_matrix(const std::array<LowT *, 3> &d_hist_r, int hist_len,
         return grams;
     auto full_m3 = compute_batched_gram_m3<LowT, HaloRadius>(
         d_hist_r.at(0), d_hist_r.at(hist_len > 1 ? 1 : 0),
-        d_hist_r.at(hist_len > 2 ? 2 : 0), d_dot_partials, my_band_states, Nx,
-        Ny, Nz, Gx, Gy, Gz, num_blocks, stream);
+        d_hist_r.at(hist_len > 2 ? 2 : 0),
+        d_dot_partials, my_band_states,
+        Nx, Ny, Nz, Gx, Gy, Gz, num_blocks, stream);
     for (int b = 0; b < my_band_states; ++b) {
         size_t ub = static_cast<size_t>(b);
         for (int i = 0; i < hist_len; ++i) {
             for (int j = 0; j < hist_len; ++j) {
-                grams.at(ub).at(static_cast<size_t>(i * hist_len + j)) =
+                const auto &val =
                     full_m3.at(ub).at(static_cast<size_t>(i * 3 + j));
+                grams.at(ub).at(static_cast<size_t>(i * hist_len + j)) =
+                    std::complex<double>(val.real(), val.imag());
             }
         }
     }
     return grams;
 }
+

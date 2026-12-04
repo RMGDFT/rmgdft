@@ -70,9 +70,10 @@ HIP_GLOBAL void project_correction_orthogonal_kernel(
         static_cast<size_t>(iz + HaloRadius);
 
     double scale_vol = (vel > 0.0) ? vel : 1.0;
-    std::complex<double> ov = overlaps[b] * scale_vol;
-    std::complex<double> pv = rayleigh_to_complex64(psi[idx]);
-    std::complex<double> cv = rayleigh_to_complex64(corr_32[idx]);
+    Complex<double> ov_raw = rayleigh_to_complex64(overlaps[b]);
+    Complex<double> ov(ov_raw.real() * scale_vol, ov_raw.imag() * scale_vol);
+    Complex<double> pv = rayleigh_to_complex64(psi[idx]);
+    Complex<double> cv = rayleigh_to_complex64(corr_32[idx]);
 
     corr_32[idx] = rayleigh_cast_from_complex64<LowT>(cv - ov * pv);
 }
@@ -208,10 +209,16 @@ void run_single_defect_correction_gpu(
 
         downcast_field_to_fp32_kernel<WaveT><<<blocks, threads, 0, stream>>>(
             d_psi_band, d_r_32, Nx, Ny, Nz, Gx, Gy, Gz);
+#if 1
+auto ov_gram = compute_batched_gram_m3<LowT, 4>(
+    d_r_32, d_e_32, d_e_32,
+    reinterpret_cast<Complex<double>*>(d_dot_partials),
+    my_states, Nx, Ny, Nz, Gx, Gy, Gz, DOT_BLOCKS, stream);
+#else
         auto ov_gram = compute_batched_gram_m3<LowT, 4>(
             d_r_32, d_e_32, d_e_32, d_dot_partials, my_states, Nx, Ny, Nz, Gx,
             Gy, Gz, DOT_BLOCKS, stream);
-
+#endif
         std::vector<std::complex<double>> h_overlaps(
             static_cast<size_t>(my_states));
         for (int b = 0; b < my_states; ++b) {
@@ -238,14 +245,22 @@ void run_single_defect_correction_gpu(
     // compute_lambda)
     if (diis_hist_len >= 2) {
         auto grams = compute_diis_gram_matrix<LowT, 4>(
-            d_hist_r, diis_hist_len, d_dot_partials, my_states, Nx, Ny, Nz, Gx,
+            d_hist_r, diis_hist_len, reinterpret_cast<Complex<double>*>(d_dot_partials), my_states, Nx, Ny, Nz, Gx,
             Gy, Gz, DOT_BLOCKS, stream);
         std::vector<LowT> h_coeffs(
             static_cast<size_t>(my_states * diis_hist_len));
-        std::vector<std::complex<double>> c_vec;
+#if 0
+        std::vector<Complex<double>> c_vec;
         for (int b = 0; b < my_states; ++b) {
             solve_small_diis_system(diis_hist_len,
                                     grams.at(static_cast<size_t>(b)), c_vec);
+#else
+std::vector<Complex<double>> c_vec;
+for (int b = 0; b < my_states; ++b) {
+    const auto &g_row = grams.at(static_cast<size_t>(b));
+    std::vector<Complex<double>> G_mat(g_row.begin(), g_row.end());
+    solve_small_diis_system(diis_hist_len, G_mat, c_vec);
+#endif
             for (int m = 0; m < diis_hist_len; ++m) {
                 h_coeffs.at(static_cast<size_t>(b * diis_hist_len + m)) =
                     cast_scalar_from_complex64<LowT>(
@@ -282,7 +297,7 @@ void run_single_defect_correction_gpu(
                 d_p_wave, d_r_wave, d_vloc_wave, d_eig_wave, d_r_wave, d_e_32,
                 my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream);
             auto lam_gram = compute_batched_gram_m3<LowT, 4>(
-                d_e_32, d_r_32, d_e_32, d_dot_partials, my_states, Nx, Ny, Nz,
+                d_e_32, d_r_32, d_e_32, reinterpret_cast<Complex<double>*>(d_dot_partials), my_states, Nx, Ny, Nz,
                 Gx, Gy, Gz, DOT_BLOCKS, stream);
             for (int b = 0; b < my_states; ++b) {
                 const auto &G = lam_gram.at(static_cast<size_t>(b));
@@ -306,6 +321,7 @@ void run_single_defect_correction_gpu(
         (void)gpuMemcpyAsync(d_inv_norms, h_lambdas.data(),
                              static_cast<size_t>(my_states) * sizeof(RealT),
                              gpuMemcpyHostToDevice, stream);
+// This is the extrapolation
         rmm_step_axpy_per_band_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
             d_r_wave, d_p_wave, d_psi_band, d_inv_norms, Nx, Ny, Nz, Gx, Gy,
             Gz);

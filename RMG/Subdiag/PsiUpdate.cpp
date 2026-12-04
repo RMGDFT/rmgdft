@@ -70,7 +70,7 @@ void PsiUpdate (int nstates, int pbasis_noncoll, KpointType *distAij, int dist_l
     // Begin rotation
     //
     char *trans_n = "n";
-#if HIP_ENABLED && GPU_AWARE_MPI
+#if (HIP_ENABLED || CUDA_ENABLED) && GPU_AWARE_MPI
 
     rmg::dvector<KpointType> block_matrix(nb*nstates);
     rmg::dvector<KpointType> d_distAij(dist_length);

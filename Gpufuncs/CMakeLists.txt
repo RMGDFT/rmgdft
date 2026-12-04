@@ -111,6 +111,7 @@ set(LIB_TYPE STATIC)
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuCommuteMatrix.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_solver_bridge.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_conversions.cu
+  ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_psi_gather.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuTiledM_transpose.cu)
 
 endif(RMG_CUDA_ENABLED)
@@ -139,7 +140,7 @@ set_source_files_properties(
     GpuCommuteMatrix.hip.cpp
     GpuTiledM_transpose.hip.cpp
     gpu_conversions.hip.cpp
-    gpu_psi_gather.hip.cpp
+    gpu_psi_gather.cu
     gpu_solver_bridge.cu
     gpu_conversions.cu
     PROPERTIES HIP_SOURCE_PROPERTY_FORMAT 1)
@@ -158,7 +159,7 @@ hip_add_library(Gpufuncs
     GpuRhomatrixConvert.hip.cpp
     GpuCommuteMatrix.hip.cpp
     GpuTiledM_transpose.hip.cpp
-    gpu_psi_gather.hip.cpp
+    gpu_psi_gather.cu
     gpu_solver_bridge.cu
     gpu_conversions.cu
     HIPCC_OPTIONS ${MY_HIPCC_OPTIONS})

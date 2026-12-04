@@ -29,6 +29,7 @@
 #include "transition.h"
 #include <typeinfo>
 #include <complex>
+#include "xplatform.h"
 
 template void rmg::allreduce<int>(int*, int, MPI_Comm);
 template void rmg::allreduce<float>(float*, int, MPI_Comm);
@@ -54,14 +55,8 @@ void rmg::init_reduce(void) {
     // Buffer for large all reduce operations
     if(!sbuf)
     {
-#if CUDA_ENABLED
-        cudaMalloc((void **)&sbuf, block_size*sizeof(double));
-        cudaMalloc((void **)&rbuf, block_size*sizeof(double));
-#endif
-#if HIP_ENABLED
-        hipMalloc((void **)&sbuf, block_size*sizeof(double));
-        hipMalloc((void **)&rbuf, block_size*sizeof(double));
-#endif
+        gpuMalloc((void **)&sbuf, block_size*sizeof(double));
+        gpuMalloc((void **)&rbuf, block_size*sizeof(double));
     }
 #endif
 
@@ -85,7 +80,7 @@ void rmg::init_reduce(void) {
         for(int thread = 0;thread < 10*ct.MG_THREADS_PER_NODE + 1;thread++)
         {
             MPI_Comm_dup(pct.coalesced_local_comm, &coalesced_local_comm_pool[thread]);
-        MPI_Comm_dup(pct.coalesced_grid_comm, &coalesced_comm_pool[thread]);
+            MPI_Comm_dup(pct.coalesced_grid_comm, &coalesced_comm_pool[thread]);
         }
     }
 }
@@ -226,30 +221,30 @@ void rmg::block_allreduce(double *mat, size_t count, MPI_Comm comm)
     size_t rem = count % block_size;
     double *tptr = mat;
 
-#if GPU_AWARE_MPI && HIP_ENABLED
-    hipPointerAttribute_t attr;
-    hipError_t hiperr;
-    hiperr = hipPointerGetAttributes(&attr, mat);
+#if GPU_AWARE_MPI && (HIP_ENABLED || CUDA_ENABLED)
+    gpuPointerAttribute_t attr;
+    gpuError_t hiperr;
+    hiperr = gpuPointerGetAttributes(&attr, mat);
     bool is_dev = false;
-    if(hiperr == hipSuccess && attr.type == hipMemoryTypeDevice) is_dev = true;
+    if(hiperr == gpuSuccess && attr.type == gpuMemoryTypeDevice) is_dev = true;
     if(is_dev)
     {
         for(size_t ib=0;ib < blocks;ib++)
         {
-            hipMemcpy(sbuf, tptr, block_size * sizeof(double), hipMemcpyDefault);
-hipDeviceSynchronize();
+            gpuMemcpy(sbuf, tptr, block_size * sizeof(double), gpuMemcpyDefault);
+            gpuDeviceSynchronize();
             MPI_Allreduce(sbuf, rbuf, block_size, MPI_DOUBLE, MPI_SUM, comm);
-hipDeviceSynchronize();
-            hipMemcpy(tptr, rbuf, block_size * sizeof(double), hipMemcpyDefault);
+            gpuDeviceSynchronize();
+            gpuMemcpy(tptr, rbuf, block_size * sizeof(double), gpuMemcpyDefault);
             tptr += block_size;
         }
         if(rem)
         {
-            hipMemcpy(sbuf, tptr, rem * sizeof(double), hipMemcpyDefault);
-hipDeviceSynchronize();
+            gpuMemcpy(sbuf, tptr, rem * sizeof(double), gpuMemcpyDefault);
+            gpuDeviceSynchronize();
             MPI_Allreduce(sbuf, rbuf, rem, MPI_DOUBLE, MPI_SUM, comm);
-hipDeviceSynchronize();
-            hipMemcpy(tptr, rbuf, rem * sizeof(double), hipMemcpyDefault);
+            gpuDeviceSynchronize();
+            gpuMemcpy(tptr, rbuf, rem * sizeof(double), gpuMemcpyDefault);
         }
         return;
     }
@@ -273,30 +268,30 @@ void rmg::block_allreduce(float *mat, size_t count, MPI_Comm comm)
     size_t blocks = count / block_size;
     size_t rem = count % block_size;
     float *tptr = mat;
-#if GPU_AWARE_MPI && HIP_ENABLED
-    hipPointerAttribute_t attr;
-    hipError_t hiperr;
-    hiperr = hipPointerGetAttributes(&attr, mat);
+#if GPU_AWARE_MPI && (HIP_ENABLED || CUDA_ENABLED)
+    gpuPointerAttribute_t attr;
+    gpuError_t hiperr;
+    hiperr = gpuPointerGetAttributes(&attr, mat);
     bool is_dev = false;
-    if(hiperr == hipSuccess && attr.type == hipMemoryTypeDevice) is_dev = true;
+    if(hiperr == gpuSuccess && attr.type == gpuMemoryTypeDevice) is_dev = true;
     if(is_dev)
     {   
         for(size_t ib=0;ib < blocks;ib++)
         {
-            hipMemcpy(sbuf, tptr, block_size * sizeof(float), hipMemcpyDefault);
-hipDeviceSynchronize();
+            gpuMemcpy(sbuf, tptr, block_size * sizeof(float), gpuMemcpyDefault);
+            gpuDeviceSynchronize();
             MPI_Allreduce(sbuf, rbuf, block_size, MPI_FLOAT, MPI_SUM, comm);
-hipDeviceSynchronize();
-            hipMemcpy(tptr, rbuf, block_size * sizeof(float), hipMemcpyDefault);
+            gpuDeviceSynchronize();
+            gpuMemcpy(tptr, rbuf, block_size * sizeof(float), gpuMemcpyDefault);
             tptr += block_size;
         }
         if(rem)
         {
-            hipMemcpy(sbuf, tptr, rem * sizeof(float), hipMemcpyDefault);
-hipDeviceSynchronize();
+            gpuMemcpy(sbuf, tptr, rem * sizeof(float), gpuMemcpyDefault);
+            gpuDeviceSynchronize();
             MPI_Allreduce(sbuf, rbuf, rem, MPI_FLOAT, MPI_SUM, comm);
-hipDeviceSynchronize();
-            hipMemcpy(tptr, rbuf, rem * sizeof(float), hipMemcpyDefault);
+            gpuDeviceSynchronize();
+            gpuMemcpy(tptr, rbuf, rem * sizeof(float), gpuMemcpyDefault);
         }
         return;
     }
