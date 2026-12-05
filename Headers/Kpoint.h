@@ -42,7 +42,7 @@
 #include <mpi.h>
 #include <boost/pool/pool.hpp>
 #include "GridObject.h"
-#if (HIP_ENABLED ||CUDA_ENABLED) && GPU_AWARE_MPI
+#if (HIP_ENABLED ||CUDA_ENABLED)
     #include "gpu_solver_bridge.hpp"
 #endif
 
