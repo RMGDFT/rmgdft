@@ -212,7 +212,7 @@ template <typename T> class CartesianWavefunctionTransposer {
                                     Halo3D gpu_global_halo = Halo3D{0, 0, 0},
                                     int desired_batch_states = 1024,
                                     bool enable_pair_buffers = true,
-                                    bool gpu_aware_mpi = false)
+                                    bool gpu_aware_mpi = true)
         : total_states_(total_states), Nx_(Nx), Ny_(Ny), Nz_(Nz),
           my_box_(my_box), halo_(gpu_global_halo),
           pair_enabled_(enable_pair_buffers), gpu_aware_mpi_(gpu_aware_mpi) {

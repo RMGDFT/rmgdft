@@ -74,15 +74,18 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         MPI_Comm_rank(comm_, &rank_);
 
         Halo3D halo{4, 4, 4};
-
+        bool use_gpu_aware_mpi = false;
+#if GPU_AWARE_MPI
+        use_gpu_aware_mpi = true;
+#endif
         transposer_32_ =
             std::make_unique<CartesianWavefunctionTransposer<Wave32T>>(
                 comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
-                desired_mpi_batch, true);
+                desired_mpi_batch, true, use_gpu_aware_mpi);
         transposer_64_ =
             std::make_unique<CartesianWavefunctionTransposer<Wave64T>>(
                 comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
-                desired_mpi_batch, true);
+                desired_mpi_batch, true, use_gpu_aware_mpi);
 
         my_max_states_ = transposer_64_->my_band_states();
         Gx_ = transposer_64_->Gx();
