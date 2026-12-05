@@ -151,8 +151,6 @@ HIP_GLOBAL void batched_psi_vnl_dot_kernel(const WaveT *HIP_RESTRICT psi,
                 static_cast<size_t>(Gz) +
             static_cast<size_t>(iz + HaloRadius);
 
-        //std::complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
-        //std::complex<double> vnv = rayleigh_to_complex64(vnb[g_idx]);
         Complex<double> pv = rayleigh_to_complex64(pb[g_idx]);
         Complex<double> vnv = rayleigh_to_complex64(vnb[g_idx]);
         local_dot += pv.real() * vnv.real() + pv.imag() * vnv.imag();

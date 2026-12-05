@@ -121,6 +121,28 @@ void GpuSolverBridge< Canonical64T >::upload_local_potential_64(const double* h_
 
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::solve_block_32(
+    Wave64T* h_psi_block,
+    const Wave64T* h_vnl_block,
+    double* global_eigvals,
+    int total_states,
+    int block_state_offset,
+    int cur_block_states,
+    double eig_mix_fraction,
+    double eig_max_step) {
+    (void)eig_max_step;
+    double eig_mix = (ct.scf_steps && (ct.scf_accuracy < 1.0e-4)) ? 1.0 : eig_mix_fraction;
+    std::vector< double > eig_vec(global_eigvals, global_eigvals + total_states);
+    impl_->solver.template solve_wavefunction_block< Wave32T >(
+        h_psi_block, h_vnl_block, eig_vec,
+        block_state_offset, cur_block_states, eig_mix, 1.0e6);
+    for (int s = 0; s < cur_block_states; ++s) {
+        int idx = block_state_offset + s;
+        *(global_eigvals + idx) = eig_vec.at(static_cast< size_t >(idx));
+    }
+}
+
+template < typename Canonical64T >
+void GpuSolverBridge< Canonical64T >::solve_block_32(
     Wave32T* h_psi_block,
     const Wave32T* h_vnl_block,
     double* global_eigvals,

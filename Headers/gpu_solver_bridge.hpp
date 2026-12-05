@@ -157,15 +157,31 @@ template <typename Canonical64T> class GpuSolverBridge {
                         double eig_mix_fraction = 0.7,
                         double eig_max_step = 0.25);
 
+    void solve_block_32(Wave64T *h_psi_block, const Wave64T *h_vnl_block,
+                        double *global_eigvals, int total_states,
+                        int block_state_offset, int cur_block_states,
+                        double eig_mix_fraction = 0.7,
+                        double eig_max_step = 0.25);
+
     void solve_block_64(Wave64T *h_psi_block, const Wave64T *h_vnl_block,
                         double *global_eigvals, int total_states,
                         int block_state_offset, int cur_block_states,
                         double eig_mix_fraction = 0.7,
                         double eig_max_step = 0.25);
 
-    // Header-only convenience overloads accepting std::vector< double >&
-    // global_eigvals
+    // Header-only convenience overloads accepting std::vector<double>&
     void solve_block_32(Wave32T *h_psi_block, const Wave32T *h_vnl_block,
+                        std::vector<double> &global_eigvals,
+                        int block_state_offset, int cur_block_states,
+                        double eig_mix_fraction = 0.7,
+                        double eig_max_step = 0.25) {
+        solve_block_32(h_psi_block, h_vnl_block, global_eigvals.data(),
+                       static_cast<int>(global_eigvals.size()),
+                       block_state_offset, cur_block_states, eig_mix_fraction,
+                       eig_max_step);
+    }
+
+    void solve_block_32(Wave64T *h_psi_block, const Wave64T *h_vnl_block,
                         std::vector<double> &global_eigvals,
                         int block_state_offset, int cur_block_states,
                         double eig_mix_fraction = 0.7,
@@ -185,27 +201,6 @@ template <typename Canonical64T> class GpuSolverBridge {
                        static_cast<int>(global_eigvals.size()),
                        block_state_offset, cur_block_states, eig_mix_fraction,
                        eig_max_step);
-    }
-
-    template <typename KpointType>
-    void solve_block(KpointType *h_psi_block, const KpointType *h_vnl_block,
-                     std::vector<double> &global_eigvals,
-                     int block_state_offset, int cur_block_states,
-                     double eig_mix_fraction = 0.7,
-                     double eig_max_step = 0.25) {
-        static_assert(std::is_same_v<KpointType, Wave32T> ||
-                          std::is_same_v<KpointType, Wave64T>,
-                      "KpointType must match either the 32-bit or 64-bit "
-                      "wavefunction type of this bridge");
-        if constexpr (std::is_same_v<KpointType, Wave32T>) {
-            solve_block_32(h_psi_block, h_vnl_block, global_eigvals,
-                           block_state_offset, cur_block_states,
-                           eig_mix_fraction, eig_max_step);
-        } else {
-            solve_block_64(h_psi_block, h_vnl_block, global_eigvals,
-                           block_state_offset, cur_block_states,
-                           eig_mix_fraction, eig_max_step);
-        }
     }
 
     template <typename KpointType>

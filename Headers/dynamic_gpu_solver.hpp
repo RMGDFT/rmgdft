@@ -224,8 +224,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         reset_diis_history();
     }
 
-    template <typename WaveT, typename EigHostT>
-    void solve_wavefunction_block(WaveT *h_psi_block, const WaveT *h_vnl_block,
+    template <typename WaveT, typename HostT, typename EigHostT>
+    void solve_wavefunction_block(HostT *h_psi_block, const HostT *h_vnl_block,
                                   std::vector<EigHostT> &global_eigvals,
                                   int block_state_offset, int cur_block_states,
                                   double eig_mix_fraction = 0.7,
@@ -235,6 +235,9 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         static_assert(
             std::is_same_v<WaveT, Wave32T> || std::is_same_v<WaveT, Wave64T>,
             "WaveT must match either 32-bit or 64-bit solver precision");
+        static_assert(
+            std::is_same_v<HostT, WaveT> || std::is_same_v<HostT, Wave64T>,
+            "HostT must be either WaveT or Canonical64T");
         using RealT = typename PrecisionTraits<WaveT>::RealT;
 
         assert(cur_block_states > 0 && cur_block_states <= max_block_states_);

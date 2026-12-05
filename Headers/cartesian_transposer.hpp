@@ -150,6 +150,60 @@ HIP_GLOBAL void scatter_3d_cartesian_pair_kernel(
     *(dst_b + cart_idx) = *(src_pair + peer_base + half_peer + slice_off);
 }
 
+#include <type_traits>
+
+HIP_GLOBAL void cast_double_to_float_kernel(const double *HIP_RESTRICT src,
+                                            float *HIP_RESTRICT dst,
+                                            std::size_t n) {
+    std::size_t idx =
+        static_cast<std::size_t>(blockIdx.x) * static_cast<std::size_t>(blockDim.x) +
+        static_cast<std::size_t>(threadIdx.x);
+    std::size_t stride =
+        static_cast<std::size_t>(gridDim.x) * static_cast<std::size_t>(blockDim.x);
+    for (std::size_t i = idx; i < n; i += stride) {
+        dst[i] = static_cast<float>(src[i]);
+    }
+}
+
+HIP_GLOBAL void cast_float_to_double_kernel(const float *HIP_RESTRICT src,
+                                            double *HIP_RESTRICT dst,
+                                            std::size_t n) {
+    std::size_t idx =
+        static_cast<std::size_t>(blockIdx.x) * static_cast<std::size_t>(blockDim.x) +
+        static_cast<std::size_t>(threadIdx.x);
+    std::size_t stride =
+        static_cast<std::size_t>(gridDim.x) * static_cast<std::size_t>(blockDim.x);
+    for (std::size_t i = idx; i < n; i += stride) {
+        dst[i] = static_cast<double>(src[i]);
+    }
+}
+
+template <typename HighT, typename LowT>
+inline void launch_cast_high_to_low(const HighT *d_src, LowT *d_dst,
+                                    std::size_t count, gpuStream_t stream) {
+    static_assert(sizeof(HighT) == 2 * sizeof(LowT),
+                  "HighT must be 64-bit and LowT 32-bit");
+    if (count == 0) return;
+    std::size_t n_scalars = count * (sizeof(HighT) / sizeof(double));
+    int blocks = static_cast<int>(std::min<std::size_t>((n_scalars + 255) / 256, 65535));
+    cast_double_to_float_kernel<<<blocks, 256, 0, stream>>>(
+        reinterpret_cast<const double *>(d_src),
+        reinterpret_cast<float *>(d_dst), n_scalars);
+}
+
+template <typename LowT, typename HighT>
+inline void launch_cast_low_to_high(const LowT *d_src, HighT *d_dst,
+                                    std::size_t count, gpuStream_t stream) {
+    static_assert(sizeof(HighT) == 2 * sizeof(LowT),
+                  "HighT must be 64-bit and LowT 32-bit");
+    if (count == 0) return;
+    std::size_t n_scalars = count * (sizeof(HighT) / sizeof(double));
+    int blocks = static_cast<int>(std::min<std::size_t>((n_scalars + 255) / 256, 65535));
+    cast_float_to_double_kernel<<<blocks, 256, 0, stream>>>(
+        reinterpret_cast<const float *>(d_src),
+        reinterpret_cast<double *>(d_dst), n_scalars);
+}
+
 template <typename T> class CartesianWavefunctionTransposer {
   public:
     CartesianWavefunctionTransposer(MPI_Comm parent_comm, int total_states,
@@ -380,6 +434,107 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
+    template <typename HighT>
+    void forward_pair(const HighT *h_pinned_a, const HighT *h_pinned_b,
+                      T *d_gpu_band_a, T *d_gpu_band_b) {
+        if constexpr (std::is_same_v<HighT, T>) {
+            forward_pair(static_cast<const T *>(h_pinned_a),
+                         static_cast<const T *>(h_pinned_b), d_gpu_band_a, d_gpu_band_b);
+            return;
+        }
+        assert(pair_enabled_);
+        HighT *d_hi[2] = {ensure_high_stage<HighT>(0), ensure_high_stage<HighT>(1)};
+        size_t domain_batch_elems = static_cast<size_t>(batch_states_) * my_g_local_;
+        if (n_uniform_batches_ > 0 && domain_batch_elems > 0) {
+            stage_pair_h2d_high(h_pinned_a, h_pinned_b, d_hi[0], b_local_, copy_stream_.at(0));
+            launch_cast_high_to_low(d_hi[0], d_domain_stage_.at(0), 2 * domain_batch_elems, copy_stream_.at(0));
+        }
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            size_t nxt = static_cast<size_t>((step + 1) % 2);
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
+            if (step + 1 < n_uniform_batches_ && domain_batch_elems > 0) {
+                (void)gpuStreamSynchronize(work_stream_.at(nxt));
+                size_t next_off = static_cast<size_t>(step + 1) * domain_batch_elems;
+                stage_pair_h2d_high(h_pinned_a + next_off, h_pinned_b + next_off, d_hi[nxt], b_local_, copy_stream_.at(nxt));
+                launch_cast_high_to_low(d_hi[nxt], d_domain_stage_.at(nxt), 2 * domain_batch_elems, copy_stream_.at(nxt));
+            }
+            MPI_Alltoallv(d_domain_stage_.at(cur), u2_sendcounts_.data(), u2_sdispls_.data(), get_mpi_type<T>(),
+                          d_band_stage_.at(cur), u2_recvcounts_.data(), u2_rdispls_.data(), get_mpi_type<T>(), comm_);
+            size_t band_off = static_cast<size_t>(step * b_local_) * gpu_allocated_grid_;
+            launch_3d_scatter_pair(d_band_stage_.at(cur), d_gpu_band_a + band_off, d_gpu_band_b + band_off, b_local_, work_stream_.at(cur));
+        }
+        (void)gpuDeviceSynchronize();
+        if (rem_states_ > 0) {
+            size_t offset_elems = static_cast<size_t>(n_uniform_batches_ * batch_states_) * my_g_local_;
+            size_t band_offset = static_cast<size_t>(n_uniform_batches_ * b_local_) * gpu_allocated_grid_;
+            for (size_t p = 0; p < static_cast<size_t>(n_ranks_); ++p) {
+                size_t h_off = offset_elems + static_cast<size_t>(r_sdispls_.at(p));
+                size_t d_off = static_cast<size_t>(r2_sdispls_.at(p));
+                size_t cnt = static_cast<size_t>(r_sendcounts_.at(p));
+                if (cnt > 0) {
+                    (void)gpuMemcpyAsync(d_hi[0] + d_off, h_pinned_a + h_off, cnt * sizeof(HighT), gpuMemcpyHostToDevice, copy_stream_.at(0));
+                    (void)gpuMemcpyAsync(d_hi[0] + d_off + cnt, h_pinned_b + h_off, cnt * sizeof(HighT), gpuMemcpyHostToDevice, copy_stream_.at(0));
+                    launch_cast_high_to_low(d_hi[0] + d_off, d_domain_stage_.at(0) + d_off, 2 * cnt, copy_stream_.at(0));
+                }
+            }
+            (void)gpuStreamSynchronize(copy_stream_.at(0));
+            MPI_Alltoallv(d_domain_stage_.at(0), r2_sendcounts_.data(), r2_sdispls_.data(), get_mpi_type<T>(),
+                          d_band_stage_.at(0), r2_recvcounts_.data(), r2_rdispls_.data(), get_mpi_type<T>(), comm_);
+            if (my_rem_local_ > 0) {
+                launch_3d_scatter_pair(d_band_stage_.at(0), d_gpu_band_a + band_offset, d_gpu_band_b + band_offset, my_rem_local_, work_stream_.at(0));
+            }
+            (void)gpuDeviceSynchronize();
+        }
+    }
+
+    template <typename HighT>
+    void inverse(const T *d_gpu_cartesian_band, HighT *h_pinned_domain) {
+        if constexpr (std::is_same_v<HighT, T>) {
+            inverse(d_gpu_cartesian_band, static_cast<T *>(h_pinned_domain));
+            return;
+        }
+        HighT *d_hi[2] = {ensure_high_stage<HighT>(0), ensure_high_stage<HighT>(1)};
+        size_t domain_batch_elems = static_cast<size_t>(batch_states_) * my_g_local_;
+        if (n_uniform_batches_ > 0) {
+            launch_3d_transpose(d_gpu_cartesian_band, d_band_stage_.at(0), b_local_, false, work_stream_.at(0));
+        }
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            size_t nxt = static_cast<size_t>((step + 1) % 2);
+            (void)gpuStreamSynchronize(work_stream_.at(cur));
+            if (step + 1 < n_uniform_batches_) {
+                (void)gpuStreamSynchronize(copy_stream_.at(nxt));
+                const T *d_nxt = d_gpu_cartesian_band + static_cast<size_t>((step + 1) * b_local_) * gpu_allocated_grid_;
+                launch_3d_transpose(d_nxt, d_band_stage_.at(nxt), b_local_, false, work_stream_.at(nxt));
+            }
+            MPI_Alltoallv(d_band_stage_.at(cur), u_recvcounts_.data(), u_rdispls_.data(), get_mpi_type<T>(),
+                          d_domain_stage_.at(cur), u_sendcounts_.data(), u_sdispls_.data(), get_mpi_type<T>(), comm_);
+            if (domain_batch_elems > 0) {
+                launch_cast_low_to_high(d_domain_stage_.at(cur), d_hi[cur], domain_batch_elems, copy_stream_.at(cur));
+                HighT *h_dst = h_pinned_domain + static_cast<size_t>(step) * domain_batch_elems;
+                (void)gpuMemcpyAsync(h_dst, d_hi[cur], domain_batch_elems * sizeof(HighT), gpuMemcpyDeviceToHost, copy_stream_.at(cur));
+            }
+        }
+        (void)gpuDeviceSynchronize();
+        if (rem_states_ > 0) {
+            size_t offset_elems = static_cast<size_t>(n_uniform_batches_ * batch_states_) * my_g_local_;
+            size_t rem_elems = static_cast<size_t>(rem_states_) * my_g_local_;
+            size_t band_offset = static_cast<size_t>(n_uniform_batches_ * b_local_) * gpu_allocated_grid_;
+            if (my_rem_local_ > 0) {
+                launch_3d_transpose(d_gpu_cartesian_band + band_offset, d_band_stage_.at(0), my_rem_local_, false, work_stream_.at(0));
+                (void)gpuStreamSynchronize(work_stream_.at(0));
+            }
+            MPI_Alltoallv(d_band_stage_.at(0), r_recvcounts_.data(), r_rdispls_.data(), get_mpi_type<T>(),
+                          d_domain_stage_.at(0), r_sendcounts_.data(), r_sdispls_.data(), get_mpi_type<T>(), comm_);
+            if (rem_elems > 0) {
+                launch_cast_low_to_high(d_domain_stage_.at(0), d_hi[0], rem_elems, copy_stream_.at(0));
+                (void)gpuMemcpyAsync(h_pinned_domain + offset_elems, d_hi[0], rem_elems * sizeof(HighT), gpuMemcpyDeviceToHost, copy_stream_.at(0));
+            }
+            (void)gpuDeviceSynchronize();
+        }
+    }
+
     int my_band_states() const {
         return (total_states_ / n_ranks_) +
                (rank_ < (total_states_ % n_ranks_) ? 1 : 0);
@@ -392,6 +547,37 @@ template <typename T> class CartesianWavefunctionTransposer {
     int Gz() const { return Gz_; }
 
   private:
+    template <typename HighT>
+    HighT *ensure_high_stage(size_t slot) {
+        size_t max_stage_states_domain = static_cast<size_t>(
+            std::max(n_uniform_batches_ > 0 ? batch_states_ : 0, rem_states_));
+        size_t mult = pair_enabled_ ? 2 : 1;
+        size_t bytes = std::max<size_t>(
+            1, mult * max_stage_states_domain * my_g_local_ * sizeof(HighT));
+        if (d_high_stage_.at(slot) == nullptr) {
+            (void)gpuMalloc(&d_high_stage_.at(slot), bytes);
+        }
+        return static_cast<HighT *>(d_high_stage_.at(slot));
+    }
+
+    template <typename HighT>
+    void stage_pair_h2d_high(const HighT *h_a, const HighT *h_b,
+                             HighT *d_pair_dst, int states_per_peer,
+                             gpuStream_t stream) {
+        size_t peer_bytes =
+            static_cast<size_t>(states_per_peer) * my_g_local_ * sizeof(HighT);
+        if (peer_bytes == 0) return;
+        size_t dst_pitch = 2 * peer_bytes;
+        size_t height = static_cast<size_t>(n_ranks_);
+        (void)gpuMemcpy2DAsync(d_pair_dst, dst_pitch, h_a, peer_bytes,
+                               peer_bytes, height, gpuMemcpyHostToDevice, stream);
+        (void)gpuMemcpy2DAsync(
+            reinterpret_cast<char *>(d_pair_dst) + peer_bytes, dst_pitch, h_b,
+            peer_bytes, peer_bytes, height, gpuMemcpyHostToDevice, stream);
+    }
+
+    std::array<void *, 2> d_high_stage_ = {{nullptr, nullptr}};
+
     void stage_pair_h2d(const T *h_a, const T *h_b, T *d_pair_dst,
                         int states_per_peer, gpuStream_t stream) {
         size_t peer_bytes =

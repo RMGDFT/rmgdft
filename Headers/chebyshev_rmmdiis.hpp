@@ -354,35 +354,50 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
     }
     return result;
 }
+
+
 inline void
 solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
                         std::vector<Complex<double>> &c_out) {
     c_out.assign(static_cast<size_t>(M), Complex<double>(0.0, 0.0));
     if (M <= 0)
         return;
-    if (M == 1) {
-        c_out.at(0) = Complex<double>(1.0, 0.0);
+
+    // Match Sample 2 (diis<T>::compute_estimate): bypass DIIS for vcycle 0 and 1
+    if (M <= 2) {
+        c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
         return;
     }
+
     int N = M + 1;
     std::vector<Complex<double>> A(static_cast<size_t>(N * N),
-                                        Complex<double>(0.0, 0.0));
+                                   Complex<double>(0.0, 0.0));
     std::vector<Complex<double>> rhs(static_cast<size_t>(N),
-                                          Complex<double>(0.0, 0.0));
+                                     Complex<double>(0.0, 0.0));
+
     double max_diag = 0.0;
     for (int i = 0; i < M; ++i) {
+        size_t ui = static_cast<size_t>(i);
         max_diag = std::max(max_diag,
-                            abs(G_mat.at(static_cast<size_t>(i * M + i))));
+                            abs(G_mat.at(ui * static_cast<size_t>(M) + ui)));
     }
-    double reg = std::max(1e-18, 1e-3 * max_diag);
+    if (!(max_diag > 1e-30)) {
+        c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
+        return;
+    }
+
+    // Equilibrate M x M block to O(1) and add Sample 2's eps = 1.0e-11
+    const double scale = 1.0 / max_diag;
+    const double eps = 1.0e-11;
+
     for (int i = 0; i < M; ++i) {
         size_t ui = static_cast<size_t>(i);
         for (int j = 0; j < M; ++j) {
             size_t uj = static_cast<size_t>(j);
             Complex<double> val =
-                G_mat.at(ui * static_cast<size_t>(M) + uj);
+                G_mat.at(ui * static_cast<size_t>(M) + uj) * scale;
             if (i == j)
-                val += Complex<double>(reg, 0.0);
+                val += Complex<double>(eps, 0.0);
             A.at(ui * static_cast<size_t>(N) + uj) = val;
         }
         A.at(ui * static_cast<size_t>(N) + static_cast<size_t>(M)) =
@@ -391,6 +406,8 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
             Complex<double>(1.0, 0.0);
     }
     rhs.at(static_cast<size_t>(M)) = Complex<double>(1.0, 0.0);
+
+    const double piv_tol = 1e-12;
     for (int k = 0; k < N; ++k) {
         size_t uk = static_cast<size_t>(k);
         int piv = k;
@@ -403,11 +420,9 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
                 piv = i;
             }
         }
-        if (!(max_v > 1e-30)) {
-            c_out.assign(static_cast<size_t>(M),
-                         Complex<double>(0.0, 0.0));
-            c_out.at(static_cast<size_t>(M - 1)) =
-                Complex<double>(1.0, 0.0);
+        if (!(max_v > piv_tol)) {
+            c_out.assign(static_cast<size_t>(M), Complex<double>(0.0, 0.0));
+            c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
             return;
         }
         if (piv != k) {
@@ -420,11 +435,9 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
             std::swap(rhs.at(uk), rhs.at(static_cast<size_t>(piv)));
         }
         Complex<double> diag = A.at(uk * static_cast<size_t>(N) + uk);
-        if (!(abs(diag) > 1e-30)) {
-            c_out.assign(static_cast<size_t>(M),
-                         Complex<double>(0.0, 0.0));
-            c_out.at(static_cast<size_t>(M - 1)) =
-                Complex<double>(1.0, 0.0);
+        if (!(abs(diag) > piv_tol)) {
+            c_out.assign(static_cast<size_t>(M), Complex<double>(0.0, 0.0));
+            c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
             return;
         }
         for (int i = k + 1; i < N; ++i) {
@@ -439,8 +452,9 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
             rhs.at(ui) -= factor * rhs.at(uk);
         }
     }
+
     std::vector<Complex<double>> sol(static_cast<size_t>(N),
-                                          Complex<double>(0.0, 0.0));
+                                     Complex<double>(0.0, 0.0));
     for (int i = N - 1; i >= 0; --i) {
         size_t ui = static_cast<size_t>(i);
         Complex<double> sum = rhs.at(ui);
@@ -449,15 +463,14 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
             sum -= A.at(ui * static_cast<size_t>(N) + uj) * sol.at(uj);
         }
         Complex<double> diag_i = A.at(ui * static_cast<size_t>(N) + ui);
-        if (!(abs(diag_i) > 1e-30)) {
-            c_out.assign(static_cast<size_t>(M),
-                         Complex<double>(0.0, 0.0));
-            c_out.at(static_cast<size_t>(M - 1)) =
-                Complex<double>(1.0, 0.0);
+        if (!(abs(diag_i) > piv_tol)) {
+            c_out.assign(static_cast<size_t>(M), Complex<double>(0.0, 0.0));
+            c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
             return;
         }
         sol.at(ui) = sum / diag_i;
     }
+
     double max_c = 0.0;
     for (int m = 0; m < M; ++m) {
         c_out.at(static_cast<size_t>(m)) = sol.at(static_cast<size_t>(m));
@@ -468,6 +481,7 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
         c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
     }
 }
+
 // ============================================================================
 // 3. WAVEFUNCTION CORRECTION & RENORMALIZATION KERNELS
 // ============================================================================

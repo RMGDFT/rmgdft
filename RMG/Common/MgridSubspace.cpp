@@ -27,7 +27,9 @@
 #include <stdio.h>
 #include <limits.h>
 #include "transition.h"
+#include <cstddef>
 #include "const.h"
+#include "rmg_hvector.h"
 #include "State.h"
 #include "Kpoint.h"
 #include "BaseThread.h"
@@ -47,6 +49,158 @@
 #include "Solvers.h"
 #include "blas.h"
 #include "rmg_ortho.h"
+
+
+#include <cstddef>
+#include <cstdint>
+#include <immintrin.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <immintrin.h>
+
+void double_to_float_simple(const double* __restrict src, float* __restrict dst, std::size_t n) {
+  for(int i=0;i < n;i++) dst[i] = (float)src[i];
+}
+void float_to_double_simple(const float* __restrict src, double* __restrict dst, std::size_t n) {
+  for(int i=0;i < n;i++) dst[i] = (double)src[i];
+}
+
+
+#include <cstddef>
+#include <immintrin.h>
+
+void double_to_float_fast(const double* __restrict src, float* __restrict dst, std::size_t n) {
+    const std::size_t vec_end = (n / 8) * 8;
+
+    #pragma omp parallel for schedule(static) if(n >= 16384)
+    for (std::size_t j = 0; j < vec_end; j += 8) {
+        __m256d d0 = _mm256_loadu_pd(src + j);
+        __m256d d1 = _mm256_loadu_pd(src + j + 4);
+        __m128 f0 = _mm256_cvtpd_ps(d0);
+        __m128 f1 = _mm256_cvtpd_ps(d1);
+        _mm256_storeu_ps(dst + j, _mm256_set_m128(f1, f0));
+    }
+
+    for (std::size_t j = vec_end; j < n; ++j) {
+        dst[j] = static_cast<float>(src[j]);
+    }
+}
+
+void float_to_double_fast(const float* __restrict src, double* __restrict dst, std::size_t n) {
+    const std::size_t vec_end = (n / 8) * 8;
+
+    #pragma omp parallel for schedule(static) if(n >= 16384)
+    for (std::size_t j = 0; j < vec_end; j += 8) {
+        __m256 f = _mm256_loadu_ps(src + j);
+        __m128 f0 = _mm256_castps256_ps128(f);    // Lower 4 floats (zero-latency cast)
+        __m128 f1 = _mm256_extractf128_ps(f, 1); // Upper 4 floats
+        __m256d d0 = _mm256_cvtps_pd(f0);
+        __m256d d1 = _mm256_cvtps_pd(f1);
+        _mm256_storeu_pd(dst + j, d0);
+        _mm256_storeu_pd(dst + j + 4, d1);
+    }
+
+    for (std::size_t j = vec_end; j < n; ++j) {
+        dst[j] = static_cast<double>(src[j]);
+    }
+}
+
+
+
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <immintrin.h>
+
+void float_to_double_safe(const float* __restrict src, double* __restrict dst, std::size_t n) {
+    if (n == 0) return;
+
+    // Ensure dst has at least natural 8-byte double alignment; otherwise peeling by 1 element
+    // can never land on a 32-byte boundary.
+    assert(reinterpret_cast<std::uintptr_t>(dst) % alignof(double) == 0);
+
+    std::size_t i = 0;
+
+    // 1. Peel off leading elements (at most 3) until dst + i is 32-byte aligned
+    while (i < n && (reinterpret_cast<std::uintptr_t>(dst + i) % 32) != 0) {
+        dst[i] = static_cast<double>(src[i]);
+        ++i;
+    }
+
+    // 2. Main aligned, multi-threaded streaming loop (4 doubles = 32 bytes per iteration)
+    std::size_t vec_end = i + ((n - i) / 4) * 4;
+    #pragma omp parallel
+    {
+        #pragma omp for schedule(static)
+        for (std::size_t j = i; j < vec_end; j += 4) {
+            __m128 f = _mm_loadu_ps(src + j);
+            __m256d d = _mm256_cvtps_pd(f);
+            _mm256_stream_pd(dst + j, d);
+        }
+        _mm_sfence(); // Fence every worker thread before exiting the parallel region
+    }
+
+    // 3. Scalar cleanup for remaining tail elements (0 to 3 elements)
+    for (std::size_t j = vec_end; j < n; ++j) {
+        dst[j] = static_cast<double>(src[j]);
+    }
+}
+
+// Use __restrict (GCC/Clang/MSVC) so the compiler knows src and dst don't overlap
+void double_to_float(const double* __restrict src, float* __restrict dst, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) {
+        dst[i] = static_cast<float>(src[i]);
+    }
+}
+
+void float_to_double(const float* __restrict src, double* __restrict dst, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) {
+        dst[i] = static_cast<double>(src[i]);
+    }
+}
+
+void double_to_float_huge(const double* __restrict src, float* __restrict dst, std::size_t n) {
+    _mm_sfence(); // Ensure non-temporal writes are globally visible
+    // Process in chunks aligned to 32 bytes (8 floats = 32 bytes)
+//    #pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < (n / 8) * 8; i += 8) {
+        __m256d d0 = _mm256_loadu_pd(src + i);
+        __m256d d1 = _mm256_loadu_pd(src + i + 4);
+
+        __m128 f0 = _mm256_cvtpd_ps(d0);
+        __m128 f1 = _mm256_cvtpd_ps(d1);
+
+        // Combine two 128-bit float vectors into one 256-bit vector for aligned streaming store
+        __m256 f_combined = _mm256_set_m128(f1, f0);
+        _mm256_stream_ps(dst + i, f_combined); // dst must be 32-byte aligned!
+    }
+
+    // Handle tail elements (0 to 7 elements)
+    for (std::size_t i = (n / 8) * 8; i < n; ++i) {
+        dst[i] = static_cast<float>(src[i]);
+    }
+    _mm_sfence(); // Ensure non-temporal writes are globally visible
+}
+
+
+
+void float_to_double_huge(const float* __restrict src, double* __restrict dst, std::size_t n) {
+    _mm_sfence(); // Ensure non-temporal writes are globally visible
+    // 4 doubles = 32 bytes (naturally aligned if dst is 32-byte aligned)
+//    #pragma omp parallel for schedule(static)
+    for (std::size_t i = 0; i < (n / 4) * 4; i += 4) {
+        __m128 f = _mm_loadu_ps(src + i);
+        __m256d d = _mm256_cvtps_pd(f);
+        _mm256_stream_pd(dst + i, d); // dst must be 32-byte aligned!
+    }
+
+    // Handle tail elements (0 to 3 elements)
+    for (std::size_t i = (n / 4) * 4; i < n; ++i) {
+        dst[i] = static_cast<double>(src[i]);
+    }
+    _mm_sfence();
+}
 
 
 // Solver that uses multigrid preconditioning and subspace rotations
@@ -162,7 +316,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
     if(ct.use_rmm_diis)
         for(int is=first;is < N+first;is++) 
             Kstates[is].dptr = new diis<KpointType>(4, cfac*pbasis_noncoll);
-std::barrier<> bbarier(active_threads);
+    std::barrier<> bbarier(active_threads);
     for(int vcycle = 0;vcycle < ct.eig_parm.mucycles;vcycle++)
     {
 
@@ -316,7 +470,7 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
     double hz = Rmg_L.get_zside() * Rmg_G->get_hzgrid(1);
     double tpiba = 2.0 * PI / L->celldm[0];
     double tpiba2 = tpiba * tpiba;
-
+    bool use_32=true;
 
     GpuSubBox3D my_box = { Rmg_G->get_PX_OFFSET(1), Rmg_G->get_PY_OFFSET(1), Rmg_G->get_PZ_OFFSET(1),
                            Rmg_G->get_PX0_GRID(1), Rmg_G->get_PY0_GRID(1), Rmg_G->get_PZ0_GRID(1) };
@@ -380,15 +534,19 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
     std::vector<double> deig(20);
     std::fill(deig.begin(), deig.end(), 0.0);
 
-    std::vector< double > h_vloc_padded;
-    gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ, h_vloc_padded, /*periodic=*/true);
-    if constexpr (std::is_same_v<KpointType, double> || std::is_same_v<KpointType, std::complex<double>>)
+    if(use_32)
     {
-         this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
+         std::vector< float > h_vloc_padded;
+         wfobj<float> vtot_psi_32;
+         for(int i=0;i < vtot_psi_32.pbasis;i++) vtot_psi_32[i] = (float)vtot_psi[i];
+         gather_vloc_padded(pct.grid_comm, vtot_psi_32.data(), my_box, NX, NY, NZ, h_vloc_padded, /*periodic=*/true);
+         this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
     }
     else
     {
-         this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
+         std::vector< double > h_vloc_padded;
+         gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ, h_vloc_padded, /*periodic=*/true);
+         this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
     }
 
     for(int vcycle = 0;vcycle < ct.eig_parm.mucycles;vcycle++)
@@ -420,9 +578,18 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
         // Here insert preconditioner
         rmg::sync_device();
         RmgTimer *RT2 = new RmgTimer("3-MgridSubspace: Mg_eig");
-        this->mg_bridge->solve_block(
-            h_psi_block, h_vnl_block, global_eigvals,
-            first, N, ct.eig_parm.mg_timestep);
+        if(use_32)
+        {
+            this->mg_bridge->solve_block_32(
+                h_psi_block, h_vnl_block, global_eigvals,
+                first, N, ct.eig_parm.mg_timestep);
+        }
+        else
+        {
+            this->mg_bridge->solve_block_64(
+                h_psi_block, h_vnl_block, global_eigvals,
+                first, N, ct.eig_parm.mg_timestep);
+        }
         delete RT2;
         rmg::sync_device();
         for (int is = 0; is < N; is++) Kstates[first + is].eig[0] = global_eigvals[first + is];
