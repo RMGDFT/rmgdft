@@ -690,6 +690,9 @@ ProlongGpuBatch::ProlongGpuBatch(
 }
 
 ProlongGpuBatch::~ProlongGpuBatch() {
+    int finalized = 0;
+    MPI_Finalized(&finalized);
+    if (finalized) return;
     if (d_w1d_) GPU_FREE(d_w1d_);
     if (d_map_x_) GPU_FREE(d_map_x_);
     if (d_map_y_) GPU_FREE(d_map_y_);
