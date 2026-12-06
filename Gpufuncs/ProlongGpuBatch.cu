@@ -445,13 +445,38 @@ __global__ void fine_norm_sq_kernel(
     }
 }
 
+__global__ void finalize_norm_sq_kernel(
+    const double * __restrict__ partial_norm_sq,
+    double * __restrict__ norm_sq,
+    int num_states, int norm_blocks)
+{
+    int st = blockIdx.x;
+    if (st >= num_states) return;
+
+    double sum = 0.0;
+    const double *p = partial_norm_sq + st * norm_blocks;
+    for (int b = threadIdx.x; b < norm_blocks; b += blockDim.x) {
+        sum += p[b];
+    }
+
+    __shared__ double sdata[256];
+    int tid = threadIdx.x;
+    sdata[tid] = sum;
+    __syncthreads();
+
+    for (int s = blockDim.x >> 1; s > 0; s >>= 1) {
+        if (tid < s) sdata[tid] += sdata[tid + s];
+        __syncthreads();
+    }
+    if (tid == 0) norm_sq[st] = sdata[0];
+}
+
 template <typename T>
 __global__ void fine_accum_density_kernel(
     const T * __restrict__ fine_up,
     const T * __restrict__ fine_dn,
     const double * __restrict__ occ,
-    const double * __restrict__ partial_norm_sq,
-    int norm_blocks,
+    const double * __restrict__ norm_sq,
     double * __restrict__ rho_band,
     int num_states, size_t fine_vol,
     double kweight, double dv_fine,
@@ -466,10 +491,7 @@ __global__ void fine_accum_density_kernel(
         double w_occ = occ[st] * kweight;
         if (w_occ == 0.0) continue;
         if (renormalize) {
-            double sum_sq = 0.0;
-            const double *p = partial_norm_sq + st * norm_blocks;
-            for (int b = 0; b < norm_blocks; ++b) sum_sq += p[b];
-            double nsq = sum_sq * dv_fine;
+            double nsq = norm_sq[st] * dv_fine;
             if (nsq > 1.0e-30) w_occ /= nsq;
         }
         size_t off = static_cast<size_t>(st) * fine_vol + vox;
@@ -759,7 +781,7 @@ void ProlongGpuBatch::accumulate_kpoint(
         rmg_device_pool->malloc(&pool_fine_dn, fine_doubles);
     }
     if (renormalize) {
-        rmg_device_pool->malloc(&pool_norm_sq, static_cast<size_t>(state_chunk) * norm_blocks);
+        rmg_device_pool->malloc(&pool_norm_sq, static_cast<size_t>(state_chunk) * (norm_blocks + 1));
     }
 
     auto prolong_component = [&](auto dummy_t, auto dummy_real, const void *src_ptr, void *dst_fine, int cur_n) {
@@ -818,16 +840,19 @@ void ProlongGpuBatch::accumulate_kpoint(
                 prolong_component(dummy_t, dummy_real, dn_ptr, pool_fine_dn, cur_n);
             }
 
+            double *d_norm_final = renormalize ? (pool_norm_sq + static_cast<size_t>(cur_n) * norm_blocks) : nullptr;
             if (renormalize) {
                 dim3 grd_norm(norm_blocks, cur_n, 1);
                 fine_norm_sq_kernel<T><<<grd_norm, threads, 0, stream>>>(
                     reinterpret_cast<const T *>(pool_fine_up), reinterpret_cast<const T *>(pool_fine_dn),
                     pool_norm_sq, cur_n, fine_vol, noncollinear_);
+                finalize_norm_sq_kernel<<<cur_n, threads, 0, stream>>>(
+                    pool_norm_sq, d_norm_final, cur_n, norm_blocks);
             }
 
             fine_accum_density_kernel<T><<<launch_1d(fine_vol), threads, 0, stream>>>(
                 reinterpret_cast<const T *>(pool_fine_up), reinterpret_cast<const T *>(pool_fine_dn),
-                d_occ + s0, pool_norm_sq, norm_blocks, d_rho_band_,
+                d_occ + s0, d_norm_final, d_rho_band_,
                 cur_n, fine_vol, kweight, dv_fine, renormalize, noncollinear_);
         }
     };
@@ -839,8 +864,6 @@ void ProlongGpuBatch::accumulate_kpoint(
         if (is_complex) dispatch(GpuDoubleComplex{}, double{});
         else            dispatch(double{}, double{});
     }
-
-    GPU_STREAM_SYNC(stream);
 
     if (renormalize)   rmg_device_pool->free(pool_norm_sq);
     if (noncollinear_) rmg_device_pool->free(pool_fine_dn);
