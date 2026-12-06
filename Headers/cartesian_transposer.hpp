@@ -1299,7 +1299,11 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+#if GPU_AWARE_MPI
+    bool gpu_aware_mpi_ = true;
+#else
     bool gpu_aware_mpi_ = false;
+#endif
     std::array<T *, 2> h_domain_stage_ = {{nullptr, nullptr}};
     std::array<T *, 2> h_band_stage_ = {{nullptr, nullptr}};
     MPI_Comm comm_ = MPI_COMM_NULL;
