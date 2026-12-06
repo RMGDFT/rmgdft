@@ -6,6 +6,7 @@
 #include "defect_correction_solver.hpp"
 #include "multigrid_preconditioner.hpp"
 #include "rayleigh_diis_helpers.hpp"
+#include "ProlongGpuBatch.h"
 #include "RmgTimer.h"
 
 #include <algorithm>
@@ -74,9 +75,10 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         MPI_Comm_rank(comm_, &rank_);
 
         Halo3D halo{4, 4, 4};
-        bool use_gpu_aware_mpi = false;
 #if GPU_AWARE_MPI
-        use_gpu_aware_mpi = true;
+        bool use_gpu_aware_mpi = true;
+#else
+        bool use_gpu_aware_mpi = false;
 #endif
         transposer_32_ =
             std::make_unique<CartesianWavefunctionTransposer<Wave32T>>(
@@ -356,6 +358,68 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
     }
     int max_block_states() const { return max_block_states_; }
+
+    int my_max_states() const { return my_max_states_; }
+
+    template <typename WaveT>
+    void accumulate_kpoint_density(
+        const Wave64T *h_psi_up, const Wave64T *h_psi_dn,
+        const double *h_occ, int cur_block_states,
+        double kweight, double dv_fine, bool renormalize,
+        rmg::ProlongGpuBatch *prolong, double *d_local_occ,
+        gpuStream_t stream = nullptr) {
+        static_assert(
+            std::is_same_v<WaveT, Wave32T> || std::is_same_v<WaveT, Wave64T>,
+            "WaveT must match either 32-bit or 64-bit solver precision");
+
+        if (cur_block_states <= 0) return;
+
+        WaveT *d_up = reinterpret_cast<WaveT *>(raw_psi_band_);
+        WaveT *d_dn = (h_psi_dn != nullptr)
+                          ? reinterpret_cast<WaveT *>(raw_vnl_band_)
+                          : nullptr;
+
+        {
+            RmgTimer RT_tr("GetNewRhoGpu: transpose");
+            if constexpr (std::is_same_v<WaveT, Wave32T>) {
+                if (h_psi_dn != nullptr) {
+                    transposer_32_->forward_pair(h_psi_up, h_psi_dn, d_up, d_dn);
+                } else {
+                    transposer_32_->forward(h_psi_up, d_up);
+                }
+            } else {
+                if (h_psi_dn != nullptr) {
+                    transposer_64_->forward_pair(h_psi_up, h_psi_dn, d_up, d_dn);
+                } else {
+                    transposer_64_->forward(h_psi_up, d_up);
+                }
+            }
+        }
+
+        if (my_max_states_ > 0) {
+            std::vector<double> local_occ(static_cast<size_t>(my_max_states_), 0.0);
+            for (int b = 0; b < my_max_states_; ++b) {
+                int local_s = my_state_indices_.at(static_cast<size_t>(b));
+                if (local_s >= 0 && local_s < cur_block_states) {
+                    local_occ.at(static_cast<size_t>(b)) = h_occ[local_s];
+                }
+            }
+            (void)gpuMemcpyAsync(d_local_occ, local_occ.data(),
+                                 static_cast<size_t>(my_max_states_) * sizeof(double),
+                                 gpuMemcpyHostToDevice, stream);
+
+            constexpr bool is_complex =
+                !std::is_same_v<Canonical64T, double>;
+            constexpr rmg::ProlongPrecision prec =
+                std::is_same_v<WaveT, Wave32T> ? rmg::ProlongPrecision::FP32
+                                               : rmg::ProlongPrecision::FP64;
+
+            prolong->accumulate_kpoint(
+                d_up, d_dn, d_local_occ, my_max_states_,
+                kweight, dv_fine, renormalize, is_complex, prec,
+                rmg::GridHalo3D{4, 4, 4}, stream);
+        }
+    }
 
   private:
     void discover_local_state_indices(const SubBox3D &my_box,

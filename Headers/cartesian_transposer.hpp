@@ -7,10 +7,10 @@
 #include <cstdint>
 #include <cstring>
 #include <mpi.h>
+#include <type_traits>
 #include <vector>
 #include "rmgtypedefs.h"
 #include "xplatform.h"
-
 
 template <typename T> inline MPI_Datatype get_mpi_type();
 
@@ -150,9 +150,6 @@ HIP_GLOBAL void scatter_3d_cartesian_pair_kernel(
     *(dst_a + cart_idx) = *(src_pair + peer_base + slice_off);
     *(dst_b + cart_idx) = *(src_pair + peer_base + half_peer + slice_off);
 }
-
-#include <type_traits>
-
 HIP_GLOBAL void cast_double_to_float_kernel(const double *HIP_RESTRICT src,
                                             float *HIP_RESTRICT dst,
                                             std::size_t n) {
@@ -212,7 +209,11 @@ template <typename T> class CartesianWavefunctionTransposer {
                                     Halo3D gpu_global_halo = Halo3D{0, 0, 0},
                                     int desired_batch_states = 1024,
                                     bool enable_pair_buffers = true,
+#if GPU_AWARE_MPI
                                     bool gpu_aware_mpi = true)
+#else
+                                    bool gpu_aware_mpi = false)
+#endif
         : total_states_(total_states), Nx_(Nx), Ny_(Ny), Nz_(Nz),
           my_box_(my_box), halo_(gpu_global_halo),
           pair_enabled_(enable_pair_buffers), gpu_aware_mpi_(gpu_aware_mpi) {
@@ -298,7 +299,6 @@ template <typename T> class CartesianWavefunctionTransposer {
                 } else {
                     (void)gpuMallocHost(reinterpret_cast<void **>(&h_domain_stage_.at(i)), domain_stage_bytes);
                     (void)gpuMallocHost(reinterpret_cast<void **>(&h_band_stage_.at(i)), band_stage_bytes);
-
                 }
                 (void)gpuMalloc(&d_band_stage_.at(i), band_stage_bytes);
             }
@@ -334,6 +334,7 @@ template <typename T> class CartesianWavefunctionTransposer {
         delete;
     CartesianWavefunctionTransposer &
     operator=(const CartesianWavefunctionTransposer &) = delete;
+
     void forward_pair(const T *h_pinned_a, const T *h_pinned_b, T *d_gpu_band_a,
                       T *d_gpu_band_b) {
         if (!gpu_aware_mpi_) {
@@ -377,6 +378,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
+
     void forward(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
         if (!gpu_aware_mpi_) {
             forward_host_staged(h_pinned_domain, d_gpu_cartesian_band);
@@ -419,8 +421,58 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
+
+    template <typename HighT>
+    void forward(const HighT *h_pinned_domain, T *d_gpu_cartesian_band) {
+        if constexpr (std::is_same_v<HighT, T>) {
+            forward(static_cast<const T *>(h_pinned_domain), d_gpu_cartesian_band);
+            return;
+        }
+        if (!gpu_aware_mpi_) {
+            forward_host_staged(h_pinned_domain, d_gpu_cartesian_band);
+            return;
+        }
+        HighT *d_hi[2] = {ensure_high_stage<HighT>(0), ensure_high_stage<HighT>(1)};
+        size_t domain_batch_elems = static_cast<size_t>(batch_states_) * my_g_local_;
+        if (n_uniform_batches_ > 0 && domain_batch_elems > 0) {
+            (void)gpuMemcpyAsync(d_hi[0], h_pinned_domain, domain_batch_elems * sizeof(HighT), gpuMemcpyHostToDevice, copy_stream_.at(0));
+            launch_cast_high_to_low(d_hi[0], d_domain_stage_.at(0), domain_batch_elems, copy_stream_.at(0));
+        }
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            size_t nxt = static_cast<size_t>((step + 1) % 2);
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
+            if (step + 1 < n_uniform_batches_ && domain_batch_elems > 0) {
+                (void)gpuStreamSynchronize(work_stream_.at(nxt));
+                const HighT *h_nxt = h_pinned_domain + static_cast<size_t>(step + 1) * domain_batch_elems;
+                (void)gpuMemcpyAsync(d_hi[nxt], h_nxt, domain_batch_elems * sizeof(HighT), gpuMemcpyHostToDevice, copy_stream_.at(nxt));
+                launch_cast_high_to_low(d_hi[nxt], d_domain_stage_.at(nxt), domain_batch_elems, copy_stream_.at(nxt));
+            }
+            MPI_Alltoallv(d_domain_stage_.at(cur), u_sendcounts_.data(), u_sdispls_.data(), get_mpi_type<T>(),
+                          d_band_stage_.at(cur), u_recvcounts_.data(), u_rdispls_.data(), get_mpi_type<T>(), comm_);
+            T *d_dst = d_gpu_cartesian_band + static_cast<size_t>(step * b_local_) * gpu_allocated_grid_;
+            launch_3d_transpose(d_band_stage_.at(cur), d_dst, b_local_, true, work_stream_.at(cur));
+        }
+        (void)gpuDeviceSynchronize();
+        if (rem_states_ > 0) {
+            size_t offset_elems = static_cast<size_t>(n_uniform_batches_ * batch_states_) * my_g_local_;
+            size_t rem_elems = static_cast<size_t>(rem_states_) * my_g_local_;
+            size_t band_offset = static_cast<size_t>(n_uniform_batches_ * b_local_) * gpu_allocated_grid_;
+            if (rem_elems > 0) {
+                (void)gpuMemcpyAsync(d_hi[0], h_pinned_domain + offset_elems, rem_elems * sizeof(HighT), gpuMemcpyHostToDevice, copy_stream_.at(0));
+                launch_cast_high_to_low(d_hi[0], d_domain_stage_.at(0), rem_elems, copy_stream_.at(0));
+                (void)gpuStreamSynchronize(copy_stream_.at(0));
+            }
+            MPI_Alltoallv(d_domain_stage_.at(0), r_sendcounts_.data(), r_sdispls_.data(), get_mpi_type<T>(),
+                          d_band_stage_.at(0), r_recvcounts_.data(), r_rdispls_.data(), get_mpi_type<T>(), comm_);
+            if (my_rem_local_ > 0) {
+                launch_3d_transpose(d_band_stage_.at(0), d_gpu_cartesian_band + band_offset, my_rem_local_, true, work_stream_.at(0));
+            }
+            (void)gpuDeviceSynchronize();
+        }
+    }
     void inverse(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
-       if (!gpu_aware_mpi_) {
+        if (!gpu_aware_mpi_) {
             inverse_host_staged(d_gpu_cartesian_band, h_pinned_domain);
             return;
         }
@@ -461,6 +513,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
+
     template <typename HighT>
     void forward_pair(const HighT *h_pinned_a, const HighT *h_pinned_b,
                       T *d_gpu_band_a, T *d_gpu_band_b) {
@@ -525,7 +578,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             inverse(d_gpu_cartesian_band, static_cast<T *>(h_pinned_domain));
             return;
         }
-       if (!gpu_aware_mpi_) {
+        if (!gpu_aware_mpi_) {
             inverse_host_staged(d_gpu_cartesian_band, h_pinned_domain);
             return;
         }
@@ -582,6 +635,76 @@ template <typename T> class CartesianWavefunctionTransposer {
     int Gz() const { return Gz_; }
 
   private:
+    template <typename HighT>
+    void forward_host_staged(const HighT *h_pinned_domain, T *d_gpu_cartesian_band) {
+        size_t domain_batch_elems =
+            static_cast<size_t>(batch_states_) * my_g_local_;
+        size_t band_batch_elems =
+            static_cast<size_t>(b_local_) * interior_grid_;
+
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
+
+            const HighT *h_src =
+                h_pinned_domain + static_cast<size_t>(step) * domain_batch_elems;
+            for (size_t i = 0; i < domain_batch_elems; ++i) {
+                h_domain_stage_.at(cur)[i] = static_cast<T>(h_src[i]);
+            }
+
+            MPI_Alltoallv(h_domain_stage_.at(cur), u_sendcounts_.data(),
+                          u_sdispls_.data(), get_mpi_type<T>(),
+                          h_band_stage_.at(cur), u_recvcounts_.data(),
+                          u_rdispls_.data(), get_mpi_type<T>(), comm_);
+
+            if (band_batch_elems > 0) {
+                (void)gpuMemcpyAsync(d_band_stage_.at(cur), h_band_stage_.at(cur),
+                                     band_batch_elems * sizeof(T),
+                                     gpuMemcpyHostToDevice, copy_stream_.at(cur));
+                (void)gpuStreamSynchronize(copy_stream_.at(cur));
+                T *d_dst = d_gpu_cartesian_band +
+                           static_cast<size_t>(step * b_local_) *
+                               gpu_allocated_grid_;
+                launch_3d_transpose(d_band_stage_.at(cur), d_dst, b_local_, true,
+                                    work_stream_.at(cur));
+            }
+        }
+        (void)gpuDeviceSynchronize();
+
+        if (rem_states_ > 0) {
+            size_t offset_elems =
+                static_cast<size_t>(n_uniform_batches_ * batch_states_) *
+                my_g_local_;
+            size_t rem_elems = static_cast<size_t>(rem_states_) * my_g_local_;
+            size_t band_offset =
+                static_cast<size_t>(n_uniform_batches_ * b_local_) *
+                gpu_allocated_grid_;
+            size_t rem_band_elems =
+                static_cast<size_t>(my_rem_local_) * interior_grid_;
+
+            const HighT *h_src = h_pinned_domain + offset_elems;
+            for (size_t i = 0; i < rem_elems; ++i) {
+                h_domain_stage_.at(0)[i] = static_cast<T>(h_src[i]);
+            }
+
+            MPI_Alltoallv(h_domain_stage_.at(0), r_sendcounts_.data(),
+                          r_sdispls_.data(), get_mpi_type<T>(),
+                          h_band_stage_.at(0), r_recvcounts_.data(),
+                          r_rdispls_.data(), get_mpi_type<T>(), comm_);
+
+            if (rem_band_elems > 0) {
+                (void)gpuMemcpyAsync(d_band_stage_.at(0), h_band_stage_.at(0),
+                                     rem_band_elems * sizeof(T),
+                                     gpuMemcpyHostToDevice, copy_stream_.at(0));
+                (void)gpuStreamSynchronize(copy_stream_.at(0));
+                launch_3d_transpose(d_band_stage_.at(0),
+                                    d_gpu_cartesian_band + band_offset,
+                                    my_rem_local_, true, work_stream_.at(0));
+            }
+            (void)gpuDeviceSynchronize();
+        }
+    }
+
     template <typename HighT>
     void forward_pair_host_staged(const HighT *h_pinned_a, const HighT *h_pinned_b,
                                   T *d_gpu_band_a, T *d_gpu_band_b) {
@@ -780,6 +903,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             reinterpret_cast<char *>(d_pair_dst) + peer_bytes, dst_pitch, h_b,
             peer_bytes, peer_bytes, height, gpuMemcpyHostToDevice, stream);
     }
+
     void launch_3d_transpose(const T *src, T *dst, int b_loc, bool to_cartesian,
                              gpuStream_t stream) {
         if (b_loc <= 0 || max_g_local_ == 0)
@@ -793,6 +917,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             src, dst, d_boxes_, d_elem_offsets_, n_ranks_, b_loc, Gx_, Gy_, Gz_,
             halo_.hx, halo_.hy, halo_.hz, to_cartesian);
     }
+
     void launch_3d_scatter_pair(const T *src_pair, T *dst_a, T *dst_b,
                                 int b_loc, gpuStream_t stream) {
         if (b_loc <= 0 || max_g_local_ == 0)
@@ -861,6 +986,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             r2_rdispls_.at(p) = 2 * r_rdispls_.at(p);
         }
     }
+
     void forward_pair_remainder(const T *h_pinned_a, const T *h_pinned_b,
                                 T *d_gpu_band_a, T *d_gpu_band_b) {
         size_t offset_elems =
@@ -893,6 +1019,7 @@ template <typename T> class CartesianWavefunctionTransposer {
                 d_gpu_band_b + band_offset, my_rem_local_, work_stream_.at(0));
         }
     }
+
     void forward_remainder(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
         size_t offset_elems =
             static_cast<size_t>(n_uniform_batches_ * batch_states_) *
@@ -918,6 +1045,7 @@ template <typename T> class CartesianWavefunctionTransposer {
                                 my_rem_local_, true, work_stream_.at(0));
         }
     }
+
     void inverse_remainder(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
         size_t offset_elems =
             static_cast<size_t>(n_uniform_batches_ * batch_states_) *
@@ -943,210 +1071,204 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
-void forward_host_staged(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
-    size_t domain_batch_elems =
-        static_cast<size_t>(batch_states_) * my_g_local_;
-    size_t band_batch_elems =
-        static_cast<size_t>(b_local_) * interior_grid_;
+    void forward_host_staged(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
+        size_t domain_batch_elems =
+            static_cast<size_t>(batch_states_) * my_g_local_;
+        size_t band_batch_elems =
+            static_cast<size_t>(b_local_) * interior_grid_;
 
-    for (int step = 0; step < n_uniform_batches_; ++step) {
-        size_t cur = static_cast<size_t>(step % 2);
-        (void)gpuStreamSynchronize(copy_stream_.at(cur));
-
-        const T *h_send =
-            h_pinned_domain + static_cast<size_t>(step) * domain_batch_elems;
-        MPI_Alltoallv(h_send, u_sendcounts_.data(), u_sdispls_.data(),
-                      get_mpi_type<T>(), h_band_stage_.at(cur),
-                      u_recvcounts_.data(), u_rdispls_.data(),
-                      get_mpi_type<T>(), comm_);
-
-        if (band_batch_elems > 0) {
-            (void)gpuMemcpyAsync(d_band_stage_.at(cur), h_band_stage_.at(cur),
-                                 band_batch_elems * sizeof(T),
-                                 gpuMemcpyHostToDevice, copy_stream_.at(cur));
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
             (void)gpuStreamSynchronize(copy_stream_.at(cur));
-            T *d_dst = d_gpu_cartesian_band +
-                       static_cast<size_t>(step * b_local_) *
-                           gpu_allocated_grid_;
-            launch_3d_transpose(d_band_stage_.at(cur), d_dst, b_local_, true,
-                                work_stream_.at(cur));
-        }
-    }
-    (void)gpuDeviceSynchronize();
 
-    if (rem_states_ > 0) {
-        size_t offset_elems =
-            static_cast<size_t>(n_uniform_batches_ * batch_states_) *
-            my_g_local_;
-        size_t band_offset =
-            static_cast<size_t>(n_uniform_batches_ * b_local_) *
-            gpu_allocated_grid_;
-        size_t rem_band_elems =
-            static_cast<size_t>(my_rem_local_) * interior_grid_;
+            const T *h_send =
+                h_pinned_domain + static_cast<size_t>(step) * domain_batch_elems;
+            MPI_Alltoallv(h_send, u_sendcounts_.data(), u_sdispls_.data(),
+                          get_mpi_type<T>(), h_band_stage_.at(cur),
+                          u_recvcounts_.data(), u_rdispls_.data(),
+                          get_mpi_type<T>(), comm_);
 
-        MPI_Alltoallv(h_pinned_domain + offset_elems, r_sendcounts_.data(),
-                      r_sdispls_.data(), get_mpi_type<T>(),
-                      h_band_stage_.at(0), r_recvcounts_.data(),
-                      r_rdispls_.data(), get_mpi_type<T>(), comm_);
-
-        if (rem_band_elems > 0) {
-            (void)gpuMemcpyAsync(d_band_stage_.at(0), h_band_stage_.at(0),
-                                 rem_band_elems * sizeof(T),
-                                 gpuMemcpyHostToDevice, copy_stream_.at(0));
-            (void)gpuStreamSynchronize(copy_stream_.at(0));
-            launch_3d_transpose(d_band_stage_.at(0),
-                                d_gpu_cartesian_band + band_offset,
-                                my_rem_local_, true, work_stream_.at(0));
-        }
-        (void)gpuDeviceSynchronize();
-    }
-}
-
-void forward_pair_host_staged(const T *h_pinned_a, const T *h_pinned_b,
-                              T *d_gpu_band_a, T *d_gpu_band_b) {
-    assert(pair_enabled_);
-    size_t domain_batch_elems =
-        static_cast<size_t>(batch_states_) * my_g_local_;
-    size_t band_pair_elems =
-        2 * static_cast<size_t>(b_local_) * interior_grid_;
-
-    for (int step = 0; step < n_uniform_batches_; ++step) {
-        size_t cur = static_cast<size_t>(step % 2);
-        (void)gpuStreamSynchronize(copy_stream_.at(cur));
-
-        size_t off = static_cast<size_t>(step) * domain_batch_elems;
-        pack_pair_host(h_pinned_a + off, h_pinned_b + off,
-                       h_domain_stage_.at(cur), b_local_);
-
-        MPI_Alltoallv(h_domain_stage_.at(cur), u2_sendcounts_.data(),
-                      u2_sdispls_.data(), get_mpi_type<T>(),
-                      h_band_stage_.at(cur), u2_recvcounts_.data(),
-                      u2_rdispls_.data(), get_mpi_type<T>(), comm_);
-
-        if (band_pair_elems > 0) {
-            (void)gpuMemcpyAsync(d_band_stage_.at(cur), h_band_stage_.at(cur),
-                                 band_pair_elems * sizeof(T),
-                                 gpuMemcpyHostToDevice, copy_stream_.at(cur));
-            (void)gpuStreamSynchronize(copy_stream_.at(cur));
-            size_t band_off = static_cast<size_t>(step * b_local_) *
-                              gpu_allocated_grid_;
-            launch_3d_scatter_pair(d_band_stage_.at(cur),
-                                   d_gpu_band_a + band_off,
-                                   d_gpu_band_b + band_off, b_local_,
-                                   work_stream_.at(cur));
-        }
-    }
-    (void)gpuDeviceSynchronize();
-
-    if (rem_states_ > 0) {
-        size_t offset_elems =
-            static_cast<size_t>(n_uniform_batches_ * batch_states_) *
-            my_g_local_;
-        size_t band_offset =
-            static_cast<size_t>(n_uniform_batches_ * b_local_) *
-            gpu_allocated_grid_;
-        for (size_t p = 0; p < static_cast<size_t>(n_ranks_); ++p) {
-            size_t h_off = offset_elems + static_cast<size_t>(r_sdispls_.at(p));
-            size_t d_off = static_cast<size_t>(r2_sdispls_.at(p));
-            size_t cnt = static_cast<size_t>(r_sendcounts_.at(p));
-            if (cnt > 0) {
-                std::memcpy(h_domain_stage_.at(0) + d_off, h_pinned_a + h_off,
-                            cnt * sizeof(T));
-                std::memcpy(h_domain_stage_.at(0) + d_off + cnt,
-                            h_pinned_b + h_off, cnt * sizeof(T));
+            if (band_batch_elems > 0) {
+                (void)gpuMemcpyAsync(d_band_stage_.at(cur), h_band_stage_.at(cur),
+                                     band_batch_elems * sizeof(T),
+                                     gpuMemcpyHostToDevice, copy_stream_.at(cur));
+                (void)gpuStreamSynchronize(copy_stream_.at(cur));
+                T *d_dst = d_gpu_cartesian_band +
+                           static_cast<size_t>(step * b_local_) *
+                               gpu_allocated_grid_;
+                launch_3d_transpose(d_band_stage_.at(cur), d_dst, b_local_, true,
+                                    work_stream_.at(cur));
             }
         }
-        MPI_Alltoallv(h_domain_stage_.at(0), r2_sendcounts_.data(),
-                      r2_sdispls_.data(), get_mpi_type<T>(),
-                      h_band_stage_.at(0), r2_recvcounts_.data(),
-                      r2_rdispls_.data(), get_mpi_type<T>(), comm_);
+        (void)gpuDeviceSynchronize();
 
-        size_t rem_pair_elems =
-            2 * static_cast<size_t>(my_rem_local_) * interior_grid_;
-        if (rem_pair_elems > 0) {
-            (void)gpuMemcpyAsync(d_band_stage_.at(0), h_band_stage_.at(0),
-                                 rem_pair_elems * sizeof(T),
-                                 gpuMemcpyHostToDevice, copy_stream_.at(0));
-            (void)gpuStreamSynchronize(copy_stream_.at(0));
-            launch_3d_scatter_pair(d_band_stage_.at(0),
-                                   d_gpu_band_a + band_offset,
-                                   d_gpu_band_b + band_offset, my_rem_local_,
-                                   work_stream_.at(0));
+        if (rem_states_ > 0) {
+            size_t offset_elems =
+                static_cast<size_t>(n_uniform_batches_ * batch_states_) *
+                my_g_local_;
+            size_t band_offset =
+                static_cast<size_t>(n_uniform_batches_ * b_local_) *
+                gpu_allocated_grid_;
+            size_t rem_band_elems =
+                static_cast<size_t>(my_rem_local_) * interior_grid_;
+
+            MPI_Alltoallv(h_pinned_domain + offset_elems, r_sendcounts_.data(),
+                          r_sdispls_.data(), get_mpi_type<T>(),
+                          h_band_stage_.at(0), r_recvcounts_.data(),
+                          r_rdispls_.data(), get_mpi_type<T>(), comm_);
+
+            if (rem_band_elems > 0) {
+                (void)gpuMemcpyAsync(d_band_stage_.at(0), h_band_stage_.at(0),
+                                     rem_band_elems * sizeof(T),
+                                     gpuMemcpyHostToDevice, copy_stream_.at(0));
+                (void)gpuStreamSynchronize(copy_stream_.at(0));
+                launch_3d_transpose(d_band_stage_.at(0),
+                                    d_gpu_cartesian_band + band_offset,
+                                    my_rem_local_, true, work_stream_.at(0));
+            }
+            (void)gpuDeviceSynchronize();
+        }
+    }
+    void forward_pair_host_staged(const T *h_pinned_a, const T *h_pinned_b,
+                                  T *d_gpu_band_a, T *d_gpu_band_b) {
+        assert(pair_enabled_);
+        size_t domain_batch_elems =
+            static_cast<size_t>(batch_states_) * my_g_local_;
+        size_t band_pair_elems =
+            2 * static_cast<size_t>(b_local_) * interior_grid_;
+
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
+
+            size_t off = static_cast<size_t>(step) * domain_batch_elems;
+            pack_pair_host(h_pinned_a + off, h_pinned_b + off,
+                           h_domain_stage_.at(cur), b_local_);
+
+            MPI_Alltoallv(h_domain_stage_.at(cur), u2_sendcounts_.data(),
+                          u2_sdispls_.data(), get_mpi_type<T>(),
+                          h_band_stage_.at(cur), u2_recvcounts_.data(),
+                          u2_rdispls_.data(), get_mpi_type<T>(), comm_);
+
+            if (band_pair_elems > 0) {
+                (void)gpuMemcpyAsync(d_band_stage_.at(cur), h_band_stage_.at(cur),
+                                     band_pair_elems * sizeof(T),
+                                     gpuMemcpyHostToDevice, copy_stream_.at(cur));
+                (void)gpuStreamSynchronize(copy_stream_.at(cur));
+                size_t band_off = static_cast<size_t>(step * b_local_) *
+                                  gpu_allocated_grid_;
+                launch_3d_scatter_pair(d_band_stage_.at(cur),
+                                       d_gpu_band_a + band_off,
+                                       d_gpu_band_b + band_off, b_local_,
+                                       work_stream_.at(cur));
+            }
         }
         (void)gpuDeviceSynchronize();
-    }
-}
 
-void inverse_host_staged(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
-    size_t domain_batch_elems =
-        static_cast<size_t>(batch_states_) * my_g_local_;
-    size_t band_batch_elems =
-        static_cast<size_t>(b_local_) * interior_grid_;
+        if (rem_states_ > 0) {
+            size_t offset_elems =
+                static_cast<size_t>(n_uniform_batches_ * batch_states_) *
+                my_g_local_;
+            size_t band_offset =
+                static_cast<size_t>(n_uniform_batches_ * b_local_) *
+                gpu_allocated_grid_;
+            for (size_t p = 0; p < static_cast<size_t>(n_ranks_); ++p) {
+                size_t h_off = offset_elems + static_cast<size_t>(r_sdispls_.at(p));
+                size_t d_off = static_cast<size_t>(r2_sdispls_.at(p));
+                size_t cnt = static_cast<size_t>(r_sendcounts_.at(p));
+                if (cnt > 0) {
+                    std::memcpy(h_domain_stage_.at(0) + d_off, h_pinned_a + h_off,
+                                cnt * sizeof(T));
+                    std::memcpy(h_domain_stage_.at(0) + d_off + cnt,
+                                h_pinned_b + h_off, cnt * sizeof(T));
+                }
+            }
+            MPI_Alltoallv(h_domain_stage_.at(0), r2_sendcounts_.data(),
+                          r2_sdispls_.data(), get_mpi_type<T>(),
+                          h_band_stage_.at(0), r2_recvcounts_.data(),
+                          r2_rdispls_.data(), get_mpi_type<T>(), comm_);
 
-    if (n_uniform_batches_ > 0) {
-        launch_3d_transpose(d_gpu_cartesian_band, d_band_stage_.at(0),
-                            b_local_, false, work_stream_.at(0));
-    }
-    for (int step = 0; step < n_uniform_batches_; ++step) {
-        size_t cur = static_cast<size_t>(step % 2);
-        size_t nxt = static_cast<size_t>((step + 1) % 2);
-
-        (void)gpuStreamSynchronize(work_stream_.at(cur));
-        if (band_batch_elems > 0) {
-            (void)gpuMemcpyAsync(h_band_stage_.at(cur), d_band_stage_.at(cur),
-                                 band_batch_elems * sizeof(T),
-                                 gpuMemcpyDeviceToHost, copy_stream_.at(cur));
+            size_t rem_pair_elems =
+                2 * static_cast<size_t>(my_rem_local_) * interior_grid_;
+            if (rem_pair_elems > 0) {
+                (void)gpuMemcpyAsync(d_band_stage_.at(0), h_band_stage_.at(0),
+                                     rem_pair_elems * sizeof(T),
+                                     gpuMemcpyHostToDevice, copy_stream_.at(0));
+                (void)gpuStreamSynchronize(copy_stream_.at(0));
+                launch_3d_scatter_pair(d_band_stage_.at(0),
+                                       d_gpu_band_a + band_offset,
+                                       d_gpu_band_b + band_offset, my_rem_local_,
+                                       work_stream_.at(0));
+            }
+            (void)gpuDeviceSynchronize();
         }
-
-        // Overlap next batch's GPU gather kernel with current D2H + MPI
-        if (step + 1 < n_uniform_batches_) {
-            const T *d_nxt = d_gpu_cartesian_band +
-                             static_cast<size_t>((step + 1) * b_local_) *
-                                 gpu_allocated_grid_;
-            launch_3d_transpose(d_nxt, d_band_stage_.at(nxt), b_local_, false,
-                                work_stream_.at(nxt));
-        }
-
-        (void)gpuStreamSynchronize(copy_stream_.at(cur));
-        T *h_recv =
-            h_pinned_domain + static_cast<size_t>(step) * domain_batch_elems;
-        MPI_Alltoallv(h_band_stage_.at(cur), u_recvcounts_.data(),
-                      u_rdispls_.data(), get_mpi_type<T>(), h_recv,
-                      u_sendcounts_.data(), u_sdispls_.data(),
-                      get_mpi_type<T>(), comm_);
     }
-    (void)gpuDeviceSynchronize();
 
-    if (rem_states_ > 0) {
-        size_t offset_elems =
-            static_cast<size_t>(n_uniform_batches_ * batch_states_) *
-            my_g_local_;
-        size_t band_offset =
-            static_cast<size_t>(n_uniform_batches_ * b_local_) *
-            gpu_allocated_grid_;
-        size_t rem_band_elems =
-            static_cast<size_t>(my_rem_local_) * interior_grid_;
+    void inverse_host_staged(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
+        size_t domain_batch_elems =
+            static_cast<size_t>(batch_states_) * my_g_local_;
+        size_t band_batch_elems =
+            static_cast<size_t>(b_local_) * interior_grid_;
 
-        if (rem_band_elems > 0) {
-            launch_3d_transpose(d_gpu_cartesian_band + band_offset,
-                                d_band_stage_.at(0), my_rem_local_, false,
-                                work_stream_.at(0));
-            (void)gpuStreamSynchronize(work_stream_.at(0));
-            (void)gpuMemcpyAsync(h_band_stage_.at(0), d_band_stage_.at(0),
-                                 rem_band_elems * sizeof(T),
-                                 gpuMemcpyDeviceToHost, copy_stream_.at(0));
-            (void)gpuStreamSynchronize(copy_stream_.at(0));
+        if (n_uniform_batches_ > 0) {
+            launch_3d_transpose(d_gpu_cartesian_band, d_band_stage_.at(0),
+                                b_local_, false, work_stream_.at(0));
         }
-        MPI_Alltoallv(h_band_stage_.at(0), r_recvcounts_.data(),
-                      r_rdispls_.data(), get_mpi_type<T>(),
-                      h_pinned_domain + offset_elems, r_sendcounts_.data(),
-                      r_sdispls_.data(), get_mpi_type<T>(), comm_);
-    }
-}
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            size_t nxt = static_cast<size_t>((step + 1) % 2);
 
-    bool gpu_aware_mpi_ = true;
-    std::array<T *, 2> h_domain_stage_ = {{nullptr, nullptr}};
-    std::array<T *, 2> h_band_stage_ = {{nullptr, nullptr}};
+            (void)gpuStreamSynchronize(work_stream_.at(cur));
+            if (band_batch_elems > 0) {
+                (void)gpuMemcpyAsync(h_band_stage_.at(cur), d_band_stage_.at(cur),
+                                     band_batch_elems * sizeof(T),
+                                     gpuMemcpyDeviceToHost, copy_stream_.at(cur));
+            }
+
+            if (step + 1 < n_uniform_batches_) {
+                const T *d_nxt = d_gpu_cartesian_band +
+                                 static_cast<size_t>((step + 1) * b_local_) *
+                                     gpu_allocated_grid_;
+                launch_3d_transpose(d_nxt, d_band_stage_.at(nxt), b_local_, false,
+                                    work_stream_.at(nxt));
+            }
+
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
+            T *h_recv =
+                h_pinned_domain + static_cast<size_t>(step) * domain_batch_elems;
+            MPI_Alltoallv(h_band_stage_.at(cur), u_recvcounts_.data(),
+                          u_rdispls_.data(), get_mpi_type<T>(), h_recv,
+                          u_sendcounts_.data(), u_sdispls_.data(),
+                          get_mpi_type<T>(), comm_);
+        }
+        (void)gpuDeviceSynchronize();
+
+        if (rem_states_ > 0) {
+            size_t offset_elems =
+                static_cast<size_t>(n_uniform_batches_ * batch_states_) *
+                my_g_local_;
+            size_t band_offset =
+                static_cast<size_t>(n_uniform_batches_ * b_local_) *
+                gpu_allocated_grid_;
+            size_t rem_band_elems =
+                static_cast<size_t>(my_rem_local_) * interior_grid_;
+
+            if (rem_band_elems > 0) {
+                launch_3d_transpose(d_gpu_cartesian_band + band_offset,
+                                    d_band_stage_.at(0), my_rem_local_, false,
+                                    work_stream_.at(0));
+                (void)gpuStreamSynchronize(work_stream_.at(0));
+                (void)gpuMemcpyAsync(h_band_stage_.at(0), d_band_stage_.at(0),
+                                     rem_band_elems * sizeof(T),
+                                     gpuMemcpyDeviceToHost, copy_stream_.at(0));
+                (void)gpuStreamSynchronize(copy_stream_.at(0));
+            }
+            MPI_Alltoallv(h_band_stage_.at(0), r_recvcounts_.data(),
+                          r_rdispls_.data(), get_mpi_type<T>(),
+                          h_pinned_domain + offset_elems, r_sendcounts_.data(),
+                          r_sdispls_.data(), get_mpi_type<T>(), comm_);
+        }
+    }
 
     void pack_pair_host(const T *h_a, const T *h_b, T *h_pair_dst,
                         int states_per_peer) const {
@@ -1177,6 +1299,9 @@ void inverse_host_staged(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
         }
     }
 
+    bool gpu_aware_mpi_ = false;
+    std::array<T *, 2> h_domain_stage_ = {{nullptr, nullptr}};
+    std::array<T *, 2> h_band_stage_ = {{nullptr, nullptr}};
     MPI_Comm comm_ = MPI_COMM_NULL;
     int n_ranks_ = 0;
     int rank_ = 0;
@@ -1208,3 +1333,4 @@ void inverse_host_staged(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
     std::vector<int> r_sendcounts_, r_sdispls_, r_recvcounts_, r_rdispls_;
     std::vector<int> r2_sendcounts_, r2_sdispls_, r2_recvcounts_, r2_rdispls_;
 };
+

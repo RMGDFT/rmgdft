@@ -49,6 +49,10 @@
 #include "rmg_sum_all.h"
 #include "blas_driver.h"
 
+#if HIP_ENABLED || CUDA_ENABLED
+template <typename OrbitalType> void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho);
+#endif
+
 template void GetNewRho<double>(Kpoint<double> **, double *);
 template void GetNewRho<std::complex<double> >(Kpoint<std::complex<double>> **, double *);
 
@@ -82,13 +86,9 @@ template <typename OrbitalType> void GetNewRho(Kpoint<OrbitalType> **Kpts, doubl
     }
     else
     {
-#if 0 && HIP_ENABLED
-        int ibrav = Rmg_L.get_ibrav_type();
-        if(ct.prolong_order == 0)
-        {
-            GetNewRhoPre(Kpts, rho);
-        }
-        else if( (ibrav == ORTHORHOMBIC_PRIMITIVE || ibrav == CUBIC_PRIMITIVE) && ratio == 2)
+#if HIP_ENABLED || CUDA_ENABLED
+        if (ct.prolong_order >= 4 && ct.prolong_order <= 12 &&
+            (ct.prolong_order % 2 == 0) && ratio == 2 && !ct.xc_is_meta)
         {
             GetNewRhoGpu(Kpts, rho);
         }
@@ -478,13 +478,13 @@ template <typename OrbitalType> void GetNewRhoPost(Kpoint<OrbitalType> **Kpts, d
 
 #include "Gpufuncs.h"
 
-template void GetNewRhoGpu<double>(Kpoint<double> **, double *);
-template void GetNewRhoGpu<std::complex<double> >(Kpoint<std::complex<double>> **, double *);
+//template void GetNewRhoGpu<double>(Kpoint<double> **, double *);
+//template void GetNewRhoGpu<std::complex<double> >(Kpoint<std::complex<double>> **, double *);
 template void GetNewRhoGpuOne<double>(State<double> *, Prolong *, double);
 template void GetNewRhoGpuOne<std::complex<double>>(State<std::complex<double>> *, Prolong *, double);
 
 
-
+#if 0
 void init_gpu_prolong(int dimx, int dimy, int dimz, Prolong &P)
 {
     int factor = 1;
@@ -608,6 +608,7 @@ template <typename OrbitalType> void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, do
     }
 }
 
+#endif
 template <typename OrbitalType> void GetNewRhoGpuOne(
         State<OrbitalType> *sp, 
         Prolong *P, 
@@ -669,3 +670,4 @@ template <typename OrbitalType> void GetNewRhoGpuOne(
 }
 
 #endif
+

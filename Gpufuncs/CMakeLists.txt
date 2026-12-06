@@ -143,6 +143,8 @@ set_source_files_properties(
     gpu_psi_gather.cu
     gpu_solver_bridge.cu
     gpu_conversions.cu
+    GetNewRhoGpu.cu
+    ProlongGpuBatch.cu
     PROPERTIES HIP_SOURCE_PROPERTY_FORMAT 1)
 
 hip_add_library(Gpufuncs
@@ -162,6 +164,8 @@ hip_add_library(Gpufuncs
     gpu_psi_gather.cu
     gpu_solver_bridge.cu
     gpu_conversions.cu
+    GetNewRhoGpu.cu
+    ProlongGpuBatch.cu
     HIPCC_OPTIONS ${MY_HIPCC_OPTIONS})
 include_directories("${RMG_SOURCE_DIR}/Headers/")
 endif(RMG_HIP_ENABLED)

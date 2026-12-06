@@ -7,6 +7,10 @@
 #include <type_traits>
 #include <vector>
 
+namespace rmg {
+class ProlongGpuBatch;
+}
+
 inline int compute_safe_coarse_levels(int Nx0, int Ny0, int Nz0,
                                       int requested_coarse_levels,
                                       int min_coarse_dim = 6) {
@@ -16,26 +20,21 @@ inline int compute_safe_coarse_levels(int Nx0, int Ny0, int Nz0,
     int nz = Nz0;
 
     while (safe_coarse < requested_coarse_levels) {
-        // Match RMGDFT CPU: stop coarsening as soon as any dimension becomes odd
         if ((nx % 2 != 0) || (ny % 2 != 0) || (nz % 2 != 0)) {
             break;
         }
-
         int next_nx = nx / 2;
         int next_ny = ny / 2;
         int next_nz = nz / 2;
-
         if (next_nx < min_coarse_dim || next_ny < min_coarse_dim ||
             next_nz < min_coarse_dim) {
             break;
         }
-
         nx = next_nx;
         ny = next_ny;
         nz = next_nz;
         ++safe_coarse;
     }
-
     return safe_coarse;
 }
 
@@ -51,9 +50,6 @@ struct GpuStencilTap {
     std::complex<double> weight{0.0, 0.0};
 };
 
-// Pure host C++ Pimpl wrapper (zero HIP headers and zero std::vector across the
-// .cpp ABI boundary) Instantiate with Canonical64T = double (Gamma/real) or
-// std::complex< double > (k-point/complex)
 template <typename Canonical64T> class GpuSolverBridge {
   public:
     using Wave32T =
@@ -61,7 +57,6 @@ template <typename Canonical64T> class GpuSolverBridge {
                                     std::complex<float>>;
     using Wave64T = Canonical64T;
 
-    // Primary ABI-safe constructor (raw POD pointers + counts)
     GpuSolverBridge(MPI_Comm parent_comm, int max_block_states, int Nx, int Ny,
                     int Nz, GpuSubBox3D my_box, int mg_num_levels,
                     const GpuStencilTap *fine_taps_8th, int num_fine_taps,
@@ -73,8 +68,6 @@ template <typename Canonical64T> class GpuSolverBridge {
                     int pre_smooth_deg = 2, int post_smooth_deg = 2,
                     int coarsest_solve_deg = 6);
 
-    // Header-only convenience constructor forwarding std::vector into the
-    // ABI-safe constructor
     GpuSolverBridge(
         MPI_Comm parent_comm, int max_block_states, int Nx, int Ny, int Nz,
         GpuSubBox3D my_box, int mg_num_levels,
@@ -88,7 +81,8 @@ template <typename Canonical64T> class GpuSolverBridge {
               parent_comm, max_block_states, Nx, Ny, Nz, my_box, mg_num_levels,
               fine_taps_8th.data(), static_cast<int>(fine_taps_8th.size()),
               [&]() {
-                  mg_num_levels = compute_safe_coarse_levels(Nx, Ny, Nz, mg_num_levels, 6);
+                  mg_num_levels =
+                      compute_safe_coarse_levels(Nx, Ny, Nz, mg_num_levels, 6);
                   std::vector<const GpuStencilTap *> ptrs;
                   ptrs.reserve(coarse_taps_2nd.size());
                   for (const auto &lvl : coarse_taps_2nd)
@@ -113,14 +107,14 @@ template <typename Canonical64T> class GpuSolverBridge {
     GpuSolverBridge(const GpuSolverBridge &) = delete;
     GpuSolverBridge &operator=(const GpuSolverBridge &) = delete;
 
-    // ABI-safe k-point stencil tap update (copies data internally; caller
-    // buffers may be reused immediately)
+    int max_block_states() const;
+    int my_max_states() const;
+
     void update_stencil_taps(const GpuStencilTap *fine_taps_8th,
                              int num_fine_taps,
                              const GpuStencilTap *const *coarse_taps_2nd,
                              const int *num_coarse_taps_per_level);
 
-    // Header-only convenience overload accepting std::vector
     void update_stencil_taps(
         const std::vector<GpuStencilTap> &fine_taps_8th,
         const std::vector<std::vector<GpuStencilTap>> &coarse_taps_2nd) {
@@ -137,7 +131,6 @@ template <typename Canonical64T> class GpuSolverBridge {
                             cnts.data());
     }
 
-    // Upload padded local potential V_loc [Nx+8][Ny+8][Nz+8] once per SCF step
     void upload_local_potential_32(const float *h_vloc_padded);
     void upload_local_potential_64(const double *h_vloc_padded);
 
@@ -150,7 +143,6 @@ template <typename Canonical64T> class GpuSolverBridge {
         }
     }
 
-    // ABI-safe blocked solves taking raw double* global_eigvals pointer
     void solve_block_32(Wave32T *h_psi_block, const Wave32T *h_vnl_block,
                         double *global_eigvals, int total_states,
                         int block_state_offset, int cur_block_states,
@@ -169,7 +161,6 @@ template <typename Canonical64T> class GpuSolverBridge {
                         double eig_mix_fraction = 0.7,
                         double eig_max_step = 0.25);
 
-    // Header-only convenience overloads accepting std::vector<double>&
     void solve_block_32(Wave32T *h_psi_block, const Wave32T *h_vnl_block,
                         std::vector<double> &global_eigvals,
                         int block_state_offset, int cur_block_states,
@@ -211,8 +202,7 @@ template <typename Canonical64T> class GpuSolverBridge {
                      double eig_max_step = 0.25) {
         static_assert(std::is_same_v<KpointType, Wave32T> ||
                           std::is_same_v<KpointType, Wave64T>,
-                      "KpointType must match either the 32-bit or 64-bit "
-                      "wavefunction type of this bridge");
+                      "KpointType must match either 32-bit or 64-bit type");
         if constexpr (std::is_same_v<KpointType, Wave32T>) {
             solve_block_32(h_psi_block, h_vnl_block, global_eigvals,
                            total_states, block_state_offset, cur_block_states,
@@ -224,6 +214,20 @@ template <typename Canonical64T> class GpuSolverBridge {
         }
     }
 
+    void accumulate_kpoint_density_32(
+        const Wave64T *h_psi_up, const Wave64T *h_psi_dn,
+        const double *h_occ, int cur_block_states,
+        double kweight, double dv_fine, bool renormalize,
+        rmg::ProlongGpuBatch *prolong, double *d_local_occ,
+        void *stream = nullptr);
+
+    void accumulate_kpoint_density_64(
+        const Wave64T *h_psi_up, const Wave64T *h_psi_dn,
+        const double *h_occ, int cur_block_states,
+        double kweight, double dv_fine, bool renormalize,
+        rmg::ProlongGpuBatch *prolong, double *d_local_occ,
+        void *stream = nullptr);
+
     static void pin_host_memory(void *ptr, std::size_t bytes);
     static void unpin_host_memory(void *ptr);
 
@@ -231,3 +235,4 @@ template <typename Canonical64T> class GpuSolverBridge {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+

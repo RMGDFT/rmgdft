@@ -186,6 +186,52 @@ void GpuSolverBridge< Canonical64T >::solve_block_64(
 }
 
 template < typename Canonical64T >
+int GpuSolverBridge< Canonical64T >::max_block_states() const {
+    return impl_->solver.max_block_states();
+}
+
+template < typename Canonical64T >
+int GpuSolverBridge< Canonical64T >::my_max_states() const {
+    return impl_->solver.my_max_states();
+}
+
+template < typename Canonical64T >
+void GpuSolverBridge< Canonical64T >::accumulate_kpoint_density_32(
+    const Wave64T* h_psi_up,
+    const Wave64T* h_psi_dn,
+    const double* h_occ,
+    int cur_block_states,
+    double kweight,
+    double dv_fine,
+    bool renormalize,
+    rmg::ProlongGpuBatch* prolong,
+    double* d_local_occ,
+    void* stream) {
+    impl_->solver.template accumulate_kpoint_density< Wave32T >(
+        h_psi_up, h_psi_dn, h_occ, cur_block_states,
+        kweight, dv_fine, renormalize, prolong, d_local_occ,
+        static_cast< gpuStream_t >(stream));
+}
+
+template < typename Canonical64T >
+void GpuSolverBridge< Canonical64T >::accumulate_kpoint_density_64(
+    const Wave64T* h_psi_up,
+    const Wave64T* h_psi_dn,
+    const double* h_occ,
+    int cur_block_states,
+    double kweight,
+    double dv_fine,
+    bool renormalize,
+    rmg::ProlongGpuBatch* prolong,
+    double* d_local_occ,
+    void* stream) {
+    impl_->solver.template accumulate_kpoint_density< Wave64T >(
+        h_psi_up, h_psi_dn, h_occ, cur_block_states,
+        kweight, dv_fine, renormalize, prolong, d_local_occ,
+        static_cast< gpuStream_t >(stream));
+}
+
+template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::pin_host_memory(void* ptr, std::size_t bytes) {
     (void)gpuHostRegister(ptr, bytes, gpuHostRegisterDefault);
 }
