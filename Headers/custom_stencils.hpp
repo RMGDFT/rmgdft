@@ -10,9 +10,30 @@
 #include <vector>
 
 // ============================================================================
+// custom_stencils.hpp
+// ============================================================================
+// Device-side finite-difference stencil structures, precision conversion
+// traits, shifted Hamiltonian matvec kernels, and full Kohn-Sham residual
+// evaluators for RMGDFT's GPU RMM-DIIS multigrid eigensolver and
+// preconditioner port (FiniteDiff / MgEigState / Mgrid).
+//
+// Design:
+//   - Stencils are represented as compact, pass-by-value `CustomStencil`
+//     structs containing a central weight and up to `MaxOffTaps` off-center
+//     `(dx, dy, dz, weight)` taps (168 max for fine grids up to 12th order
+//     across 13 Bravais axes; 20 max for coarse 2nd-order multigrid levels).
+//   - Passing `CustomStencil` by value places the tap tables directly into GPU
+//     constant/parameter memory for broadcast reads across all threads.
+// ============================================================================
+
+// ============================================================================
 // 1. PRECISION TRAITS & COMPLEX HELPERS
 // ============================================================================
 
+// Maps canonical wavefunction types (`float`, `double`, `std::complex<float>`,
+// `std::complex<double>`) to their real scalar type (`RealT`), reduced-
+// precision multigrid/Gram type (`LowT`), and matching stencil weight type
+// (`WeightT`), plus device-side downcasting (`to_low`).
 template <typename T> struct PrecisionTraits;
 
 template <> struct PrecisionTraits<float> {
@@ -48,6 +69,8 @@ template <> struct PrecisionTraits<std::complex<double>> {
     }
 };
 
+// Device multiplication helpers for real field values (extracts real part of
+// complex weight when k = 0 uses real wavefunctions).
 HIP_DEVICE inline float stencil_mul_add_real(float w, float v) { return w * v; }
 HIP_DEVICE inline double stencil_mul_add_real(double w, double v) {
     return w * v;
@@ -60,6 +83,8 @@ HIP_DEVICE inline double stencil_mul_add_real(std::complex<double> w,
     return w.real() * v;
 }
 
+// Device multiplication helpers for complex field values (supports both
+// complex Bloch weights at k != 0 and real weights at Gamma / coarse grids).
 HIP_DEVICE inline std::complex<float>
 stencil_mul_add_complex(std::complex<float> w, std::complex<float> v) {
     return std::complex<float>(w.real() * v.real() - w.imag() * v.imag(),
@@ -86,6 +111,8 @@ stencil_mul_add_complex(double w, std::complex<double> v) {
 // 2. STATELESS 3D STENCIL STRUCTURES
 // ============================================================================
 
+// Single finite-difference stencil entry with integer grid offset `(dx, dy, dz)`
+// and weight `weight`.
 template <typename WeightT> struct StencilTap {
     int dx = 0;
     int dy = 0;
@@ -93,6 +120,8 @@ template <typename WeightT> struct StencilTap {
     WeightT weight{};
 };
 
+// Fixed-capacity, pass-by-value 3D finite-difference stencil table separating
+// the central tap `(0, 0, 0)` from `num_off_taps` off-center neighbor taps.
 template <typename WeightT, int MaxOffTaps> struct CustomStencil {
     WeightT center_weight{};
     int num_off_taps = 0;
@@ -102,10 +131,15 @@ template <typename WeightT, int MaxOffTaps> struct CustomStencil {
     WeightT weights[MaxOffTaps]{};
 };
 
+// Fine-grid stencil type sized for up to 12th-order FD across 13 Bravais axes
+// (13 * 12 = 156 off-center taps <= 168).
 template <typename WeightT> using FineStencil8th = CustomStencil<WeightT, 168>;
 
+// Coarse-grid 2nd-order multigrid stencil type (up to 13 * 2 = 26 -> <= 20
+// off-center taps on active lattice axes).
 template <typename WeightT> using CoarseStencil2nd = CustomStencil<WeightT, 20>;
 
+// Converts a `std::complex<double>` tap weight into target precision `OutWeightT`.
 template <typename OutWeightT>
 inline OutWeightT convert_tap_weight(std::complex<double> w) {
     if constexpr (std::is_same_v<OutWeightT, float>) {
@@ -120,6 +154,9 @@ inline OutWeightT convert_tap_weight(std::complex<double> w) {
     }
 }
 
+// Compiles a `std::vector<StencilTap<std::complex<double>>>` into a fixed-size
+// `CustomStencil<WeightT, MaxOffTaps>`, verifying that every tap offset fits
+// within `[-HaloRadius, HaloRadius]`.
 template <typename WeightT, int HaloRadius, int MaxOffTaps>
 inline CustomStencil<WeightT, MaxOffTaps> make_custom_stencil(
     const std::vector<StencilTap<std::complex<double>>> &user_taps) {
@@ -147,6 +184,9 @@ inline CustomStencil<WeightT, MaxOffTaps> make_custom_stencil(
     return st;
 }
 
+// Evaluates the 3D finite-difference stencil `stencil` at ghost-padded voxel
+// `(gx, gy, gz)` of a single state `field_state` (assumes ghost halos are
+// already populated).
 template <typename FieldT, typename WeightT, int MaxOffTaps>
 HIP_DEVICE inline FieldT
 eval_stateless_stencil_3d(const FieldT *HIP_RESTRICT field_state, int gx,
@@ -188,11 +228,20 @@ eval_stateless_stencil_3d(const FieldT *HIP_RESTRICT field_state, int gx,
     }
     return acc;
 }
-
 // ============================================================================
 // 3. SHIFTED HAMILTONIAN & FINE-GRID RESIDUAL KERNELS
 // ============================================================================
 
+// ============================================================================
+// apply_shifted_hamiltonian_kernel
+// ============================================================================
+// Applies the shifted local Kohn-Sham / Helmholtz operator across interior
+// voxels of all `my_band_states` in reduced precision (`FieldT = float` or
+// `std::complex<float>`):
+//     Au[b, r] = (T_k u[b])[r] + (V_loc[r] - eigvals[b]) * u[b, r]
+// Used inside the Chebyshev polynomial smoother on both Level 0 and coarse
+// multigrid Helmholtz levels (`V_loc = 0`, `eigvals = 0`).
+// ============================================================================
 template <typename FieldT, int HaloRadius, int MaxOffTaps>
 HIP_GLOBAL void apply_shifted_hamiltonian_kernel(
     const FieldT *HIP_RESTRICT u, FieldT *HIP_RESTRICT Au,
@@ -233,6 +282,8 @@ HIP_GLOBAL void apply_shifted_hamiltonian_kernel(
     Au[idx] = tu + u[idx] * shift;
 }
 
+// Host launcher for `apply_shifted_hamiltonian_kernel`: refreshes periodic
+// ghost halos on `d_u` (when `periodic == true`) before applying the stencil.
 template <typename FieldT, int HaloRadius, int MaxOffTaps>
 inline void launch_shifted_hamiltonian(
     FieldT *d_u, FieldT *d_Au, const float *d_vloc, const float *d_eigvals,
@@ -256,6 +307,16 @@ inline void launch_shifted_hamiltonian(
                                          Nz, Gx, Gy, Gz, stencil);
 }
 
+// ============================================================================
+// fine_residual_and_downcast_kernel
+// ============================================================================
+// Evaluates the full Kohn-Sham residual in canonical precision (`WaveT`) on
+// the finest grid (assumes ghost halos on `psi` are already populated):
+//     H psi = (T_k + V_loc) psi + V_nl |psi>
+//     res   = eigvals[b] * psi - H psi
+// Optionally writes the canonical residual to `r_wave` and/or downcasts it
+// into reduced precision (`r_32`, `LowT`) in a single fused memory pass.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void fine_residual_and_downcast_kernel(
     const WaveT *HIP_RESTRICT psi, const WaveT *HIP_RESTRICT vnl,
@@ -299,6 +360,9 @@ HIP_GLOBAL void fine_residual_and_downcast_kernel(
     }
 }
 
+// Host launcher for `fine_residual_and_downcast_kernel`: infers the active
+// ghost halo radius `(Gx - Nx) / 2` (4, 5, or 6) and dispatches the matching
+// compiled `CustomStencil` instantiation.
 template <typename WaveT>
 inline void launch_fine_residual_and_downcast(
     const WaveT *d_psi, const WaveT *d_vnl,

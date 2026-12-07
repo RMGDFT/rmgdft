@@ -12,6 +12,31 @@
 #include "rmgtypedefs.h"
 #include "xplatform.h"
 
+// ============================================================================
+// cartesian_transposer.hpp
+// ============================================================================
+// Parallel MPI + GPU all-to-all transposer for RMGDFT's GPU RMM-DIIS multigrid
+// eigensolver and preconditioner port (MgEigState / RmmDiis / MgridSubspace).
+//
+// Decomposition Transformation:
+//   - Host layout (domain-decomposed): Each MPI rank stores all `total_states`
+//     orbitals restricted to its local 3D Cartesian sub-box [nx, ny, nz]
+//     (Z-fastest, packed in peer-ordered state blocks).
+//   - GPU layout (state-decomposed): Each MPI rank stores a contiguous subset
+//     of `my_band_states()` orbitals across the full global 3D grid padded with
+//     ghost layers [Gx, Gy, Gz] = [Nx + 2*hx, Ny + 2*hy, Nz + 2*hz].
+//
+// Transport & Pipelining:
+//   - Supports both GPU-aware MPI (direct device-buffer `MPI_Alltoallv` with
+//     2-slot double-buffered H2D/D2H transfers and scatter/gather kernels) and
+//     a host-staged fallback (`gpu_aware_mpi = false`) using pinned host staging
+//     buffers when GPU-aware MPI is unavailable.
+//   - Supports paired transfers (`forward_pair`, e.g. psi and V_nl|psi>, or
+//     spin-up and spin-down orbitals) and mixed-precision transfers where host
+//     FP64 orbitals (`HighT`) are downcast on-the-fly to FP32 (`T`).
+// ============================================================================
+
+// Maps C++ scalar and complex types to their corresponding MPI_Datatype.
 template <typename T> inline MPI_Datatype get_mpi_type();
 
 template <> inline MPI_Datatype get_mpi_type<double>() { return MPI_DOUBLE; }
@@ -48,20 +73,30 @@ template <> inline MPI_Datatype get_mpi_type<std::complex<float>>() {
 #endif
 }
 
+// Interior 3D domain bounding box owned by a single MPI rank on the host.
 struct SubBox3D {
     int x0 = 0, y0 = 0, z0 = 0; // Interior global start coordinates (0-based,
                                 // excluding global ghost layers)
     int nx = 0, ny = 0, nz = 0; // Interior local sub-box dimensions
 };
 
+// Ghost-halo padding widths along each axis on the full-grid GPU buffers.
 struct Halo3D {
     int hx = 0; // Ghost/boundary layers on each side of X
     int hy = 0; // Ghost/boundary layers on each side of Y
     int hz = 0; // Ghost/boundary layers on each side of Z
 };
 
-// Single-array 3D Cartesian scatter/gather kernel (z-axis unit stride, global
-// ghost layers)
+// ============================================================================
+// transpose_3d_cartesian_halo_kernel
+// ============================================================================
+// Single-array 3D Cartesian scatter/gather kernel (Z-axis unit stride, global
+// ghost layers):
+//   - to_cartesian == true : Unpacks peer-contiguously received sub-boxes from
+//     `src` into full-grid ghost-padded state buffers `dst[b, gx, gy, gz]`.
+//   - to_cartesian == false: Packs interior voxels from `src[b, gx, gy, gz]`
+//     into peer-ordered contiguous sub-boxes in `dst` for `MPI_Alltoallv`.
+// ============================================================================
 template <typename T>
 HIP_GLOBAL void transpose_3d_cartesian_halo_kernel(
     const T *HIP_RESTRICT src, T *HIP_RESTRICT dst,
@@ -106,8 +141,14 @@ HIP_GLOBAL void transpose_3d_cartesian_halo_kernel(
     }
 }
 
-// Dual-array 3D Cartesian scatter kernel: unpacks interleaved [psi_peer_block |
-// vnl_peer_block] into two GPU buffers
+// ============================================================================
+// scatter_3d_cartesian_pair_kernel
+// ============================================================================
+// Dual-array 3D Cartesian scatter kernel: unpacks peer-interleaved paired
+// blocks [field_a_peer_block | field_b_peer_block] received via a single
+// `MPI_Alltoallv` into two independent ghost-padded GPU buffers (`dst_a`,
+// `dst_b`).
+// ============================================================================
 template <typename T>
 HIP_GLOBAL void scatter_3d_cartesian_pair_kernel(
     const T *HIP_RESTRICT src_pair, T *HIP_RESTRICT dst_a,
@@ -150,6 +191,8 @@ HIP_GLOBAL void scatter_3d_cartesian_pair_kernel(
     *(dst_a + cart_idx) = *(src_pair + peer_base + slice_off);
     *(dst_b + cart_idx) = *(src_pair + peer_base + half_peer + slice_off);
 }
+// Elementwise FP64 -> FP32 device conversion kernel (handles both real and
+// interleaved complex buffers via scalar reinterpretation).
 HIP_GLOBAL void cast_double_to_float_kernel(const double *HIP_RESTRICT src,
                                             float *HIP_RESTRICT dst,
                                             std::size_t n) {
@@ -163,6 +206,7 @@ HIP_GLOBAL void cast_double_to_float_kernel(const double *HIP_RESTRICT src,
     }
 }
 
+// Elementwise FP32 -> FP64 device conversion kernel.
 HIP_GLOBAL void cast_float_to_double_kernel(const float *HIP_RESTRICT src,
                                             double *HIP_RESTRICT dst,
                                             std::size_t n) {
@@ -176,6 +220,8 @@ HIP_GLOBAL void cast_float_to_double_kernel(const float *HIP_RESTRICT src,
     }
 }
 
+// Host launcher to downcast `count` elements of `HighT` (double or
+// std::complex<double>) into `LowT` (float or std::complex<float>) on `stream`.
 template <typename HighT, typename LowT>
 inline void launch_cast_high_to_low(const HighT *d_src, LowT *d_dst,
                                     std::size_t count, gpuStream_t stream) {
@@ -189,6 +235,7 @@ inline void launch_cast_high_to_low(const HighT *d_src, LowT *d_dst,
         reinterpret_cast<float *>(d_dst), n_scalars);
 }
 
+// Host launcher to upcast `count` elements of `LowT` into `HighT` on `stream`.
 template <typename LowT, typename HighT>
 inline void launch_cast_low_to_high(const LowT *d_src, HighT *d_dst,
                                     std::size_t count, gpuStream_t stream) {
@@ -201,9 +248,18 @@ inline void launch_cast_low_to_high(const LowT *d_src, HighT *d_dst,
         reinterpret_cast<const float *>(d_src),
         reinterpret_cast<double *>(d_dst), n_scalars);
 }
-
+// ============================================================================
+// CartesianWavefunctionTransposer<T>
+// ============================================================================
+// Orchestrates parallel all-to-all transpositions between RMGDFT's 3D domain-
+// decomposed host orbital blocks and state-decomposed full-grid GPU buffers
+// for the GPU RMM-DIIS multigrid eigensolver and preconditioner.
+// ============================================================================
 template <typename T> class CartesianWavefunctionTransposer {
   public:
+    // Gathers all peers' 3D sub-box coordinates, partitions `total_states` into
+    // uniform `b_local_ * n_ranks_` batches plus any remainder states, builds
+    // MPI_Alltoallv displacement tables, and allocates staging buffers/streams.
     CartesianWavefunctionTransposer(MPI_Comm parent_comm, int total_states,
                                     int Nx, int Ny, int Nz, SubBox3D my_box,
                                     Halo3D gpu_global_halo = Halo3D{0, 0, 0},
@@ -223,6 +279,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         assert(total_states_ > 0);
         assert(desired_batch_states > 0);
 
+        // Partition total_states into uniform waves (each rank receives
+        // b_local_ full-grid states per wave) plus any remainder wave.
         if (n_ranks_ <= desired_batch_states && n_ranks_ <= total_states_) {
             b_local_ = std::max(1, desired_batch_states / n_ranks_);
             batch_states_ = b_local_ * n_ranks_;
@@ -248,6 +306,8 @@ template <typename T> class CartesianWavefunctionTransposer {
                               static_cast<size_t>(Gy_) *
                               static_cast<size_t>(Gz_);
 
+        // Gather every rank's 3D Cartesian sub-box metadata and compute prefix
+        // voxel offsets into the global interior grid.
         boxes_.resize(static_cast<size_t>(n_ranks_));
         MPI_Allgather(&my_box_, static_cast<int>(sizeof(SubBox3D)), MPI_BYTE,
                       boxes_.data(), static_cast<int>(sizeof(SubBox3D)),
@@ -280,6 +340,8 @@ template <typename T> class CartesianWavefunctionTransposer {
 
         build_alltoallv_tables();
 
+        // Allocate 1 or 2 double-buffered staging slots (device-only when
+        // gpu_aware_mpi_ is enabled, or pinned host + device when host-staged).
         size_t max_stage_states_domain = static_cast<size_t>(
             std::max(n_uniform_batches_ > 0 ? batch_states_ : 0, rem_states_));
         int max_b_local_band = std::max(b_local_, my_rem_local_);
@@ -306,6 +368,8 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuStreamCreate(&work_stream_.at(i));
         }
     }
+
+    // Frees device/pinned staging buffers, streams, and the duplicated MPI_Comm.
     ~CartesianWavefunctionTransposer() {
         (void)gpuDeviceSynchronize();
         (void)gpuFree(d_boxes_);
@@ -334,7 +398,14 @@ template <typename T> class CartesianWavefunctionTransposer {
         delete;
     CartesianWavefunctionTransposer &
     operator=(const CartesianWavefunctionTransposer &) = delete;
-
+    // ============================================================================
+    // forward_pair (Same-Precision T -> T)
+    // ============================================================================
+    // Transposes a pair of domain-decomposed host arrays (`h_pinned_a`,
+    // `h_pinned_b`, e.g. psi and V_nl|psi> or spin-up and spin-down orbitals)
+    // into two separate ghost-padded full-grid GPU buffers (`d_gpu_band_a`,
+    // `d_gpu_band_b`) using a single interleaved MPI_Alltoallv per batch wave.
+    // ============================================================================
     void forward_pair(const T *h_pinned_a, const T *h_pinned_b, T *d_gpu_band_a,
                       T *d_gpu_band_b) {
         if (!gpu_aware_mpi_) {
@@ -379,6 +450,14 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // ============================================================================
+    // forward (Same-Precision T -> T)
+    // ============================================================================
+    // Transposes a single domain-decomposed host orbital block (`h_pinned_domain`)
+    // into a state-decomposed ghost-padded full-grid GPU buffer
+    // (`d_gpu_cartesian_band`) using 2-slot double-buffered H2D staging and
+    // GPU-aware MPI_Alltoallv.
+    // ============================================================================
     void forward(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
         if (!gpu_aware_mpi_) {
             forward_host_staged(h_pinned_domain, d_gpu_cartesian_band);
@@ -422,6 +501,13 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // ============================================================================
+    // forward<HighT> (Mixed-Precision HighT -> T)
+    // ============================================================================
+    // Uploads FP64 host orbitals (`HighT`) to a device staging buffer, downcasts
+    // them to FP32 (`T`) on the GPU before MPI_Alltoallv to halve MPI wire
+    // bandwidth, and scatters into `d_gpu_cartesian_band`.
+    // ============================================================================
     template <typename HighT>
     void forward(const HighT *h_pinned_domain, T *d_gpu_cartesian_band) {
         if constexpr (std::is_same_v<HighT, T>) {
@@ -471,6 +557,14 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
+    // ============================================================================
+    // inverse (Same-Precision T -> T)
+    // ============================================================================
+    // Gathers interior grid voxels from state-decomposed GPU buffers
+    // (`d_gpu_cartesian_band`), executes the reverse MPI_Alltoallv across ranks,
+    // and copies the updated domain-decomposed orbitals back to host
+    // (`h_pinned_domain`).
+    // ============================================================================
     void inverse(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
         if (!gpu_aware_mpi_) {
             inverse_host_staged(d_gpu_cartesian_band, h_pinned_domain);
@@ -514,6 +608,13 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // ============================================================================
+    // forward_pair<HighT> (Mixed-Precision HighT -> T)
+    // ============================================================================
+    // Uploads paired FP64 host arrays (`h_pinned_a`, `h_pinned_b`), downcasts
+    // them on device to FP32 (`T`), exchanges them in a single interleaved
+    // MPI_Alltoallv, and unpacks them into `d_gpu_band_a` and `d_gpu_band_b`.
+    // ============================================================================
     template <typename HighT>
     void forward_pair(const HighT *h_pinned_a, const HighT *h_pinned_b,
                       T *d_gpu_band_a, T *d_gpu_band_b) {
@@ -571,7 +672,13 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
-
+    // ============================================================================
+    // inverse<HighT> (Mixed-Precision T -> HighT)
+    // ============================================================================
+    // Gathers FP32 (`T`) orbitals from `d_gpu_cartesian_band`, runs the reverse
+    // MPI_Alltoallv in FP32, upcasts to canonical FP64 (`HighT`) on device, and
+    // downloads the result into `h_pinned_domain`.
+    // ============================================================================
     template <typename HighT>
     void inverse(const T *d_gpu_cartesian_band, HighT *h_pinned_domain) {
         if constexpr (std::is_same_v<HighT, T>) {
@@ -623,18 +730,30 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Returns the number of full-grid states assigned to this MPI rank.
     int my_band_states() const {
         return (total_states_ / n_ranks_) +
                (rank_ < (total_states_ % n_ranks_) ? 1 : 0);
     }
+
+    // Returns the total element count (including ghost layers) of this rank's
+    // state-decomposed GPU orbital buffer.
     size_t gpu_band_buffer_elements() const {
         return static_cast<size_t>(my_band_states()) * gpu_allocated_grid_;
     }
+
+    // Accessors for ghost-padded global grid dimensions.
     int Gx() const { return Gx_; }
     int Gy() const { return Gy_; }
     int Gz() const { return Gz_; }
-
   private:
+    // ============================================================================
+    // Host-Staged Mixed-Precision Fallbacks (`gpu_aware_mpi_ == false`)
+    // Used when MPI cannot directly access device pointers: casts FP64 host
+    // orbitals to FP32 into pinned staging memory, runs host MPI_Alltoallv,
+    // uploads to device, and scatters into the ghost-padded GPU band buffers.
+    // ============================================================================
+
     template <typename HighT>
     void forward_host_staged(const HighT *h_pinned_domain, T *d_gpu_cartesian_band) {
         size_t domain_batch_elems =
@@ -780,7 +899,9 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
-
+    // Host-staged mixed-precision inverse transpose (T -> HighT): gathers
+    // interior voxels on GPU, downloads to pinned staging memory, exchanges
+    // via host MPI_Alltoallv, and upcasts to HighT into `h_pinned_domain`.
     template <typename HighT>
     void inverse_host_staged(const T *d_gpu_cartesian_band, HighT *h_pinned_domain) {
         size_t domain_batch_elems =
@@ -857,6 +978,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Lazily allocates a double-buffered FP64 (`HighT`) device staging slot
+    // used for on-device FP64 <-> FP32 conversion during mixed-precision runs.
     template <typename HighT>
     HighT *ensure_high_stage(size_t slot) {
         size_t max_stage_states_domain = static_cast<size_t>(
@@ -870,6 +993,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         return static_cast<HighT *>(d_high_stage_.at(slot));
     }
 
+    // Uses 2D pitched device copies to interleave per-peer blocks of `h_a` and
+    // `h_b` into `[peer_a | peer_b]` layout in `d_pair_dst` (FP64 `HighT`).
     template <typename HighT>
     void stage_pair_h2d_high(const HighT *h_a, const HighT *h_b,
                              HighT *d_pair_dst, int states_per_peer,
@@ -888,6 +1013,8 @@ template <typename T> class CartesianWavefunctionTransposer {
 
     std::array<void *, 2> d_high_stage_ = {{nullptr, nullptr}};
 
+    // Uses 2D pitched device copies to interleave per-peer blocks of `h_a` and
+    // `h_b` into `[peer_a | peer_b]` layout in `d_pair_dst` (native type `T`).
     void stage_pair_h2d(const T *h_a, const T *h_b, T *d_pair_dst,
                         int states_per_peer, gpuStream_t stream) {
         size_t peer_bytes =
@@ -904,6 +1031,8 @@ template <typename T> class CartesianWavefunctionTransposer {
             peer_bytes, peer_bytes, height, gpuMemcpyHostToDevice, stream);
     }
 
+    // Launches the single-array 3D scatter (`to_cartesian == true`) or gather
+    // (`to_cartesian == false`) kernel across all `n_ranks_` peer sub-boxes.
     void launch_3d_transpose(const T *src, T *dst, int b_loc, bool to_cartesian,
                              gpuStream_t stream) {
         if (b_loc <= 0 || max_g_local_ == 0)
@@ -918,6 +1047,8 @@ template <typename T> class CartesianWavefunctionTransposer {
             halo_.hx, halo_.hy, halo_.hz, to_cartesian);
     }
 
+    // Launches the dual-array 3D scatter kernel to unpack interleaved paired
+    // peer blocks into two ghost-padded GPU buffers (`dst_a` and `dst_b`).
     void launch_3d_scatter_pair(const T *src_pair, T *dst_a, T *dst_b,
                                 int b_loc, gpuStream_t stream) {
         if (b_loc <= 0 || max_g_local_ == 0)
@@ -931,6 +1062,9 @@ template <typename T> class CartesianWavefunctionTransposer {
             src_pair, dst_a, dst_b, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
             Gx_, Gy_, Gz_, halo_.hx, halo_.hy, halo_.hz);
     }
+    // Precomputes send/receive element counts and displacements for single-field
+    // (u_*, r_*) and paired-field (u2_*, r2_*) MPI_Alltoallv exchanges across
+    // uniform batches and any trailing remainder states.
     void build_alltoallv_tables() {
         size_t nr = static_cast<size_t>(n_ranks_);
         if (n_uniform_batches_ > 0) {
@@ -987,6 +1121,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Handles the trailing `rem_states_` wave for paired GPU-aware forward
+    // transpose when `total_states_` is not an exact multiple of `batch_states_`.
     void forward_pair_remainder(const T *h_pinned_a, const T *h_pinned_b,
                                 T *d_gpu_band_a, T *d_gpu_band_b) {
         size_t offset_elems =
@@ -1020,6 +1156,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Handles the trailing `rem_states_` wave for single-field GPU-aware forward
+    // transpose.
     void forward_remainder(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
         size_t offset_elems =
             static_cast<size_t>(n_uniform_batches_ * batch_states_) *
@@ -1046,6 +1184,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Handles the trailing `rem_states_` wave for single-field GPU-aware inverse
+    // transpose.
     void inverse_remainder(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
         size_t offset_elems =
             static_cast<size_t>(n_uniform_batches_ * batch_states_) *
@@ -1070,7 +1210,8 @@ template <typename T> class CartesianWavefunctionTransposer {
                                  gpuMemcpyDeviceToHost, copy_stream_.at(0));
         }
     }
-
+    // Same-precision (`T -> T`) host-staged forward transpose fallback when
+    // GPU-aware MPI is disabled.
     void forward_host_staged(const T *h_pinned_domain, T *d_gpu_cartesian_band) {
         size_t domain_batch_elems =
             static_cast<size_t>(batch_states_) * my_g_local_;
@@ -1129,6 +1270,11 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
+
+    // Same-precision (`T -> T`) host-staged paired forward transpose fallback
+    // when GPU-aware MPI is disabled: packs peer blocks of `h_pinned_a` and
+    // `h_pinned_b` into pinned staging memory, runs host MPI_Alltoallv, and
+    // uploads/scatters into `d_gpu_band_a` and `d_gpu_band_b`.
     void forward_pair_host_staged(const T *h_pinned_a, const T *h_pinned_b,
                                   T *d_gpu_band_a, T *d_gpu_band_b) {
         assert(pair_enabled_);
@@ -1203,7 +1349,9 @@ template <typename T> class CartesianWavefunctionTransposer {
             (void)gpuDeviceSynchronize();
         }
     }
-
+    // Same-precision (`T -> T`) host-staged inverse transpose fallback when
+    // GPU-aware MPI is disabled: gathers interior voxels on GPU, downloads to
+    // pinned staging memory, and exchanges via host MPI_Alltoallv.
     void inverse_host_staged(const T *d_gpu_cartesian_band, T *h_pinned_domain) {
         size_t domain_batch_elems =
             static_cast<size_t>(batch_states_) * my_g_local_;
@@ -1270,6 +1418,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Interleaves per-peer sub-box blocks of `h_a` and `h_b` on the host into
+    // `[peer_0_a | peer_0_b | peer_1_a | peer_1_b | ...]` layout (type `T`).
     void pack_pair_host(const T *h_a, const T *h_b, T *h_pair_dst,
                         int states_per_peer) const {
         size_t peer_elems = static_cast<size_t>(states_per_peer) * my_g_local_;
@@ -1282,6 +1432,8 @@ template <typename T> class CartesianWavefunctionTransposer {
         }
     }
 
+    // Interleaves per-peer sub-box blocks of `h_a` and `h_b` (`HighT`) while
+    // downcasting elementwise to `T` into `h_pair_dst`.
     template <typename HighT>
     void pack_pair_host_cast(const HighT *h_a, const HighT *h_b, T *h_pair_dst,
                              int states_per_peer) const {
@@ -1300,41 +1452,41 @@ template <typename T> class CartesianWavefunctionTransposer {
     }
 
 #if GPU_AWARE_MPI
-    bool gpu_aware_mpi_ = true;
+    bool gpu_aware_mpi_ = true;                          // Use device-direct MPI_Alltoallv
 #else
-    bool gpu_aware_mpi_ = false;
+    bool gpu_aware_mpi_ = false;                         // Use pinned-host-staged MPI_Alltoallv
 #endif
-    std::array<T *, 2> h_domain_stage_ = {{nullptr, nullptr}};
-    std::array<T *, 2> h_band_stage_ = {{nullptr, nullptr}};
-    MPI_Comm comm_ = MPI_COMM_NULL;
-    int n_ranks_ = 0;
-    int rank_ = 0;
-    int total_states_ = 0;
-    int batch_states_ = 0;
-    int b_local_ = 0;
-    int n_uniform_batches_ = 0;
-    int rem_states_ = 0;
-    int my_rem_local_ = 0;
-    int Nx_ = 0, Ny_ = 0, Nz_ = 0;
-    int Gx_ = 0, Gy_ = 0, Gz_ = 0;
-    SubBox3D my_box_{};
-    Halo3D halo_{};
-    bool pair_enabled_ = true;
-    size_t my_g_local_ = 0;
-    size_t max_g_local_ = 0;
-    size_t interior_grid_ = 0;
-    size_t gpu_allocated_grid_ = 0;
-    std::vector<SubBox3D> boxes_;
-    std::vector<size_t> elem_offsets_;
-    SubBox3D *d_boxes_ = nullptr;
-    size_t *d_elem_offsets_ = nullptr;
-    std::array<T *, 2> d_domain_stage_ = {{nullptr, nullptr}};
-    std::array<T *, 2> d_band_stage_ = {{nullptr, nullptr}};
-    std::array<gpuStream_t, 2> copy_stream_ = {{nullptr, nullptr}};
-    std::array<gpuStream_t, 2> work_stream_ = {{nullptr, nullptr}};
-    std::vector<int> u_sendcounts_, u_sdispls_, u_recvcounts_, u_rdispls_;
-    std::vector<int> u2_sendcounts_, u2_sdispls_, u2_recvcounts_, u2_rdispls_;
-    std::vector<int> r_sendcounts_, r_sdispls_, r_recvcounts_, r_rdispls_;
-    std::vector<int> r2_sendcounts_, r2_sdispls_, r2_recvcounts_, r2_rdispls_;
+    std::array<T *, 2> h_domain_stage_ = {{nullptr, nullptr}}; // Pinned host domain staging buffers
+    std::array<T *, 2> h_band_stage_ = {{nullptr, nullptr}};   // Pinned host band staging buffers
+    MPI_Comm comm_ = MPI_COMM_NULL;                            // Duplicated grid MPI communicator
+    int n_ranks_ = 0;                                          // Total ranks in comm_
+    int rank_ = 0;                                             // This rank's ID in comm_
+    int total_states_ = 0;                                     // Total states in the block to transpose
+    int batch_states_ = 0;                                     // States exchanged per uniform MPI wave
+    int b_local_ = 0;                                          // Local band states per rank per uniform wave
+    int n_uniform_batches_ = 0;                                // Number of full uniform waves
+    int rem_states_ = 0;                                       // Remainder states after uniform waves
+    int my_rem_local_ = 0;                                     // Remainder band states owned by this rank
+    int Nx_ = 0, Ny_ = 0, Nz_ = 0;                             // Global interior coarse-grid dimensions
+    int Gx_ = 0, Gy_ = 0, Gz_ = 0;                             // Ghost-padded global grid dimensions
+    SubBox3D my_box_{};                                        // This rank's interior 3D sub-box
+    Halo3D halo_{};                                            // Ghost-halo padding along X, Y, Z
+    bool pair_enabled_ = true;                                 // True if 2x paired buffers are allocated
+    size_t my_g_local_ = 0;                                    // Voxels in this rank's local sub-box
+    size_t max_g_local_ = 0;                                   // Max voxels across all ranks' sub-boxes
+    size_t interior_grid_ = 0;                                 // Total global interior voxels (Nx*Ny*Nz)
+    size_t gpu_allocated_grid_ = 0;                            // Total padded global voxels (Gx*Gy*Gz)
+    std::vector<SubBox3D> boxes_;                              // All ranks' 3D sub-boxes (host)
+    std::vector<size_t> elem_offsets_;                         // Prefix sum of peer sub-box voxel counts
+    SubBox3D *d_boxes_ = nullptr;                              // Device copy of boxes_
+    size_t *d_elem_offsets_ = nullptr;                         // Device copy of elem_offsets_
+    std::array<T *, 2> d_domain_stage_ = {{nullptr, nullptr}}; // Double-buffered device domain staging
+    std::array<T *, 2> d_band_stage_ = {{nullptr, nullptr}};   // Double-buffered device band staging
+    std::array<gpuStream_t, 2> copy_stream_ = {{nullptr, nullptr}}; // H2D / D2H DMA streams
+    std::array<gpuStream_t, 2> work_stream_ = {{nullptr, nullptr}}; // Scatter / gather compute streams
+    std::vector<int> u_sendcounts_, u_sdispls_, u_recvcounts_, u_rdispls_;     // Uniform single-field tables
+    std::vector<int> u2_sendcounts_, u2_sdispls_, u2_recvcounts_, u2_rdispls_; // Uniform paired-field tables
+    std::vector<int> r_sendcounts_, r_sdispls_, r_recvcounts_, r_rdispls_;     // Remainder single-field tables
+    std::vector<int> r2_sendcounts_, r2_sdispls_, r2_recvcounts_, r2_rdispls_; // Remainder paired-field tables
 };
 

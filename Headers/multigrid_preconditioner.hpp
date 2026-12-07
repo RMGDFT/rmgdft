@@ -12,23 +12,51 @@
 #include <cstdint>
 #include <vector>
 
+// ============================================================================
+// multigrid_preconditioner.hpp
+// ============================================================================
+// GPU port of RMGDFT's CPU multigrid Helmholtz preconditioner (Mgrid),
+// operating in reduced precision (LowT = float or std::complex<float>) for
+// batched defect-correction preconditioning inside the RMM-DIIS eigensolver
+// (MgEigState / RmmDiis).
+//
+// Hierarchy & Discretization:
+//   - Level 0 (finest Kohn-Sham grid): Uses the high-order fine-grid stencil
+//     (orders 4..12 -> ghost halo radius 4, 5, or 6) with the full local
+//     potential V_loc(r) and per-band Rayleigh eigenvalue shifts eps_b.
+//   - Levels 1 .. num_levels - 1 (2x-coarsened multigrid hierarchy): Uses 2nd-
+//     order compact stencils (1-cell ghost halo) with zero potential/eigenvalue
+//     and a positive Helmholtz shift (helmholtz_shift * 4^(l-1)) to damp low-
+//     frequency residual components across all 13 Bravais lattices.
+// ============================================================================
+
 double coarse_lambda_max(int level);
 double coarse_lambda_min(int level);
 
+// Per-level grid geometry, spectral bounds, and Chebyshev smoother degrees
+// for a single level of the multigrid V-cycle.
 struct MultigridLevelConfig {
-    int Nx = 0, Ny = 0, Nz = 0;
-    int Gx = 0, Gy = 0, Gz = 0;
-    int halo = 1;
-    float lambda_min = 0.1f;
-    float lambda_max = 10.0f;
-    int pre_smooth_deg = 2;
-    int post_smooth_deg = 2;
+    int Nx = 0, Ny = 0, Nz = 0;           // Interior grid dimensions
+    int Gx = 0, Gy = 0, Gz = 0;           // Ghost-padded grid dimensions
+    int halo = 1;                         // Ghost halo width (fine_halo_ on l=0, 1 on l>=1)
+    float lambda_min = 0.1f;              // Lower Chebyshev spectral bound
+    float lambda_max = 10.0f;             // Upper Chebyshev spectral bound
+    int pre_smooth_deg = 2;               // Pre-smoothing Chebyshev polynomial degree
+    int post_smooth_deg = 2;              // Post-smoothing Chebyshev polynomial degree
 };
 
+// ============================================================================
+// MultigridPreconditioner<LowT>
+// ============================================================================
+// Manages device scratch buffers, per-level Helmholtz stencils, spectral
+// bounds, and V-cycle execution for `my_band_states` contiguous wavefunctions.
+// ============================================================================
 template <typename LowT> class MultigridPreconditioner {
   public:
     using WeightT = typename PrecisionTraits<LowT>::WeightT;
 
+    // Constructs the multigrid level hierarchy, allocates device error/RHS
+    // and Chebyshev scratch buffers, and compiles the level stencils.
     MultigridPreconditioner(
         int my_band_states, int Nx0, int Ny0, int Nz0, int num_levels,
         const std::vector<StencilTap<std::complex<double>>> &fine_taps_8th,
@@ -44,6 +72,8 @@ template <typename LowT> class MultigridPreconditioner {
         assert(static_cast<int>(coarse_taps_2nd_per_level.size()) >=
                num_levels_ - 1);
 
+        // Determine the required Level-0 ghost halo radius from the maximum
+        // stencil reach (clamped to >= 4 to match the padded solver buffers).
         fine_halo_ = 4;
         for (const auto &tap : fine_taps_8th) {
             fine_halo_ = std::max({fine_halo_, std::abs(tap.dx), std::abs(tap.dy), std::abs(tap.dz)});
@@ -56,6 +86,9 @@ template <typename LowT> class MultigridPreconditioner {
         int cur_nx = Nx0, cur_ny = Ny0, cur_nz = Nz0;
         size_t max_state_elems = 0;
 
+        // Configure grid dimensions (2x coarsening per level) and allocate
+        // coarse-level error (d_e_) and residual (d_rhs_) device arrays.
+        // Level 0 uses caller-supplied d_e0 and d_r0 buffers directly.
         for (int l = 0; l < num_levels_; ++l) {
             size_t ul = static_cast<size_t>(l);
             int h = (l == 0) ? fine_halo_ : 1;
@@ -96,6 +129,8 @@ template <typename LowT> class MultigridPreconditioner {
         levels_.at(0).lambda_min = static_cast<float>(fine_lambda_min);
         levels_.at(0).lambda_max = static_cast<float>(fine_lambda_max);
 
+        // Allocate zeroed potential and eigenvalue arrays used by the coarse
+        // Helmholtz operator (-1/2 nabla^2 + level_shift) on levels l >= 1.
         size_t lvl1_grid_elems =
             (num_levels_ > 1) ? static_cast<size_t>(levels_.at(1).Gx) *
                                     static_cast<size_t>(levels_.at(1).Gy) *
@@ -107,6 +142,7 @@ template <typename LowT> class MultigridPreconditioner {
         (void)gpuMemset(d_zero_vloc_, 0, lvl1_grid_elems * sizeof(float));
         (void)gpuMemset(d_zero_eig_, 0, safe_states * sizeof(float));
 
+        // Allocate shared Chebyshev smoother work vectors sized for Level 0.
         (void)gpuMalloc(&d_cheb_d_, max_state_elems * sizeof(LowT));
         (void)gpuMalloc(&d_cheb_Au_, max_state_elems * sizeof(LowT));
         (void)gpuMalloc(&d_res_scratch_, max_state_elems * sizeof(LowT));
@@ -119,6 +155,7 @@ template <typename LowT> class MultigridPreconditioner {
         update_stencils(fine_taps_8th, coarse_taps_2nd_per_level);
     }
 
+    // Synchronizes device work and frees all per-level and scratch allocations.
     ~MultigridPreconditioner() {
         (void)gpuDeviceSynchronize();
         for (int l = 1; l < num_levels_; ++l) {
@@ -143,7 +180,9 @@ template <typename LowT> class MultigridPreconditioner {
     MultigridPreconditioner(const MultigridPreconditioner &) = delete;
     MultigridPreconditioner &
     operator=(const MultigridPreconditioner &) = delete;
-
+    // Compiles the Level-0 high-order stencil and per-level coarse 2nd-order
+    // Helmholtz stencils, and computes tight Fourier spectral bounds
+    // [lambda_min, lambda_max] for Chebyshev smoothing on each coarse level.
     void update_stencils(
         const std::vector<StencilTap<std::complex<double>>> &fine_taps_8th,
         const std::vector<std::vector<StencilTap<std::complex<double>>>>
@@ -151,6 +190,7 @@ template <typename LowT> class MultigridPreconditioner {
         assert(static_cast<int>(coarse_taps_2nd_per_level.size()) >=
                num_levels_ - 1);
 
+        // Instantiate the Level-0 stencil for the active halo radius (4, 5, or 6).
         if (fine_halo_ == 4)      fine_stencil_ = make_custom_stencil<WeightT, 4, 168>(fine_taps_8th);
         else if (fine_halo_ == 5) fine_stencil_ = make_custom_stencil<WeightT, 5, 168>(fine_taps_8th);
         else                      fine_stencil_ = make_custom_stencil<WeightT, 6, 168>(fine_taps_8th);
@@ -164,6 +204,8 @@ template <typename LowT> class MultigridPreconditioner {
             size_t ul = static_cast<size_t>(l);
             size_t idx = ul - 1;
 
+            // Add the positive Helmholtz shift (scaled by 4^(l-1) for 2x grid
+            // coarsening) to the central tap to ensure positive definiteness.
             double level_shift = helmholtz_shift_ * std::pow(4.0, l - 1);
 
             std::vector<StencilTap<std::complex<double>>> helm_taps =
@@ -242,6 +284,8 @@ template <typename LowT> class MultigridPreconditioner {
         }
     }
 
+    // Applies `degree` iterations of Chebyshev polynomial smoothing on the
+    // finest Kohn-Sham grid (Level 0) for the shifted operator (H - eps_b).
     void smooth_fine_level(LowT *d_e0, const LowT *d_r0, const float *d_vloc_0,
                            const float *d_eigvals_fp32, int degree,
                            bool zero_initial_guess, bool periodic,
@@ -261,13 +305,16 @@ template <typename LowT> class MultigridPreconditioner {
         else if (fine_halo_ == 5) run_smooth(std::integral_constant<int, 5>{});
         else                      run_smooth(std::integral_constant<int, 6>{});
     }
-
+    // Executes a coarse-grid V-cycle correction on levels 1 .. num_levels_ - 1
+    // to damp low-frequency components of the fine-grid residual `d_r0`,
+    // prolongating the resulting Helmholtz error correction back into `d_e0`.
     void coarse_helmholtz_correction(LowT *d_e0, const LowT *d_r0,
                                      bool periodic, gpuStream_t stream) {
         if (my_band_states_ <= 0 || num_levels_ <= 1)
             return;
 
-        // 1. Restrict fine-grid residual d_r0 -> d_rhs_[1]
+        // 1. Restrict fine-grid residual d_r0 -> d_rhs_[1] using full-weighting
+        //    trilinear restriction from Level 0 (halo 4/5/6) to Level 1 (halo 1).
         {
             const auto &fine = levels_.at(0);
             const auto &crse = levels_.at(1);
@@ -286,7 +333,9 @@ template <typename LowT> class MultigridPreconditioner {
             else                      restrict_fine(std::integral_constant<int, 6>{});
         }
 
-        // 2. Downward sweep across coarse levels 1 .. num_levels_ - 2
+        // 2. Downward V-cycle sweep across coarse levels 1 .. num_levels_ - 2:
+        //    pre-smooth error d_e_[l], compute residual r = rhs - A * e, and
+        //    restrict to level l + 1.
         for (int l = 1; l < num_levels_ - 1; ++l) {
             size_t ul = static_cast<size_t>(l);
             size_t un = ul + 1;
@@ -326,7 +375,8 @@ template <typename LowT> class MultigridPreconditioner {
                     crse.Nx, crse.Ny, crse.Nz, crse.Gx, crse.Gy, crse.Gz);
         }
 
-        // 3. Coarsest Grid Helmholtz Solve (Level num_levels_ - 1)
+        // 3. Coarsest Grid Helmholtz Solve (Level num_levels_ - 1) using
+        //    damped-Jacobi-equivalent Chebyshev iterations.
         {
             size_t ulast = static_cast<size_t>(num_levels_ - 1);
             const auto &clvl = levels_.at(ulast);
@@ -338,7 +388,9 @@ template <typename LowT> class MultigridPreconditioner {
                 clvl.Nz, clvl.Gx, clvl.Gy, clvl.Gz, st_last, clvl.lambda_min,
                 clvl.lambda_max, clvl.pre_smooth_deg, true, periodic, stream);
         }
-        // 4. Upward sweep across coarse levels num_levels_ - 2 .. 1
+        // 4. Upward V-cycle sweep across coarse levels num_levels_ - 2 .. 1:
+        //    prolongate coarse error correction d_e_[l+1] -> d_e_[l] and apply
+        //    post-smoothing sweeps.
         for (int l = num_levels_ - 2; l >= 1; --l) {
             size_t ul = static_cast<size_t>(l);
             size_t un = ul + 1;
@@ -358,7 +410,9 @@ template <typename LowT> class MultigridPreconditioner {
                 fine.Gx, fine.Gy, fine.Gz, st_c, fine.lambda_min,
                 fine.lambda_max, fine.post_smooth_deg, false, periodic, stream);
         }
-        // 5. Prolongate Level 1 Helmholtz error correction directly into d_e0
+
+        // 5. Prolongate Level 1 Helmholtz error correction directly into zeroed
+        //    Level-0 buffer `d_e0` (halo 4, 5, or 6).
         {
             const auto &fine = levels_.at(0);
             const auto &crse = levels_.at(1);
@@ -382,6 +436,8 @@ template <typename LowT> class MultigridPreconditioner {
             else                      prolong_fine(std::integral_constant<int, 6>{});
         }
     }
+
+    // Accessors for Level-0 solver configuration and spectral bounds.
     int num_levels() const { return num_levels_; }
     int pre_smooth_deg() const { return levels_.at(0).pre_smooth_deg; }
     int post_smooth_deg() const { return levels_.at(0).post_smooth_deg; }
@@ -389,6 +445,8 @@ template <typename LowT> class MultigridPreconditioner {
     float fine_lambda_max() const { return levels_.at(0).lambda_max; }
 
   private:
+    // Computes d_res_out = d_rhs - d_Au on the interior of `lvl` by zeroing
+    // d_res_out and applying a unit-step Chebyshev residual update.
     template <typename T, int HaloRadius>
     void compute_residual_vec(const T *d_rhs, const T *d_Au, T *d_res_out,
                               const MultigridLevelConfig &lvl,
@@ -406,19 +464,21 @@ template <typename LowT> class MultigridPreconditioner {
                                              1.0f, 0.0f, lvl.Nx, lvl.Ny, lvl.Nz,
                                              lvl.Gx, lvl.Gy, lvl.Gz);
     }
-    int fine_halo_ = 4;
-    int my_band_states_ = 0;
-    int num_levels_ = 1;
-    int coarsest_solve_deg_ = 6;
-    double helmholtz_shift_ = 0.01;
-    FineStencil8th<WeightT> fine_stencil_{};
-    std::vector<CoarseStencil2nd<WeightT>> coarse_stencils_;
-    std::vector<MultigridLevelConfig> levels_;
-    std::vector<LowT *> d_e_;
-    std::vector<LowT *> d_rhs_;
-    float *d_zero_vloc_ = nullptr;
-    float *d_zero_eig_ = nullptr;
-    LowT *d_cheb_d_ = nullptr;
-    LowT *d_cheb_Au_ = nullptr;
-    LowT *d_res_scratch_ = nullptr;
+
+    int fine_halo_ = 4;                                    // Level-0 ghost halo radius (4, 5, or 6)
+    int my_band_states_ = 0;                               // Number of states owned by this rank
+    int num_levels_ = 1;                                   // Total levels in the V-cycle (>= 1)
+    int coarsest_solve_deg_ = 6;                           // Smoother iterations on coarsest level
+    double helmholtz_shift_ = 0.01;                        // Positive Helmholtz shift on coarse grids
+    FineStencil8th<WeightT> fine_stencil_{};               // Level-0 high-order stencil (up to 168 taps)
+    std::vector<CoarseStencil2nd<WeightT>> coarse_stencils_; // Levels 1..L-1 2nd-order stencils
+    std::vector<MultigridLevelConfig> levels_;             // Per-level grid geometry & spectral bounds
+    std::vector<LowT *> d_e_;                              // Per-level coarse error vectors (l >= 1)
+    std::vector<LowT *> d_rhs_;                            // Per-level coarse residual RHS vectors (l >= 1)
+    float *d_zero_vloc_ = nullptr;                         // Zero potential buffer for coarse levels
+    float *d_zero_eig_ = nullptr;                          // Zero eigenvalue buffer for coarse levels
+    LowT *d_cheb_d_ = nullptr;                             // Chebyshev search-direction scratch buffer
+    LowT *d_cheb_Au_ = nullptr;                            // Chebyshev matvec output scratch buffer
+    LowT *d_res_scratch_ = nullptr;                        // Coarse-level residual scratch buffer
 };
+

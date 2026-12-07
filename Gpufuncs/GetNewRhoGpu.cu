@@ -1,3 +1,27 @@
+// ============================================================================
+// GetNewRhoGpu.cu
+// ============================================================================
+// Batched GPU charge-density construction driver (`GetNewRhoGpu`) paired with
+// RMGDFT's GPU RMM-DIIS multigrid eigensolver port (`GpuSolverBridge`).
+//
+// Workflow:
+//   1. Lazily initializes and caches a persistent `rmg::ProlongGpuBatch`
+//      instance matching the global coarse grid `(Nx, Ny, Nz)`, Bravais
+//      lattice (`ibrav`), prolongation order, and 3D fine-grid MPI domain
+//      decomposition.
+//   2. Allocates temporary device accumulation buffers from `rmg_device_pool`
+//      following strict LIFO push/pop ordering.
+//   3. Iterates over all local k-points (`ct.num_kpts_pe`) and state blocks
+//      (`max_block_states`), marshaling collinear or 2-component noncollinear
+//      spinor orbitals (`h_up_ptr`, `h_dn_ptr`) and occupations into
+//      `GpuSolverBridge::accumulate_kpoint_density_{32,64}` (matching the
+//      solver's dynamic precision threshold `ct.preconditioner_thr`).
+//   4. Finalizes and all-to-all scatters the prolonged fine-grid density sub-
+//      boxes (`s_prolong->finalize_and_scatter`), downloads them into `rho`,
+//      releases pool buffers in reverse LIFO order, and reduces across
+//      k-point sub-communicators (`pct.kpsub_comm`).
+// ============================================================================
+
 #if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED)
 
 #include <algorithm>
@@ -21,11 +45,15 @@
 #include "gpu_solver_bridge.hpp"
 #include "ProlongGpuBatch.h"
 
+// Explicit instantiations for Gamma-only (`double`) and general k-point
+// (`std::complex<double>`) orbital types.
 template void GetNewRhoGpu<double>(Kpoint<double> **, double *);
 template void GetNewRhoGpu<std::complex<double>>(Kpoint<std::complex<double>> **, double *);
 
 namespace {
 
+// Maps RMGDFT's Bravais lattice identifier (`ibrav`) to the corresponding
+// `rmg::ProlongLattice` enum used by `ProlongGpuBatch`.
 rmg::ProlongLattice map_rmg_ibrav_to_prolong_lattice(int ibrav) {
     switch (ibrav) {
         case HEXAGONAL:  return rmg::ProlongLattice::LATTICE_HEXAGONAL;
@@ -38,11 +66,22 @@ rmg::ProlongLattice map_rmg_ibrav_to_prolong_lattice(int ibrav) {
 
 } // namespace
 
+// ============================================================================
+// GetNewRhoGpu
+// ============================================================================
+// Computes the ground-state electron density `rho` (and spin/magnetization
+// density components when `noncoll` is active) on the fine grid by transposing
+// coarse-grid orbitals to state-decomposed GPU buffers, prolongating onto the
+// fine grid, squaring/accumulating weighted by k-point weight and occupation,
+// and scattering back to each MPI rank's fine-grid domain sub-box.
+// ============================================================================
 template <typename OrbitalType>
 void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
 {
     if (Verify("freeze_occupied", true, Kpts[0]->ControlMap)) return;
 
+    // Fall back to the CPU/legacy path if any active k-point lacks an
+    // initialized `mg_bridge` instance.
     for (int kpt = 0; kpt < ct.num_kpts_pe; ++kpt) {
         if (Kpts[kpt]->kp.kweight != 0.0 && Kpts[kpt]->mg_bridge == nullptr) {
             GetNewRhoPre(Kpts, rho);
@@ -68,6 +107,8 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
     const int pez = Rmg_G->get_PE_Z();
     const int n_ranks = pex * pey * pez;
 
+    // Cache the batched GPU prolongator across SCF iterations unless grid
+    // dimensions or prolongation order change.
     static int s_cached_nx = -1, s_cached_ny = -1, s_cached_nz = -1, s_cached_ord = -1;
     static std::unique_ptr<rmg::ProlongGpuBatch> s_prolong;
 
@@ -125,11 +166,16 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
     double *d_rho_sub = nullptr;
     rmg_device_pool->malloc(&d_local_occ, static_cast<size_t>(max_my_states));
     rmg_device_pool->malloc(&d_rho_sub, rho_sub_elems);
+    // Persistent pinned host staging buffers used when either noncollinear
+    // spinor components must be unpacked or the trailing state block has fewer
+    // than `max_block` states and requires zero-padding.
     static OrbitalType *s_pad_up = nullptr, *s_pad_dn = nullptr;
     static size_t s_pad_cap = 0;
 
     std::vector<double> block_occ;
 
+    // Loop over all local k-points assigned to this PE and accumulate their
+    // weighted orbital densities into `s_prolong`.
     for (int kpt = 0; kpt < ct.num_kpts_pe; ++kpt) {
         const double kweight = Kpts[kpt]->kp.kweight;
         if (kweight == 0.0) continue;
@@ -150,6 +196,8 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
 
         block_occ.resize(static_cast<size_t>(max_block));
 
+        // Process states in blocks of `max_block` matching the transposer's
+        // state-block capacity.
         for (int s0 = 0; s0 < nstates; s0 += max_block) {
             const int cur_states = std::min(max_block, nstates - s0);
 
@@ -162,6 +210,9 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
             const OrbitalType *h_dn_ptr = nullptr;
 
             if (!noncoll) {
+                // Collinear case: pass contiguous pinned orbital_storage directly
+                // for full blocks, or copy into zero-padded pinned buffer for a
+                // partial trailing block.
                 if (cur_states == max_block) {
                     h_up_ptr = Kpts[kpt]->orbital_storage + static_cast<size_t>(s0) * P0_BASIS;
                 } else {
@@ -172,6 +223,8 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
                     h_up_ptr = s_pad_up;
                 }
             } else {
+                // Noncollinear case: split each 2-component spinor [up | dn]
+                // into separate contiguous pinned buffers `s_pad_up` and `s_pad_dn`.
                 std::memset(s_pad_up, 0, req_pad * sizeof(OrbitalType));
                 std::memset(s_pad_dn, 0, req_pad * sizeof(OrbitalType));
                 for (int s = 0; s < cur_states; ++s) {
@@ -185,6 +238,8 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
                 h_dn_ptr = s_pad_dn;
             }
 
+            // Transpose coarse orbitals onto full-grid GPU states, prolongate to
+            // the fine grid, and accumulate weighted |psi|^2 into `s_prolong`.
             if (use_fp64) {
                 bridge->accumulate_kpoint_density_64(
                     h_up_ptr, h_dn_ptr, block_occ.data(), cur_states,
@@ -197,12 +252,14 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
         }
     }
 
+    // All-to-all scatter accumulated fine-grid density sub-boxes from state-
+    // decomposed GPU buffers back to each MPI rank's 3D fine-grid sub-box.
 {
     RmgTimer RT_sc("GetNewRhoGpu: scatter_alltoall");
     s_prolong->finalize_and_scatter(d_rho_sub, /*add_to_existing_rho=*/false, stream);
 }
 
-
+    // Copy each density/magnetization component from device to host `rho`.
     for (int c = 0; c < factor; ++c) {
         gpuMemcpyAsync(rho + static_cast<size_t>(c) * FP0_BASIS,
                        d_rho_sub + static_cast<size_t>(c) * bucket_stride,
@@ -216,6 +273,7 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
     rmg_device_pool->free(d_local_occ);
     s_prolong->release_accumulation_buffers();
 
+    // Sum partial fine-grid densities across k-point/spin pool communicators.
     MPI_Allreduce(MPI_IN_PLACE, rho, FP0_BASIS * factor, MPI_DOUBLE, MPI_SUM, pct.kpsub_comm);
 }
 

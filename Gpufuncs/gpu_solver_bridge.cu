@@ -1,3 +1,24 @@
+// ============================================================================
+// gpu_solver_bridge.cu
+// ============================================================================
+// Pimpl translation-unit implementation of GpuSolverBridge<Canonical64T>,
+// which isolates HIP/CUDA device headers and template instantiations from
+// RMGDFT's host C++ translation units (MgridSubspace.cpp, GetNewRhoGpu.cu).
+//
+// Role in RMGDFT's GPU Eigensolver Stack:
+//   Serves as the ABI boundary between RMGDFT's CPU-side subspace/SCF driver
+//   and DynamicPrecisionGpuSolver—a GPU port of RMGDFT's CPU-based RMM-DIIS
+//   multigrid eigensolver and preconditioner (MgEigState, RmmDiis, Mgrid).
+//   Handles:
+//     - Marshaling C-style stencil tap arrays into internal StencilTap vectors.
+//     - Uploading ghost-padded local potentials (FP32 or FP64) to device memory.
+//     - Dispatching dynamic-precision wavefunction block solves (FP32 early SCF,
+//       FP64 tight convergence) and copying updated eigenvalues back to host.
+//     - Forwarding state-decomposed wavefunctions into ProlongGpuBatch for
+//       batched GPU charge-density prolongation and accumulation.
+//     - Registering/unregistering page-locked host orbital buffers for fast DMA.
+// ============================================================================
+
 #include "gpu_solver_bridge.hpp"
 #include "dynamic_gpu_solver.hpp"
 #include <cassert>
@@ -7,6 +28,8 @@
 
 namespace {
 
+// Converts a flat C-style array of GpuStencilTap descriptors into the internal
+// StencilTap<std::complex<double>> vector format used by the GPU solver.
 inline std::vector< StencilTap< std::complex< double > > > to_internal_taps(
     const GpuStencilTap* taps,
     int num_taps) {
@@ -20,6 +43,8 @@ inline std::vector< StencilTap< std::complex< double > > > to_internal_taps(
     return out;
 }
 
+// Converts per-level coarse 2nd-order multigrid stencil tap arrays (for levels
+// 1 .. mg_num_levels - 1) into nested internal StencilTap vectors.
 inline std::vector< std::vector< StencilTap< std::complex< double > > > > to_internal_coarse_taps(
     int mg_num_levels,
     const GpuStencilTap* const* coarse_taps,
@@ -35,6 +60,12 @@ inline std::vector< std::vector< StencilTap< std::complex< double > > > > to_int
 
 } // namespace
 
+// ============================================================================
+// Pimpl Storage Definition
+// Holds the persistent DynamicPrecisionGpuSolver instance (which owns all
+// device buffers, state-decomposed MPI sub-communicators, and multigrid
+// preconditioner hierarchies) across SCF iterations for a given k-point/spin.
+// ============================================================================
 template < typename Canonical64T >
 struct GpuSolverBridge< Canonical64T >::Impl {
     int mg_num_levels = 1;
@@ -68,6 +99,7 @@ struct GpuSolverBridge< Canonical64T >::Impl {
                  vel, periodic, desired_mpi_batch, pre_smooth_deg, post_smooth_deg, coarsest_solve_deg) {}
 };
 
+// Constructs the bridge and initializes the underlying GPU RMM-DIIS solver.
 template < typename Canonical64T >
 GpuSolverBridge< Canonical64T >::GpuSolverBridge(
     MPI_Comm parent_comm,
@@ -98,6 +130,8 @@ GpuSolverBridge< Canonical64T >::GpuSolverBridge(
 template < typename Canonical64T >
 GpuSolverBridge< Canonical64T >::~GpuSolverBridge() = default;
 
+// Refreshes the fine-grid and coarse-grid finite-difference stencil taps on the
+// GPU solver (used when cell geometry or k-point parameters are updated).
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::update_stencil_taps(
     const GpuStencilTap* fine_taps_8th,
@@ -109,16 +143,25 @@ void GpuSolverBridge< Canonical64T >::update_stencil_taps(
         to_internal_coarse_taps(impl_->mg_num_levels, coarse_taps_2nd, num_coarse_taps_per_level));
 }
 
+// Uploads the ghost-padded global local potential V_loc in FP32 precision.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::upload_local_potential_32(const float* h_vloc_padded) {
     impl_->solver.upload_local_potential(h_vloc_padded);
 }
 
+// Uploads the ghost-padded global local potential V_loc in FP64 precision.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::upload_local_potential_64(const double* h_vloc_padded) {
     impl_->solver.upload_local_potential(h_vloc_padded);
 }
+// ============================================================================
+// Block Eigensolver Entry Points (Dynamic Precision: FP32 vs. FP64)
+// Executes one RMM-DIIS multigrid defect-correction step on a contiguous block
+// of `cur_block_states` starting at `block_state_offset`. Once SCF residual
+// accuracy drops below 1.0e-4, full eigenvalue mixing (eig_mix = 1.0) is used.
+// ============================================================================
 
+// FP32 solver path accepting canonical FP64 host orbital and V_nl arrays.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::solve_block_32(
     Wave64T* h_psi_block,
@@ -141,6 +184,7 @@ void GpuSolverBridge< Canonical64T >::solve_block_32(
     }
 }
 
+// FP32 solver path accepting pre-downcast FP32 host orbital and V_nl arrays.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::solve_block_32(
     Wave32T* h_psi_block,
@@ -163,6 +207,7 @@ void GpuSolverBridge< Canonical64T >::solve_block_32(
     }
 }
 
+// FP64 solver path accepting canonical FP64 host orbital and V_nl arrays.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::solve_block_64(
     Wave64T* h_psi_block,
@@ -185,16 +230,26 @@ void GpuSolverBridge< Canonical64T >::solve_block_64(
     }
 }
 
+// Returns the maximum number of states processed per solver batch block.
 template < typename Canonical64T >
 int GpuSolverBridge< Canonical64T >::max_block_states() const {
     return impl_->solver.max_block_states();
 }
 
+// Returns the maximum number of full-grid states owned by this MPI rank after
+// domain-to-state all-to-all transposition.
 template < typename Canonical64T >
 int GpuSolverBridge< Canonical64T >::my_max_states() const {
     return impl_->solver.my_max_states();
 }
 
+// ============================================================================
+// Batched GPU Charge-Density Accumulation Entry Points
+// Transposes a block of domain-decomposed orbitals onto full-grid states on
+// the GPU and invokes ProlongGpuBatch to prolongate and accumulate rho(r).
+// ============================================================================
+
+// FP32-precision density prolongation path.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::accumulate_kpoint_density_32(
     const Wave64T* h_psi_up,
@@ -213,6 +268,7 @@ void GpuSolverBridge< Canonical64T >::accumulate_kpoint_density_32(
         static_cast< gpuStream_t >(stream));
 }
 
+// FP64-precision density prolongation path.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::accumulate_kpoint_density_64(
     const Wave64T* h_psi_up,
@@ -231,16 +287,20 @@ void GpuSolverBridge< Canonical64T >::accumulate_kpoint_density_64(
         static_cast< gpuStream_t >(stream));
 }
 
+// Registers host memory as page-locked (pinned) for asynchronous H2D/D2H DMA.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::pin_host_memory(void* ptr, std::size_t bytes) {
     (void)gpuHostRegister(ptr, bytes, gpuHostRegisterDefault);
 }
 
+// Unregisters previously pinned host memory.
 template < typename Canonical64T >
 void GpuSolverBridge< Canonical64T >::unpin_host_memory(void* ptr) {
     (void)gpuHostUnregister(ptr);
 }
 
+// Explicit template instantiations for Gamma-only (double) and k-point
+// (std::complex) canonical wavefunction types.
 template class GpuSolverBridge< double >;
 template class GpuSolverBridge< std::complex< double > >;
 

@@ -10,7 +10,24 @@
 #include <vector>
 #include "rmgtypedefs.h"
 
+// ============================================================================
+// rayleigh_diis_helpers.hpp
+// ============================================================================
+// GPU device kernels and host launchers for Rayleigh quotient eigenvalue
+// updates and RMM-DIIS history operations in RMGDFT's GPU RMM-DIIS multigrid
+// eigensolver and preconditioner port (`MgEigState` / `RmmDiis`):
+//   1. Exact FP64 inner products (`batched_psi_res_dot_kernel`,
+//      `batched_psi_vnl_dot_kernel`) between canonical wavefunctions (`WaveT`)
+//      and reduced-precision residuals or nonlocal potentials.
+//   2. Local-only smoother shift computation (`launch_compute_local_smoother_shifts`)
+//      and damped Rayleigh quotient eigenvalue updates (`launch_exact_rayleigh_update`).
+//   3. RMM-DIIS trial state snapshot (`copy_interior_field_kernel`), optimal
+//      history linear combination (`combine_diis_history_kernel`), and
+//      residual Gram matrix assembly (`compute_diis_gram_matrix`).
+// ============================================================================
 
+// Promotes real or complex scalars (both `Complex<T>` and `std::complex<T>`)
+// to `Complex<double>` on device for FP64 inner-product accumulation.
 HIP_DEVICE inline Complex<double> rayleigh_to_complex64(float x) {
     return Complex<double>(static_cast<double>(x), 0.0);
 }
@@ -35,6 +52,7 @@ rayleigh_to_complex64(const std::complex<T> &x) {
                            static_cast<double>(parts[1]));
 }
 
+// Converts a `Complex<double>` value into target device scalar/complex type `OutT`.
 template <typename OutT>
 HIP_DEVICE inline OutT rayleigh_cast_from_complex64(const Complex<double> &v) {
     if constexpr (std::is_same<OutT, Complex<float>>::value) {
@@ -59,7 +77,13 @@ HIP_DEVICE inline OutT rayleigh_cast_from_complex64(const Complex<double> &v) {
     }
 }
 
+// ============================================================================
+// batched_psi_res_dot_kernel
+// ============================================================================
 // Exact FP64 inner product Re<psi | r> using WaveT psi and FP32 residual r_32
+// across all interior grid points of each state `b`, writing per-block
+// partial sums into `block_partials`.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_psi_res_dot_kernel(
     const WaveT *HIP_RESTRICT psi,
@@ -115,9 +139,13 @@ HIP_GLOBAL void batched_psi_res_dot_kernel(
         block_partials[out_idx] = sdata[0];
     }
 }
-
+// ============================================================================
+// batched_psi_vnl_dot_kernel
+// ============================================================================
 // Exact FP64 inner product Re<psi | V_nl * psi> to compute local-only shift
-// eig_loc = eig - vel * Re<psi | V_nl * psi>
+// eig_loc = eig - vel * Re<psi | V_nl * psi> across all interior voxels of
+// each state `b`.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_psi_vnl_dot_kernel(const WaveT *HIP_RESTRICT psi,
                                            const WaveT *HIP_RESTRICT vnl,
@@ -174,9 +202,13 @@ HIP_GLOBAL void batched_psi_vnl_dot_kernel(const WaveT *HIP_RESTRICT psi,
     }
 }
 
+// ============================================================================
+// launch_compute_local_smoother_shifts
+// ============================================================================
 // Computes local-only smoother eigenvalues eig_loc[b] = eig[b] - vel *
 // Re<psi[b] | V_nl * psi[b]> so the local Chebyshev operator (T_kin + V_loc -
-// eig_loc) has zero expectation on the target state
+// eig_loc) has zero expectation on the target state.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 inline void launch_compute_local_smoother_shifts(
     const WaveT *d_psi, const WaveT *d_vnl, double *d_dot_partials,
@@ -221,10 +253,17 @@ inline void launch_compute_local_smoother_shifts(
                          static_cast<size_t>(my_band_states) * sizeof(float),
                          gpuMemcpyHostToDevice, stream);
 }
-
+// ============================================================================
+// launch_exact_rayleigh_update
+// ============================================================================
 // Updates eigenvalues using exact full-Hamiltonian Rayleigh quotient:
 //   eig_new = eig_old - beta_mix * clamp(vel * Re<psi | r>, -max_step,
 //   max_step)
+// Since r = eig_old * psi - H * psi, we have vel * Re<psi | r> = eig_old -
+// <psi | H | psi>, so subtracting beta_mix * vel * Re<psi | r> damps each
+// band's eigenvalue toward its exact Rayleigh quotient expectation value and
+// synchronizes both FP32 (`d_eig_32`) and canonical (`d_eig_wave`) device buffers.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 inline void launch_exact_rayleigh_update(
     const WaveT *d_psi, const typename PrecisionTraits<WaveT>::LowT *d_r_32,
@@ -304,6 +343,14 @@ inline void launch_exact_rayleigh_update(
                              gpuMemcpyHostToDevice, stream);
     }
 }
+
+// ============================================================================
+// copy_interior_field_kernel
+// ============================================================================
+// Copies interior grid points `[Nx, Ny, Nz]` of all states `b` from `src` to
+// `dst` within ghost-padded buffers `[Gx, Gy, Gz]`, leaving halo layers
+// untouched. Used to snapshot input trial orbitals into RMM-DIIS history slots.
+// ============================================================================
 template <typename FieldT, int HaloRadius>
 HIP_GLOBAL void copy_interior_field_kernel(const FieldT *HIP_RESTRICT src,
                                            FieldT *HIP_RESTRICT dst, int Nx,
@@ -328,6 +375,13 @@ HIP_GLOBAL void copy_interior_field_kernel(const FieldT *HIP_RESTRICT src,
     dst[idx] = src[idx];
 }
 
+// ============================================================================
+// combine_diis_history_kernel
+// ============================================================================
+// Forms the optimal RMM-DIIS linear combination of stored trial wavefunctions
+// for each state `b` on interior grid points using FP64 accumulation:
+//     dst[b, r] = sum_{m = 0}^{hist_len - 1} coeffs[b, m] * hist_ptrs[m][b, r]
+// ============================================================================
 template <typename FieldT, int HaloRadius>
 HIP_GLOBAL void combine_diis_history_kernel(
     const FieldT *const *HIP_RESTRICT hist_ptrs,
@@ -360,6 +414,14 @@ HIP_GLOBAL void combine_diis_history_kernel(
     dst[idx] = rayleigh_cast_from_complex64<FieldT>(acc);
 }
 
+// ============================================================================
+// compute_diis_gram_matrix
+// ============================================================================
+// Computes the `hist_len x hist_len` (for `hist_len` in {2, 3}) Hermitian
+// residual overlap matrix G_{ij} = <d_hist_r[i] | d_hist_r[j]> for each band
+// `b` by invoking `compute_batched_gram_m3` and slicing the upper-left
+// `hist_len x hist_len` submatrix.
+// ============================================================================
 template <typename LowT, int HaloRadius>
 inline std::vector<std::vector<std::complex<double>>>
 compute_diis_gram_matrix(const std::array<LowT *, 3> &d_hist_r, int hist_len,

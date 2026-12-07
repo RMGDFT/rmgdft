@@ -12,9 +12,28 @@
 #include <vector>
 #include "rmgtypedefs.h"
 
+// ============================================================================
+// chebyshev_rmmdiis.hpp
+// ============================================================================
+// Core GPU kernels and host launchers for RMGDFT's GPU RMM-DIIS multigrid
+// eigensolver and preconditioner port (`MgEigState` / `RmmDiis` / `Mgrid`):
+//   1. Chebyshev Polynomial Smoother (`chebyshev_smooth_batched`): three-term
+//      Chebyshev recurrence in reduced precision (`LowT = float` or
+//      `std::complex<float>`) for both Level-0 smoothing and coarse-grid
+//      Helmholtz smoothing.
+//   2. Batched Gram Matrix & Small DIIS Solver (`compute_batched_gram_m3`,
+//      `solve_small_diis_system`): computes 3x3 Hermitian inner-product Gram
+//      matrices across `my_band_states` in FP64 accumulation and solves the
+//      equilibrated `(M + 1) x (M + 1)` Pulay/RMM-DIIS linear system.
+//   3. Wavefunction Correction & Renormalization (`launch_apply_fp32_correction`,
+//      `launch_renormalize_wavefunctions`): applies damped reduced-precision
+//      corrections and normalizes orbitals to unit volume norm (<psi|psi>*vel=1).
+// ============================================================================
 
-constexpr int DOT_BLOCK_SIZE = 256;
+constexpr int DOT_BLOCK_SIZE = 256; // Reduction threads per block for inner products
 
+// Promotes real or complex scalars to `std::complex<double>` on device for
+// accurate inner-product accumulation.
 HIP_DEVICE inline std::complex<double> to_complex64(float x) {
     return std::complex<double>(static_cast<double>(x), 0.0);
 }
@@ -29,6 +48,7 @@ HIP_DEVICE inline std::complex<double> to_complex64(std::complex<double> x) {
     return x;
 }
 
+// Converts a `std::complex<double>` scalar into target type `OutT`.
 template <typename OutT>
 __host__ __device__ inline OutT
 cast_scalar_from_complex64(std::complex<double> v) {
@@ -44,6 +64,8 @@ cast_scalar_from_complex64(std::complex<double> v) {
     }
 }
 
+// Upcasts a reduced-precision (`LowT`) scalar or complex number into canonical
+// wavefunction precision (`WaveT`).
 template <typename WaveT>
 HIP_DEVICE inline WaveT cast_from_low(typename PrecisionTraits<WaveT>::LowT v) {
     if constexpr (std::is_same_v<WaveT, double>) {
@@ -60,6 +82,8 @@ HIP_DEVICE inline WaveT cast_from_low(typename PrecisionTraits<WaveT>::LowT v) {
 // 1. CHEBYSHEV SMOOTHER KERNELS
 // ============================================================================
 
+// Initializes the degree-0 Chebyshev iterate `u` and search direction `d` from
+// a zero initial guess: `u = d = rhs / theta` on interior voxels.
 template <typename T, int HaloRadius>
 HIP_GLOBAL void chebyshev_zero_guess_init_kernel(
     T *HIP_RESTRICT u, T *HIP_RESTRICT d, const T *HIP_RESTRICT rhs,
@@ -89,6 +113,10 @@ HIP_GLOBAL void chebyshev_zero_guess_init_kernel(
     d[idx] = val;
 }
 
+// Advances one three-term Chebyshev recurrence step on interior voxels:
+//     r_new = rhs - Au
+//     d     = beta * d + alpha * r_new
+//     u     = u + d
 template <typename T, int HaloRadius>
 HIP_GLOBAL void chebyshev_recurrence_update_kernel(
     T *HIP_RESTRICT u, T *HIP_RESTRICT d, const T *HIP_RESTRICT rhs,
@@ -120,6 +148,9 @@ HIP_GLOBAL void chebyshev_recurrence_update_kernel(
     u[idx] = u[idx] + d_new;
 }
 
+// Executes `degree` iterations of batched Chebyshev polynomial smoothing for
+// `(T_k + V_loc - eigvals) u = rhs` over `[lambda_min, lambda_max]` across
+// `my_band_states` simultaneously.
 template <typename LowT, int HaloRadius, int MaxOffTaps>
 inline void chebyshev_smooth_batched(
     LowT *d_u, LowT *d_d, LowT *d_Au, const LowT *d_rhs, const float *d_vloc,
@@ -177,11 +208,12 @@ inline void chebyshev_smooth_batched(
                                              Nx, Ny, Nz, Gx, Gy, Gz);
     }
 }
-
 // ============================================================================
 // 2. BATCHED GRAM MATRIX & SMALL DIIS LINEAR SOLVER
 // ============================================================================
 
+// Host/device promotion helpers to `Complex<double>` for FP64 inner-product
+// accumulation across real and complex reduced-precision vectors.
 __device__ __host__ inline Complex<double> to_dev_complex64(float x) {
     return Complex<double>(static_cast<double>(x), 0.0);
 }
@@ -204,7 +236,15 @@ to_dev_complex64(const std::complex<T> &x) {
                            static_cast<double>(parts[1]));
 }
 
-
+// ============================================================================
+// batched_gram_m3_kernel
+// ============================================================================
+// Computes the 6 unique upper-triangular entries (`g00`, `g11`, `g22`, `g01`,
+// `g02`, `g12`) of the 3x3 Hermitian inner-product Gram matrix
+//     G_{ij} = sum_{interior} conj(r_i) * r_j
+// in FP64 precision across all interior grid points for each state `b`,
+// writing per-block partial sums into `block_partials`.
+// ============================================================================
 template <typename LowT, int HaloRadius>
 HIP_GLOBAL void
 batched_gram_m3_kernel(const LowT *HIP_RESTRICT r0, const LowT *HIP_RESTRICT r1,
@@ -281,6 +321,7 @@ Complex<double> v2 = to_dev_complex64(p2[g_idx]);
     s_im[5 * DOT_BLOCK_SIZE + tid] = g12.imag();
     __syncthreads();
 
+    // Shared-memory tree reduction across DOT_BLOCK_SIZE threads.
     for (int s = DOT_BLOCK_SIZE / 2; s > 0; s >>= 1) {
         if (tid < s) {
             for (int k = 0; k < 6; ++k) {
@@ -306,6 +347,13 @@ Complex<double> v2 = to_dev_complex64(p2[g_idx]);
     }
 }
 
+// ============================================================================
+// compute_batched_gram_m3
+// ============================================================================
+// Launches `batched_gram_m3_kernel` across `my_band_states`, reduces the
+// block partials on host, and reconstructs the full row-major 3x3 Hermitian
+// Gram matrix `G` (9 elements) for each state `b`.
+// ============================================================================
 template <typename LowT, int HaloRadius>
 inline std::vector<std::array<Complex<double>, 9>>
 compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
@@ -354,8 +402,17 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
     }
     return result;
 }
-
-
+// ============================================================================
+// solve_small_diis_system
+// ============================================================================
+// Solves the `(M + 1) x (M + 1)` Pulay / RMM-DIIS linear system for a single
+// band using Gaussian elimination with partial pivoting:
+//     [ G_scaled + eps * I   1 ] [ c   ]   [ 0 ]
+//     [       1^T            0 ] [ lam ] = [ 1 ]
+// Matches RMGDFT's `diis<T>::compute_estimate`: bypasses DIIS when M <= 2
+// and falls back safely to the newest trial vector (c_{M-1} = 1) if the
+// Gram matrix is ill-conditioned or produces extrapolation weights |c_m| > 4.
+// ============================================================================
 inline void
 solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
                         std::vector<Complex<double>> &c_out) {
@@ -375,6 +432,7 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
     std::vector<Complex<double>> rhs(static_cast<size_t>(N),
                                      Complex<double>(0.0, 0.0));
 
+    // Find largest diagonal entry to equilibrate the Gram block before solving.
     double max_diag = 0.0;
     for (int i = 0; i < M; ++i) {
         size_t ui = static_cast<size_t>(i);
@@ -407,6 +465,7 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
     }
     rhs.at(static_cast<size_t>(M)) = Complex<double>(1.0, 0.0);
 
+    // Forward Gaussian elimination with partial pivoting.
     const double piv_tol = 1e-12;
     for (int k = 0; k < N; ++k) {
         size_t uk = static_cast<size_t>(k);
@@ -453,6 +512,7 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
         }
     }
 
+    // Back-substitution for the optimal Pulay weights c_0 .. c_{M-1}.
     std::vector<Complex<double>> sol(static_cast<size_t>(N),
                                      Complex<double>(0.0, 0.0));
     for (int i = N - 1; i >= 0; --i) {
@@ -471,6 +531,7 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
         sol.at(ui) = sum / diag_i;
     }
 
+    // Reject unstable extrapolations (|c_m| > 4) and revert to newest iterate.
     double max_c = 0.0;
     for (int m = 0; m < M; ++m) {
         c_out.at(static_cast<size_t>(m)) = sol.at(static_cast<size_t>(m));
@@ -481,9 +542,18 @@ solve_small_diis_system(int M, const std::vector<Complex<double>> &G_mat,
         c_out.at(static_cast<size_t>(M - 1)) = Complex<double>(1.0, 0.0);
     }
 }
-
 // ============================================================================
 // 3. WAVEFUNCTION CORRECTION & RENORMALIZATION KERNELS
+// ============================================================================
+
+// ============================================================================
+// apply_fp32_correction_kernel
+// ============================================================================
+// Upcasts a reduced-precision (`LowT`) multigrid error correction `corr_32`
+// and adds it into the canonical-precision wavefunction `psi` on interior
+// voxels scaled by `timestep`:
+//     psi[b, r] += timestep * cast_from_low(corr_32[b, r])
+// Used on the initial SCF/vcycle step before RMM-DIIS history accumulates.
 // ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void apply_fp32_correction_kernel(
@@ -510,6 +580,8 @@ HIP_GLOBAL void apply_fp32_correction_kernel(
     psi[idx] +=
         static_cast<RealT>(timestep) * cast_from_low<WaveT>(corr_32[idx]);
 }
+
+// Host launcher for `apply_fp32_correction_kernel` across `my_band_states`.
 template <typename WaveT, int HaloRadius>
 inline void launch_apply_fp32_correction(
     WaveT *d_psi, const typename PrecisionTraits<WaveT>::LowT *d_corr_32,
@@ -525,6 +597,14 @@ inline void launch_apply_fp32_correction(
         <<<blocks, threads, 0, stream>>>(d_psi, d_corr_32, timestep, Nx, Ny, Nz,
                                          Gx, Gy, Gz);
 }
+
+// ============================================================================
+// batched_norm_sq_kernel
+// ============================================================================
+// Computes the squared L2 norm sum_{interior} |psi[b, r]|^2 in FP64 precision
+// across all interior grid points for each state `b`, writing per-block
+// partial sums into `block_partials`.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_norm_sq_kernel(const WaveT *HIP_RESTRICT psi,
                                        double *HIP_RESTRICT block_partials,
@@ -568,6 +648,12 @@ HIP_GLOBAL void batched_norm_sq_kernel(const WaveT *HIP_RESTRICT psi,
         block_partials[out_idx] = sdata[0];
     }
 }
+
+// ============================================================================
+// batched_scale_wavefunction_kernel
+// ============================================================================
+// Scales interior voxels of each state `b` by `inv_norms[b]`.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_scale_wavefunction_kernel(
     WaveT *HIP_RESTRICT psi,
@@ -591,6 +677,15 @@ HIP_GLOBAL void batched_scale_wavefunction_kernel(
         static_cast<size_t>(iz + HaloRadius);
     psi[idx] *= inv_norms[b];
 }
+
+// ============================================================================
+// launch_renormalize_wavefunctions
+// ============================================================================
+// Normalizes each state `b` in `d_psi` to unit volume integral:
+//     <psi_b | psi_b> * vel = 1
+// by reducing squared norms on GPU, computing `1 / sqrt(sum * vel)` on host,
+// uploading `d_inv_norms`, and scaling all interior grid points in place.
+// ============================================================================
 template <typename WaveT, int HaloRadius>
 inline void launch_renormalize_wavefunctions(
     WaveT *d_psi, double *d_norm_partials,
@@ -638,3 +733,4 @@ inline void launch_renormalize_wavefunctions(
         <<<scale_blocks, scale_threads, 0, stream>>>(d_psi, d_inv_norms, Nx, Ny,
                                                      Nz, Gx, Gy, Gz);
 }
+

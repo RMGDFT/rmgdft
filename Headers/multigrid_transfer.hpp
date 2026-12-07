@@ -4,6 +4,25 @@
 #include <complex>
 #include <cstdint>
 
+// ============================================================================
+// multigrid_transfer.hpp
+// ============================================================================
+// GPU port of RMGDFT's inter-grid multigrid transfer operators (`Mgrid`),
+// providing batched 3D full-weighting restriction (fine -> coarse) and
+// trilinear prolongation with in-place error addition (coarse -> fine) in
+// reduced precision (`LowT = float` or `std::complex<float>`) for the RMM-DIIS
+// multigrid preconditioner.
+//
+// Boundary Handling:
+//   - When `periodic == true`, boundary stencils wrap modulo the interior
+//     grid dimensions `(Nx, Ny, Nz)` across all 6 faces, 12 edges, and 8
+//     corners.
+//   - When `periodic == false` (cluster / Dirichlet boundary conditions),
+//     out-of-bounds exterior neighbors contribute zero.
+// ============================================================================
+
+// Multiplies a reduced-precision real or complex value `v` by a real float
+// interpolation/restriction weight `s`.
 template <typename LowT>
 __device__ __forceinline__ LowT scale_real_fp32(float s, LowT v);
 
@@ -18,19 +37,30 @@ scale_real_fp32<std::complex<float>>(float s, std::complex<float> v) {
     return std::complex<float>(s * v.real(), s * v.imag());
 }
 
+// Wraps an integer coordinate `i` into `[0, n - 1]` using Euclidean modulo
+// arithmetic (handles negative indices cleanly).
 __device__ __forceinline__ int wrap_periodic_idx(int i, int n) {
     int r = i % n;
     return (r < 0) ? (r + n) : r;
 }
 
+// ============================================================================
 // 1. 27-Point Full-Weighting Restriction Kernel (Fine -> Coarse)
+// ============================================================================
+// Restricts a fine-grid residual field `r_fine` onto a 2x-coarsened grid
+// `r_coarse` using the tensor-product 3x3x3 full-weighting stencil with 1D
+// weights `[1/4, 1/2, 1/4]` (center weight 1/8, face weight 1/16, edge weight
+// 1/32, corner weight 1/64) around fine anchor `(2*ix_c, 2*iy_c, 2*iz_c)`.
 // Wraps all 26 neighbors (6 faces + 12 edges + 8 corners) periodically when
 // periodic == true, or zero-pads exterior boundaries when periodic == false.
+// ============================================================================
 template <typename LowT, int HaloFine, int HaloCoarse>
 __global__ void restrict_full_weighting_3d_kernel(
     const LowT *__restrict__ r_fine, LowT *__restrict__ r_coarse, int Nx_f,
     int Ny_f, int Nz_f, int Gx_f, int Gy_f, int Gz_f, int Nx_c, int Ny_c,
     int Nz_c, int Gx_c, int Gy_c, int Gz_c, bool periodic) {
+    // Thread mapping: X -> coarse iz_c (coalesced along Z), Y -> coarse iy_c,
+    // Z -> packed (state index `b`, coarse ix_c).
     int iz_c = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
                static_cast<int>(threadIdx.x);
     int iy_c = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
@@ -50,6 +80,7 @@ __global__ void restrict_full_weighting_3d_kernel(
     const LowT *rf_b = r_fine + static_cast<size_t>(b) * state_f;
     LowT *rc_b = r_coarse + static_cast<size_t>(b) * state_c;
 
+    // Fine-grid cell aligned with coarse node (ix_c, iy_c, iz_c).
     int ix0 = 2 * ix_c;
     int iy0 = 2 * iy_c;
     int iz0 = 2 * iz_c;
@@ -108,10 +139,17 @@ __global__ void restrict_full_weighting_3d_kernel(
 
     rc_b[c_idx] = acc;
 }
-
+// ============================================================================
 // 2. Trilinear Prolongation + In-Place Addition Kernel (Coarse -> Fine)
+// ============================================================================
+// Interpolates a coarse-grid error correction `e_coarse` onto the 2x-finer
+// grid `e_fine` and accumulates it in place (`e_fine += P * e_coarse`).
+// Even fine coordinates (`ix_f & 1 == 0`) copy directly from the parent
+// coarse node (weight 1.0); odd coordinates (`ix_f & 1 == 1`) average
+// adjacent coarse nodes along that axis (weights 0.5, 0.5).
 // Wraps faces, edges, and corners periodically when periodic == true,
 // or zero-pads exterior boundaries when periodic == false.
+// ============================================================================
 template <typename LowT, int HaloFine, int HaloCoarse>
 __global__ void prolongate_add_3d_kernel(const LowT *__restrict__ e_coarse,
                                          LowT *__restrict__ e_fine, int Nx_f,
@@ -119,6 +157,8 @@ __global__ void prolongate_add_3d_kernel(const LowT *__restrict__ e_coarse,
                                          int Gz_f, int Nx_c, int Ny_c, int Nz_c,
                                          int Gx_c, int Gy_c, int Gz_c,
                                          bool periodic) {
+    // Thread mapping: X -> fine iz_f (coalesced along Z), Y -> fine iy_f,
+    // Z -> packed (state index `b`, fine ix_f).
     int iz_f = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
                static_cast<int>(threadIdx.x);
     int iy_f = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
@@ -138,6 +178,7 @@ __global__ void prolongate_add_3d_kernel(const LowT *__restrict__ e_coarse,
     const LowT *ec_b = e_coarse + static_cast<size_t>(b) * state_c;
     LowT *ef_b = e_fine + static_cast<size_t>(b) * state_f;
 
+    // Base coarse indices and parity bits (0 = aligned node, 1 = midpoint).
     int ix_c0 = ix_f / 2;
     int iy_c0 = iy_f / 2;
     int iz_c0 = iz_f / 2;
@@ -197,7 +238,13 @@ __global__ void prolongate_add_3d_kernel(const LowT *__restrict__ e_coarse,
     ef_b[f_idx] += interp;
 }
 
+// ============================================================================
 // Host Launchers
+// ============================================================================
+
+// Launches the batched 27-point full-weighting restriction kernel across
+// `my_band_states` from fine grid `(Nx_f, Ny_f, Nz_f)` (halo `HaloFine`)
+// to coarse grid `(Nx_c, Ny_c, Nz_c)` (halo `HaloCoarse`).
 template <typename LowT, int HaloFine, int HaloCoarse>
 void launch_restrict_3d(const LowT *d_r_fine, LowT *d_r_coarse,
                         int my_band_states, int Nx_f, int Ny_f, int Nz_f,
@@ -224,6 +271,9 @@ void launch_restrict_3d(const LowT *d_r_fine, LowT *d_r_coarse,
                                          Gx_c, Gy_c, Gz_c, periodic);
 }
 
+// Launches the batched trilinear prolongation + in-place addition kernel
+// across `my_band_states` from coarse grid `(Nx_c, Ny_c, Nz_c)` (halo
+// `HaloCoarse`) into fine grid `(Nx_f, Ny_f, Nz_f)` (halo `HaloFine`).
 template <typename LowT, int HaloFine, int HaloCoarse>
 void launch_prolongate_add_3d(const LowT *d_e_coarse, LowT *d_e_fine,
                               int my_band_states, int Nx_f, int Ny_f, int Nz_f,
@@ -244,3 +294,4 @@ void launch_prolongate_add_3d(const LowT *d_e_coarse, LowT *d_e_fine,
                                          Gx_f, Gy_f, Gz_f, Nx_c, Ny_c, Nz_c,
                                          Gx_c, Gy_c, Gz_c, periodic);
 }
+

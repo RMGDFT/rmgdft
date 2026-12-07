@@ -1,3 +1,31 @@
+// ============================================================================
+// ProlongGpuBatch.cu
+// ============================================================================
+// Batched GPU wavefunction prolongation and fine-grid charge-density
+// accumulation engine (`rmg::ProlongGpuBatch`) paired with RMGDFT's GPU
+// RMM-DIIS multigrid eigensolver port (`GetNewRhoGpu` / `GpuSolverBridge`).
+//
+// Algorithm & Lattice Support:
+//   1. Packs state-decomposed coarse orbitals `(cnx, cny, cnz)` into a
+//      periodically wrapped padded grid `(cnx + 2*halo_c, cny + 2*halo_c,
+//      cnz + 2*halo_c)` with `halo_c = order / 2 + 1`.
+//   2. Prolongates coarse orbitals onto the 2x-finer grid `(fnx, fny, fnz)`
+//      using RMGDFT's Vandermonde-interpolated / cmix-filtered 1D weights
+//      across all supported Bravais lattices:
+//        - `LATTICE_ORTHO`      : 3 separable 1D passes (X -> Y -> Z).
+//        - `LATTICE_HEXAGONAL` /
+//          `LATTICE_HEXAGONAL2` : Coupled 2D XY pass along crystal axes and
+//                                 hexagonal diagonal + separable 1D Z pass.
+//        - `LATTICE_CUBIC_BC` /
+//          `LATTICE_CUBIC_FC`   : Coupled 3D octant interpolation along primary,
+//                                 face-diagonal, and body-diagonal directions.
+//   3. Optionally computes exact fine-grid L2 norms (`renormalize == true` for
+//      norm-conserving pseudopotentials) and accumulates collinear or 4-component
+//      noncollinear density matrices (`r00`, `r01_re`, `r01_im`, `r11`).
+//   4. Packs per-rank fine-grid sub-boxes into contiguous buckets and reduces/
+//      scatters them across `grid_comm_` via `MPI_Reduce_scatter_block`.
+// ============================================================================
+
 #if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED)
 
 #include "ProlongGpuBatch.h"
@@ -41,6 +69,7 @@ using GpuDoubleComplex = cuDoubleComplex;
 namespace rmg {
 namespace {
 
+// Squared modulus |v|^2 promoted to FP64 for accurate density and norm sums.
 __device__ __forceinline__ double norm2_val(float v) {
     double d = static_cast<double>(v);
     return d * d;
@@ -54,6 +83,9 @@ __device__ __forceinline__ double norm2_val(GpuDoubleComplex v) {
     return v.x * v.x + v.y * v.y;
 }
 
+// Accumulates the 2x2 spin-density matrix components for a 2-component
+// noncollinear spinor (u, d) weighted by `w = occ * kweight`:
+//   r00 += w * |u|^2,  r11 += w * |d|^2,  r01 += w * u * conj(d)
 __device__ __forceinline__ void accumulate_noncoll_density(
     GpuFloatComplex u, GpuFloatComplex d, double w,
     double &r00, double &r11, double &r01_re, double &r01_im) {
@@ -77,6 +109,8 @@ __device__ __forceinline__ void accumulate_noncoll_density(
 __device__ __forceinline__ void accumulate_noncoll_density(
     double, double, double, double &, double &, double &, double &) {}
 
+// Overloaded scalar multiplication, zero initialization, and addition helpers
+// supporting real and complex FP32/FP64 wavefunction types.
 __device__ __forceinline__ float scale_complex(float v, float s) { return v * s; }
 __device__ __forceinline__ double scale_complex(double v, double s) { return v * s; }
 __device__ __forceinline__ GpuFloatComplex scale_complex(GpuFloatComplex v, float s) {
@@ -104,11 +138,19 @@ __device__ __forceinline__ GpuDoubleComplex add_val(GpuDoubleComplex a, GpuDoubl
     return MAKE_DOUBLE_COMPLEX(a.x + b.x, a.y + b.y);
 }
 
+// Euclidean modulo wrap into `[0, n - 1]`.
 __device__ __forceinline__ int wrap_mod(int i, int n) {
     int r = i % n;
     return r < 0 ? r + n : r;
 }
-
+// ============================================================================
+// pack_padded_coarse_kernel
+// ============================================================================
+// Extracts the interior coarse-grid orbitals `[cnx, cny, cnz]` from solver
+// buffers padded with `(in_hx, in_hy, in_hz)` halos and writes them into a
+// periodic-wrapped staging buffer with `halo_c = order / 2 + 1` ghost layers
+// on all sides so prolongation stencils never branch on boundary conditions.
+// ============================================================================
 template <typename T>
 __global__ void pack_padded_coarse_kernel(
     const T * __restrict__ src, T * __restrict__ dst,
@@ -145,7 +187,13 @@ __global__ void pack_padded_coarse_kernel(
     dst[idx] = src[src_off];
 }
 
-// Separable ORTHO Pass 1: X [pad_nx, pad_ny, pad_nz] -> [fnx, pad_ny, pad_nz]
+// ============================================================================
+// prolong_x_kernel
+// ============================================================================
+// Separable ORTHO Pass 1: X [pad_nx, pad_ny, pad_nz] -> [fnx, pad_ny, pad_nz].
+// Even fine X-indices (`fx & 1 == 0`) copy directly from the parent coarse
+// node; odd indices (`fx & 1 == 1`) interpolate `order` neighbors via `w1d`.
+// ============================================================================
 template <typename T, typename RealT>
 __global__ void prolong_x_kernel(
     const T * __restrict__ src, T * __restrict__ dst,
@@ -184,7 +232,14 @@ __global__ void prolong_x_kernel(
     }
     dst[idx] = acc;
 }
-// Separable ORTHO Pass 2: Y [fnx, pad_ny, pad_nz] -> [fnx, fny, pad_nz]
+
+// ============================================================================
+// prolong_y_kernel
+// ============================================================================
+// Separable ORTHO Pass 2: Y [fnx, pad_ny, pad_nz] -> [fnx, fny, pad_nz].
+// Even fine Y-indices (`fy & 1 == 0`) copy directly; odd indices interpolate
+// `order` neighbors along Y via `w1d`.
+// ============================================================================
 template <typename T, typename RealT>
 __global__ void prolong_y_kernel(
     const T * __restrict__ src, T * __restrict__ dst,
@@ -224,7 +279,12 @@ __global__ void prolong_y_kernel(
     dst[idx] = acc;
 }
 
-// Separable ORTHO Pass 3 (also shared by HEXAGONAL): Z [fnx, fny, pad_nz] -> [fnx, fny, fnz]
+// ============================================================================
+// prolong_z_kernel
+// ============================================================================
+// Separable ORTHO Pass 3 (also shared by HEXAGONAL / HEXAGONAL2):
+// Z [fnx, fny, pad_nz] -> [fnx, fny, fnz].
+// ============================================================================
 template <typename T, typename RealT>
 __global__ void prolong_z_kernel(
     const T * __restrict__ src, T * __restrict__ dst,
@@ -263,8 +323,15 @@ __global__ void prolong_z_kernel(
     }
     dst[idx] = acc;
 }
-
-// Coupled 2D XY pass for HEXAGONAL / HEXAGONAL2 [pad_nx, pad_ny, pad_nz] -> [fnx, fny, pad_nz]
+// ============================================================================
+// prolong_hex_xy_kernel
+// ============================================================================
+// Coupled 2D XY pass for HEXAGONAL / HEXAGONAL2:
+// [pad_nx, pad_ny, pad_nz] -> [fnx, fny, pad_nz].
+// Interpolates along X (`ox == 1, oy == 0`), Y (`ox == 0, oy == 1`), or the
+// coupled hexagonal diagonal (`ox == 1, oy == 1`: `+k` for HEXAGONAL, `-k` for
+// HEXAGONAL2) using 1D weights `w1d`, followed by `prolong_z_kernel`.
+// ============================================================================
 template <typename T, typename RealT>
 __global__ void prolong_hex_xy_kernel(
     const T * __restrict__ src, T * __restrict__ dst,
@@ -319,7 +386,15 @@ __global__ void prolong_hex_xy_kernel(
     dst[idx] = acc;
 }
 
-// Coupled 3D kernel for CUBIC_BC (is_fcc = false) and CUBIC_FC (is_fcc = true)
+// ============================================================================
+// prolong_bcc_fcc_kernel
+// ============================================================================
+// Coupled 3D kernel for CUBIC_BC (is_fcc = false) and CUBIC_FC (is_fcc = true):
+// Dispatches on the 3-bit fine sub-cell octant `(ox, oy, oz)` to interpolate
+// along primary axes (oct 4, 2, 1), face diagonals (oct 6, 5, 3), or body
+// diagonals (oct 7: single body diagonal for BCC, average of 3 body diagonals
+// for FCC).
+// ============================================================================
 template <typename T, typename RealT>
 __global__ void prolong_bcc_fcc_kernel(
     const T * __restrict__ src, T * __restrict__ dst,
@@ -410,7 +485,13 @@ __global__ void prolong_bcc_fcc_kernel(
     }
     dst[idx] = acc;
 }
-
+// ============================================================================
+// fine_norm_sq_kernel & finalize_norm_sq_kernel
+// ============================================================================
+// Two-stage parallel reduction computing sum_{fine_vol} (|psi_up|^2 + |psi_dn|^2)
+// in FP64 precision per prolonged state (used when norm-conserving
+// pseudopotentials renormalize prolonged wavefunctions on the fine grid).
+// ============================================================================
 template <typename T>
 __global__ void fine_norm_sq_kernel(
     const T * __restrict__ fine_up,
@@ -471,6 +552,12 @@ __global__ void finalize_norm_sq_kernel(
     if (tid == 0) norm_sq[st] = sdata[0];
 }
 
+// ============================================================================
+// fine_accum_density_kernel
+// ============================================================================
+// Accumulates weighted fine-grid electron density (or 4-component noncollinear
+// spin-density matrix) across `num_states` prolonged orbitals into `rho_band`.
+// ============================================================================
 template <typename T>
 __global__ void fine_accum_density_kernel(
     const T * __restrict__ fine_up,
@@ -513,6 +600,14 @@ __global__ void fine_accum_density_kernel(
     }
 }
 
+// ============================================================================
+// pack_scatter_buckets_kernel & add_reduced_buckets_kernel
+// ============================================================================
+// Packs each fine-grid voxel `(fx, fy, fz)` from `rho_band` into the target
+// domain-decomposed MPI rank `r`'s contiguous bucket in `rho_send` for
+// `MPI_Reduce_scatter_block`, and optionally adds reduced buckets into an
+// existing density buffer (`add_to_existing_rho == true`).
+// ============================================================================
 __global__ void pack_scatter_buckets_kernel(
     const double * __restrict__ rho_band,
     double * __restrict__ rho_send,
@@ -554,7 +649,14 @@ __global__ void add_reduced_buckets_kernel(
     size_t idx = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (idx < elems) dst[idx] += src[idx];
 }
-
+// ============================================================================
+// solve_vandermonde_1d & build_rmg_prolong_1d
+// ============================================================================
+// Constructs RMGDFT's 1D polynomial prolongation weights (`order` taps at
+// midpoint `fraction = 0.5`), blending the `order`-point Lagrange/Vandermonde
+// interpolant with the `(order - 2)`-point interpolant via `cmix` (matching
+// RMGDFT's `Prolong::prolong_init` high-frequency filter).
+// ============================================================================
 std::vector<double> solve_vandermonde_1d(int ord, double fraction) {
     std::vector<double> A(static_cast<size_t>(ord) * ord, 0.0);
     std::vector<double> b(static_cast<size_t>(ord), 0.0);
@@ -619,6 +721,13 @@ std::vector<double> build_rmg_prolong_1d(int order, double cmix, double fraction
 
 } // namespace
 
+// ============================================================================
+// ProlongGpuBatch::ProlongGpuBatch
+// ============================================================================
+// Builds fine-voxel -> MPI-rank lookup tables (`d_map_x_`, `d_map_y_`,
+// `d_map_z_`, `d_grid_rank_`), uploads the 1D prolongation filter weights
+// (`d_w1d_`), and allocates all-to-all density scatter staging buffers.
+// ============================================================================
 ProlongGpuBatch::ProlongGpuBatch(
     int order, double cmix, ProlongLattice lattice,
     int coarse_nx, int coarse_ny, int coarse_nz,
@@ -658,6 +767,7 @@ ProlongGpuBatch::ProlongGpuBatch(
         bucket_stride_ = std::max(bucket_stride_, vol);
     }
 
+    // Build 1D fine-coordinate -> (Cartesian PE index, local offset, local extent) maps.
     auto build_axis_map = [&](int axis, int fdim, std::vector<int> &unique_offs) {
         for (int r = 0; r < n_ranks_; ++r) {
             unique_offs.push_back(fine_offs_[3 * r + axis]);
@@ -711,6 +821,7 @@ ProlongGpuBatch::ProlongGpuBatch(
     GPU_STREAM_SYNC(0);
 }
 
+// Frees persistent device coordinate maps, prolongation weights, and MPI scatter buffers.
 ProlongGpuBatch::~ProlongGpuBatch() {
     int finalized = 0;
     MPI_Finalized(&finalized);
@@ -724,6 +835,8 @@ ProlongGpuBatch::~ProlongGpuBatch() {
     if (d_rho_recv_) GPU_FREE(d_rho_recv_);
 }
 
+// Allocates and zero-initializes the full fine-grid density accumulator
+// `d_rho_band_` from `rmg_device_pool` (1 component collinear, 4 noncollinear).
 void ProlongGpuBatch::begin_accumulation(bool noncollinear, GpuStreamT stream) {
     noncollinear_ = noncollinear;
     int factor = noncollinear_ ? 4 : 1;
@@ -731,8 +844,14 @@ void ProlongGpuBatch::begin_accumulation(bool noncollinear, GpuStreamT stream) {
     rmg_device_pool->malloc(&d_rho_band_, elems);
     GPU_MEMSET_ASYNC(d_rho_band_, 0, elems * sizeof(double), stream);
 }
-
-
+// ============================================================================
+// ProlongGpuBatch::accumulate_kpoint
+// ============================================================================
+// Prolongates `num_states` coarse orbitals (`d_psi_up`, and `d_psi_dn` when
+// `noncollinear_ == true`) in chunks of up to 8 states onto the fine grid,
+// optionally renormalizes each prolonged state on the fine grid, and
+// accumulates their occupation-weighted squared moduli into `d_rho_band_`.
+// ============================================================================
 void ProlongGpuBatch::accumulate_kpoint(
     const void *d_psi_up, const void *d_psi_dn,
     const double *d_occ, int num_states,
@@ -775,6 +894,7 @@ void ProlongGpuBatch::accumulate_kpoint(
     };
     const int norm_blocks = renormalize ? std::min(256, std::max(1, launch_1d(fine_vol))) : 0;
 
+    // Push temporary prolongation scratch buffers onto rmg_device_pool (LIFO).
     rmg_device_pool->malloc(&pool_tmp_xy, buf_b_doubles);
     rmg_device_pool->malloc(&pool_fine_up, fine_doubles);
     if (noncollinear_) {
@@ -784,6 +904,7 @@ void ProlongGpuBatch::accumulate_kpoint(
         rmg_device_pool->malloc(&pool_norm_sq, static_cast<size_t>(state_chunk) * (norm_blocks + 1));
     }
 
+    // Dispatches the lattice-specific prolongation pipeline for one spinor component.
     auto prolong_component = [&](auto dummy_t, auto dummy_real, const void *src_ptr, void *dst_fine, int cur_n) {
         using T = decltype(dummy_t);
         using RealT = decltype(dummy_real);
@@ -825,6 +946,8 @@ void ProlongGpuBatch::accumulate_kpoint(
         }
     };
 
+    // Loops over state chunks, prolongates spinors, computes optional fine-grid
+    // norms, and accumulates weighted density into `d_rho_band_`.
     auto dispatch = [&](auto dummy_t, auto dummy_real) {
         using T = decltype(dummy_t);
 
@@ -865,12 +988,20 @@ void ProlongGpuBatch::accumulate_kpoint(
         else            dispatch(double{}, double{});
     }
 
+    // Pop temporary scratch buffers in strict reverse LIFO order.
     if (renormalize)   rmg_device_pool->free(pool_norm_sq);
     if (noncollinear_) rmg_device_pool->free(pool_fine_dn);
     rmg_device_pool->free(pool_fine_up);
     rmg_device_pool->free(pool_tmp_xy);
 }
-
+// ============================================================================
+// ProlongGpuBatch::finalize_and_scatter
+// ============================================================================
+// Packs the full-grid accumulated density `d_rho_band_` into per-rank fine
+// domain buckets (`d_rho_send_`) and reduces/scatters across `grid_comm_` via
+// `MPI_Reduce_scatter_block` (using GPU-aware MPI or host-staged fallback)
+// into this rank's local fine-grid sub-box `d_rho_sub`.
+// ============================================================================
 void ProlongGpuBatch::finalize_and_scatter(
     double *d_rho_sub, bool add_to_existing_rho, GpuStreamT stream)
 {
@@ -879,6 +1010,7 @@ void ProlongGpuBatch::finalize_and_scatter(
     const size_t send_elems = static_cast<size_t>(n_ranks_) * chunk;
     GPU_MEMSET_ASYNC(d_rho_send_, 0, send_elems * sizeof(double), stream);
 
+    // Scatter full-grid density voxels into per-rank contiguous send buckets.
     size_t fine_vol = static_cast<size_t>(fnx_) * fny_ * fnz_;
     if (fine_vol > 0) {
         int threads = 256;
@@ -890,6 +1022,7 @@ void ProlongGpuBatch::finalize_and_scatter(
     }
 
     if (use_gpu_aware_mpi_) {
+        // Direct device-to-device MPI_Reduce_scatter_block across spatial ranks.
         GPU_STREAM_SYNC(stream);
         double *recv_target = add_to_existing_rho ? d_rho_recv_ : d_rho_sub;
         MPI_Reduce_scatter_block(d_rho_send_, recv_target, chunk, MPI_DOUBLE, MPI_SUM, grid_comm_);
@@ -900,6 +1033,8 @@ void ProlongGpuBatch::finalize_and_scatter(
             GPU_STREAM_SYNC(stream);
         }
     } else {
+        // Host-staged fallback when GPU-aware MPI is disabled: copy buckets to
+        // host, execute MPI_Reduce_scatter_block, and upload reduced sub-box.
         h_rho_send_.resize(send_elems);
         h_rho_recv_.resize(chunk);
         GPU_MEMCPY_ASYNC(h_rho_send_.data(), d_rho_send_, send_elems * sizeof(double), GPU_MEMCPY_D2H, stream);
@@ -916,6 +1051,8 @@ void ProlongGpuBatch::finalize_and_scatter(
     }
 }
 
+// Releases `d_rho_band_` back to `rmg_device_pool` at the end of `GetNewRhoGpu`
+// (completing the strict reverse LIFO pool pop sequence).
 void ProlongGpuBatch::release_accumulation_buffers() {
     if (d_rho_band_) {
         rmg_device_pool->free(d_rho_band_);
