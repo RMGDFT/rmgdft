@@ -79,7 +79,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
     for(int ib=0;ib < nb;ib++)
     {
 #if (HIP_ENABLED || CUDA_ENABLED)
-         if(ct.coalesce_type == FULL_COALESCE)
+         if(ct.coalesce_type == FULL_COALESCE && ct.norm_conserving_pp)
              MgridSubspaceBlockedGpu (ib*bs, bs, bs, vtot_psi, vxc_psi);
          else
 #endif
@@ -88,7 +88,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
     if(irem)
     {
 #if (HIP_ENABLED || CUDA_ENABLED)
-         if(ct.coalesce_type == FULL_COALESCE)
+         if(ct.coalesce_type == FULL_COALESCE && ct.norm_conserving_pp)
             MgridSubspaceBlockedGpu(nb*bs, irem, bs, vtot_psi, vxc_psi);
          else
 #endif
