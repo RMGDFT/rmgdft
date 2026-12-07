@@ -21,7 +21,7 @@
 //   - Stencils are represented as compact, pass-by-value `CustomStencil`
 //     structs containing a central weight and up to `MaxOffTaps` off-center
 //     `(dx, dy, dz, weight)` taps (168 max for fine grids up to 12th order
-//     across 13 Bravais axes; 20 max for coarse 2nd-order multigrid levels).
+//     across 13 Bravais axes; 26 max for coarse 2nd-order multigrid levels).
 //   - Passing `CustomStencil` by value places the tap tables directly into GPU
 //     constant/parameter memory for broadcast reads across all threads.
 // ============================================================================
@@ -135,9 +135,9 @@ template <typename WeightT, int MaxOffTaps> struct CustomStencil {
 // (13 * 12 = 156 off-center taps <= 168).
 template <typename WeightT> using FineStencil8th = CustomStencil<WeightT, 168>;
 
-// Coarse-grid 2nd-order multigrid stencil type (up to 13 * 2 = 26 -> <= 20
+// Coarse-grid 2nd-order multigrid stencil type (up to 13 * 2 = 26 -> <= 62
 // off-center taps on active lattice axes).
-template <typename WeightT> using CoarseStencil2nd = CustomStencil<WeightT, 20>;
+template <typename WeightT> using CoarseStencil2nd = CustomStencil<WeightT, 26>;
 
 // Converts a `std::complex<double>` tap weight into target precision `OutWeightT`.
 template <typename OutWeightT>

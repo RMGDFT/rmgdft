@@ -231,7 +231,7 @@ template <typename LowT> class MultigridPreconditioner {
             }
 
             coarse_stencils_.at(idx) =
-                make_custom_stencil<WeightT, 1, 20>(helm_taps);
+                make_custom_stencil<WeightT, 1, 26>(helm_taps);
 
             // Tight spectral upper bound across all 13 Bravais lattices:
             // Fourier symbol maximum over [0, 2*pi)^3, capped by Gershgorin bound.
@@ -343,13 +343,13 @@ template <typename LowT> class MultigridPreconditioner {
             const auto &crse = levels_.at(un);
             const auto &st_c = coarse_stencils_.at(ul - 1);
 
-            chebyshev_smooth_batched<LowT, 1, 20>(
+            chebyshev_smooth_batched<LowT, 1, 26>(
                 d_e_.at(ul), d_cheb_d_, d_cheb_Au_, d_rhs_.at(ul), d_zero_vloc_,
                 d_zero_eig_, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, st_c, fine.lambda_min,
                 fine.lambda_max, fine.pre_smooth_deg, true, periodic, stream);
 
-            launch_shifted_hamiltonian<LowT, 1, 20>(
+            launch_shifted_hamiltonian<LowT, 1, 26>(
                 d_e_.at(ul), d_cheb_Au_, d_zero_vloc_, d_zero_eig_,
                 my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, st_c, periodic, stream);
@@ -382,7 +382,7 @@ template <typename LowT> class MultigridPreconditioner {
             const auto &clvl = levels_.at(ulast);
             const auto &st_last = coarse_stencils_.at(ulast - 1);
             //printf("LAMBDA  %f  %f\n", clvl.lambda_min, clvl.lambda_max);
-            chebyshev_smooth_batched<LowT, 1, 20>(
+            chebyshev_smooth_batched<LowT, 1, 26>(
                 d_e_.at(ulast), d_cheb_d_, d_cheb_Au_, d_rhs_.at(ulast),
                 d_zero_vloc_, d_zero_eig_, my_band_states_, clvl.Nx, clvl.Ny,
                 clvl.Nz, clvl.Gx, clvl.Gy, clvl.Gz, st_last, clvl.lambda_min,
@@ -404,7 +404,7 @@ template <typename LowT> class MultigridPreconditioner {
                 d_e_.at(un), d_e_.at(ul), my_band_states_, fine.Nx, fine.Ny,
                 fine.Nz, fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz,
                 crse.Gx, crse.Gy, crse.Gz, periodic, stream);
-            chebyshev_smooth_batched<LowT, 1, 20>(
+            chebyshev_smooth_batched<LowT, 1, 26>(
                 d_e_.at(ul), d_cheb_d_, d_cheb_Au_, d_rhs_.at(ul), d_zero_vloc_,
                 d_zero_eig_, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
                 fine.Gx, fine.Gy, fine.Gz, st_c, fine.lambda_min,
