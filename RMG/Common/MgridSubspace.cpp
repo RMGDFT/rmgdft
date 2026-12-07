@@ -325,7 +325,7 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
     GpuSubBox3D my_box = { Rmg_G->get_PX_OFFSET(1), Rmg_G->get_PY_OFFSET(1), Rmg_G->get_PZ_OFFSET(1),
                            Rmg_G->get_PX0_GRID(1), Rmg_G->get_PY0_GRID(1), Rmg_G->get_PZ0_GRID(1) };
 
-    auto fine_taps_8th = build_rmg_taps_from_fd(FD, 8, hx, hy, hz, this->kp.kvec, key);
+    auto fine_taps_8th = build_rmg_taps_from_fd(FD, ct.kohn_sham_fd_order, hx, hy, hz, this->kp.kvec, key);
 
     // Levels 1 .. mg_num_levels - 1: 2nd-order coarse grids (2x coarsening per level)
     std::vector< std::vector< GpuStencilTap > > coarse_taps_2nd;
@@ -388,13 +388,17 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
          std::vector< float > h_vloc_padded;
          wfobj<float> vtot_psi_32;
          for(int i=0;i < vtot_psi_32.pbasis;i++) vtot_psi_32[i] = (float)vtot_psi[i];
-         gather_vloc_padded(pct.grid_comm, vtot_psi_32.data(), my_box, NX, NY, NZ, h_vloc_padded, /*periodic=*/true);
+         gather_vloc_padded(pct.grid_comm, vtot_psi_32.data(), my_box, NX, NY, NZ,
+                            h_vloc_padded, /*periodic=*/true,
+                            std::max(4, ct.kohn_sham_fd_order)/2);
          this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
     }
     else
     {
          std::vector< double > h_vloc_padded;
-         gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ, h_vloc_padded, /*periodic=*/true);
+         gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ,
+                            h_vloc_padded, /*periodic=*/true,
+                            std::max(4, ct.kohn_sham_fd_order)/2);
          this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
     }
 

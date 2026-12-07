@@ -102,7 +102,7 @@ template <typename WeightT, int MaxOffTaps> struct CustomStencil {
     WeightT weights[MaxOffTaps]{};
 };
 
-template <typename WeightT> using FineStencil8th = CustomStencil<WeightT, 104>;
+template <typename WeightT> using FineStencil8th = CustomStencil<WeightT, 168>;
 
 template <typename WeightT> using CoarseStencil2nd = CustomStencil<WeightT, 20>;
 
@@ -263,7 +263,7 @@ HIP_GLOBAL void fine_residual_and_downcast_kernel(
     const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT eigvals,
     typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
     WaveT *HIP_RESTRICT r_wave, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 104> stencil) {
+    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168> stencil) {
     using RealT = typename PrecisionTraits<WaveT>::RealT;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
     int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
@@ -285,7 +285,7 @@ HIP_GLOBAL void fine_residual_and_downcast_kernel(
                       static_cast<size_t>(gz);
     size_t idx = static_cast<size_t>(b) * state_stride + grid_idx;
     const WaveT *psi_state = psi + static_cast<size_t>(b) * state_stride;
-    WaveT tpsi = eval_stateless_stencil_3d<WaveT, WeightT, 104>(
+    WaveT tpsi = eval_stateless_stencil_3d<WaveT, WeightT, 168>(
         psi_state, gx, gy, gz, Gy, Gz, stencil);
     RealT v_val = vloc[grid_idx];
     RealT eig_val = eigvals[b];
@@ -298,6 +298,7 @@ HIP_GLOBAL void fine_residual_and_downcast_kernel(
         r_32[idx] = PrecisionTraits<WaveT>::to_low(res);
     }
 }
+
 template <typename WaveT>
 inline void launch_fine_residual_and_downcast(
     const WaveT *d_psi, const WaveT *d_vnl,
@@ -310,12 +311,20 @@ inline void launch_fine_residual_and_downcast(
     if (my_band_states <= 0)
         return;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
-    auto stencil = make_custom_stencil<WeightT, 4, 104>(fine_taps);
+    const int halo_r = (Gx - Nx) / 2;
     dim3 threads(64, 4, 1);
     dim3 blocks(static_cast<unsigned int>((Nz + 63) / 64),
                 static_cast<unsigned int>((Ny + 3) / 4),
                 static_cast<unsigned int>(my_band_states * Nx));
-    fine_residual_and_downcast_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
-        d_psi, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, d_r_wave, Nx, Ny, Nz, Gx,
-        Gy, Gz, stencil);
+    auto launch_hr = [&](auto h_tag) {
+        constexpr int H = decltype(h_tag)::value;
+        auto stencil = make_custom_stencil<WeightT, H, 168>(fine_taps);
+        fine_residual_and_downcast_kernel<WaveT, H><<<blocks, threads, 0, stream>>>(
+            d_psi, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, d_r_wave, Nx, Ny, Nz, Gx,
+            Gy, Gz, stencil);
+    };
+    if (halo_r == 4)      launch_hr(std::integral_constant<int, 4>{});
+    else if (halo_r == 5) launch_hr(std::integral_constant<int, 5>{});
+    else                  launch_hr(std::integral_constant<int, 6>{});
 }
+

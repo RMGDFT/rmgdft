@@ -119,7 +119,7 @@ HIP_GLOBAL void mgsmoother_axpy_u_wave_kernel(WaveT *HIP_RESTRICT u_wave,
     u_wave[idx] += static_cast<RealT>(a_coeff) * p_wave[idx];
 }
 
-template <typename WaveT>
+template <typename WaveT, int HALO>
 inline void launch_rmg_mgsmoother_gpu(
     WaveT *d_u, const WaveT *d_vnl,
     const typename PrecisionTraits<WaveT>::RealT *d_vloc_wave,
@@ -160,30 +160,30 @@ inline void launch_rmg_mgsmoother_gpu(
                 static_cast<unsigned int>((Ny + 3) / 4),
                 static_cast<unsigned int>(my_states * Nx));
 
-    launch_fill_periodic_halo<WaveT, 4>(d_u, my_states, Nx, Ny, Nz, Gx, Gy, Gz,
+    launch_fill_periodic_halo<WaveT, HALO>(d_u, my_states, Nx, Ny, Nz, Gx, Gy, Gz,
                                         periodic, stream);
 
     launch_eval_full_residual_wave<WaveT>(d_u, d_vnl, d_vloc_wave, d_eig_wave,
                                           d_r_wave, d_r_32, my_states, Nx, Ny,
                                           Nz, Gx, Gy, Gz, fine_taps, stream);
 
-    launch_exact_rayleigh_update<WaveT, 4>(
+    launch_exact_rayleigh_update<WaveT, HALO>(
         d_u, d_r_32, d_norm_partials, h_eig_wave, h_eig_32, d_eig_wave,
         d_eig_32, eig_mix_fraction, eig_max_step, vel, my_states, Nx, Ny, Nz,
         Gx, Gy, Gz, DOT_BLOCKS, stream);
 
-    launch_renormalize_wavefunctions<WaveT, 4>(
+    launch_renormalize_wavefunctions<WaveT, HALO>(
         d_u, d_norm_partials, d_inv_norms, vel, my_states, Nx, Ny, Nz, Gx, Gy,
         Gz, DOT_BLOCKS, stream);
 
-    launch_fill_periodic_halo<WaveT, 4>(d_u, my_states, Nx, Ny, Nz, Gx, Gy, Gz,
+    launch_fill_periodic_halo<WaveT, HALO>(d_u, my_states, Nx, Ny, Nz, Gx, Gy, Gz,
                                         periodic, stream);
 
     launch_eval_full_residual_wave<WaveT>(d_u, d_vnl, d_vloc_wave, d_eig_wave,
                                           d_r_wave, d_r_32, my_states, Nx, Ny,
                                           Nz, Gx, Gy, Gz, fine_taps, stream);
 
-    mgsmoother_init_p_wave_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
+    mgsmoother_init_p_wave_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
         d_p_wave, d_r_wave, d_vloc_wave, w0_diag, Nx, Ny, Nz, Gx, Gy, Gz);
 
     double a = 0.0;
@@ -202,21 +202,21 @@ inline void launch_rmg_mgsmoother_gpu(
             a = 2.0 * beta_new / delta;
         }
 
-        mgsmoother_axpy_u_wave_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
+        mgsmoother_axpy_u_wave_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
             d_u, d_p_wave, a, Nx, Ny, Nz, Gx, Gy, Gz);
 
-        launch_renormalize_wavefunctions<WaveT, 4>(
+        launch_renormalize_wavefunctions<WaveT, HALO>(
             d_u, d_norm_partials, d_inv_norms, vel, my_states, Nx, Ny, Nz, Gx,
             Gy, Gz, DOT_BLOCKS, stream);
 
-        launch_fill_periodic_halo<WaveT, 4>(d_u, my_states, Nx, Ny, Nz, Gx, Gy,
+        launch_fill_periodic_halo<WaveT, HALO>(d_u, my_states, Nx, Ny, Nz, Gx, Gy,
                                             Gz, periodic, stream);
 
         launch_eval_full_residual_wave<WaveT>(
             d_u, d_vnl, d_vloc_wave, d_eig_wave, d_r_wave, d_r_32, my_states,
             Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream);
 
-        launch_exact_rayleigh_update<WaveT, 4>(
+        launch_exact_rayleigh_update<WaveT, HALO>(
             d_u, d_r_32, d_norm_partials, h_eig_wave, h_eig_32, d_eig_wave,
             d_eig_32, eig_mix_fraction, eig_max_step, vel, my_states, Nx, Ny,
             Nz, Gx, Gy, Gz, DOT_BLOCKS, stream);
@@ -226,7 +226,7 @@ inline void launch_rmg_mgsmoother_gpu(
                 d_u, d_vnl, d_vloc_wave, d_eig_wave, d_r_wave, d_r_32,
                 my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream);
 
-            mgsmoother_update_p_wave_kernel<WaveT, 4>
+            mgsmoother_update_p_wave_kernel<WaveT, HALO>
                 <<<blocks, threads, 0, stream>>>(d_p_wave, d_r_wave,
                                                  d_vloc_wave, w0_diag, b, Nx,
                                                  Ny, Nz, Gx, Gy, Gz);

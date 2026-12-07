@@ -23,11 +23,11 @@ gather_vloc_padded(MPI_Comm comm,
                    const VlocT *local_vtot, // Local domain sub-box [my_box.nx *
                                             // my_box.ny * my_box.nz], Z fastest
                    GpuSubBox3D my_box, int Nx, int Ny, int Nz,
-                   std::vector<VlocT> &h_vloc_padded, bool periodic = true) {
-    constexpr int HALO = 4;
-    int Gx = Nx + 2 * HALO;
-    int Gy = Ny + 2 * HALO;
-    int Gz = Nz + 2 * HALO;
+                   std::vector<VlocT> &h_vloc_padded, bool periodic = true,
+                   int halo = 4) {
+    int Gx = Nx + 2 * halo;
+    int Gy = Ny + 2 * halo;
+    int Gz = Nz + 2 * halo;
 
     size_t total_padded = static_cast<size_t>(Gx) * static_cast<size_t>(Gy) *
                           static_cast<size_t>(Gz);
@@ -37,11 +37,11 @@ gather_vloc_padded(MPI_Comm comm,
     // 1. Place this rank's local sub-box into its interior coordinates in the
     // global padded grid
     for (int ix = 0; ix < my_box.nx; ++ix) {
-        size_t gx = static_cast<size_t>(my_box.x0 + ix + HALO);
+        size_t gx = static_cast<size_t>(my_box.x0 + ix + halo);
         for (int iy = 0; iy < my_box.ny; ++iy) {
-            size_t gy = static_cast<size_t>(my_box.y0 + iy + HALO);
+            size_t gy = static_cast<size_t>(my_box.y0 + iy + halo);
             for (int iz = 0; iz < my_box.nz; ++iz) {
-                size_t gz = static_cast<size_t>(my_box.z0 + iz + HALO);
+                size_t gz = static_cast<size_t>(my_box.z0 + iz + halo);
 
                 size_t lidx =
                     (static_cast<size_t>(ix) * static_cast<size_t>(my_box.ny) +
@@ -74,11 +74,11 @@ gather_vloc_padded(MPI_Comm comm,
 
     // X-halos (interior Y, Z)
     for (int gx = 0; gx < Gx; ++gx) {
-        if (gx >= HALO && gx < Nx + HALO)
+        if (gx >= halo && gx < Nx + halo)
             continue;
-        int src_gx = wrap_idx(gx - HALO, Nx) + HALO;
-        for (int gy = HALO; gy < Ny + HALO; ++gy) {
-            for (int gz = HALO; gz < Nz + HALO; ++gz) {
+        int src_gx = wrap_idx(gx - halo, Nx) + halo;
+        for (int gy = halo; gy < Ny + halo; ++gy) {
+            for (int gz = halo; gz < Nz + halo; ++gz) {
                 size_t dst =
                     (static_cast<size_t>(gx) * static_cast<size_t>(Gy) +
                      static_cast<size_t>(gy)) *
@@ -97,10 +97,10 @@ gather_vloc_padded(MPI_Comm comm,
     // Y-halos (all X including X-halos, interior Z)
     for (int gx = 0; gx < Gx; ++gx) {
         for (int gy = 0; gy < Gy; ++gy) {
-            if (gy >= HALO && gy < Ny + HALO)
+            if (gy >= halo && gy < Ny + halo)
                 continue;
-            int src_gy = wrap_idx(gy - HALO, Ny) + HALO;
-            for (int gz = HALO; gz < Nz + HALO; ++gz) {
+            int src_gy = wrap_idx(gy - halo, Ny) + halo;
+            for (int gz = halo; gz < Nz + halo; ++gz) {
                 size_t dst =
                     (static_cast<size_t>(gx) * static_cast<size_t>(Gy) +
                      static_cast<size_t>(gy)) *
@@ -120,9 +120,9 @@ gather_vloc_padded(MPI_Comm comm,
     for (int gx = 0; gx < Gx; ++gx) {
         for (int gy = 0; gy < Gy; ++gy) {
             for (int gz = 0; gz < Gz; ++gz) {
-                if (gz >= HALO && gz < Nz + HALO)
+                if (gz >= halo && gz < Nz + halo)
                     continue;
-                int src_gz = wrap_idx(gz - HALO, Nz) + HALO;
+                int src_gz = wrap_idx(gz - halo, Nz) + halo;
                 size_t dst =
                     (static_cast<size_t>(gx) * static_cast<size_t>(Gy) +
                      static_cast<size_t>(gy)) *

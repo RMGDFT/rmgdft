@@ -13,12 +13,11 @@
 #include <complex>
 #include <vector>
 
-template <typename WaveT>
+template <typename WaveT, int HALO>
 HIP_GLOBAL void downcast_field_to_fp32_kernel(
     const WaveT *HIP_RESTRICT src,
     typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT dst, int Nx, int Ny,
     int Nz, int Gx, int Gy, int Gz) {
-    constexpr int HALO = 4;
     int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
              static_cast<int>(threadIdx.x);
     int iy = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
@@ -145,7 +144,7 @@ HIP_GLOBAL void rmm_step_axpy_per_band_kernel(
     psi_out[idx] = base_psi[idx] + lambdas[b] * rmmres_wave[idx];
 }
 
-template <typename WaveT>
+template <typename WaveT, int HALO=4>
 void run_single_defect_correction_gpu(
     WaveT *d_psi_band, const WaveT *d_vnl_band,
     const typename PrecisionTraits<WaveT>::RealT *d_vloc_wave,
@@ -182,12 +181,12 @@ void run_single_defect_correction_gpu(
     WaveT *d_saved_psi = d_hist_psi.at(static_cast<size_t>(slot));
 
     // 1. Save input wavefunction saved_psi into RMM-DIIS history slot
-    copy_interior_field_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
+    copy_interior_field_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
         d_psi_band, d_saved_psi, Nx, Ny, Nz, Gx, Gy, Gz);
 
     // 2. Fine-grid Chebyshev smoother (RMGDFT mg_smoother.cpp, order = 3)
     int smooth_order = (mg.pre_smooth_deg() > 0) ? mg.pre_smooth_deg() : 3;
-    launch_rmg_mgsmoother_gpu<WaveT>(
+    launch_rmg_mgsmoother_gpu<WaveT, HALO>(
         d_psi_band, d_vnl_band, d_vloc_wave, d_eig_wave, d_eig_32, h_eig_wave,
         h_eig_32, d_r_wave, d_p_wave, d_r_32, d_norm_partials, d_inv_norms,
         fine_taps, mg.fine_lambda_min(), mg.fine_lambda_max(), smooth_order,
@@ -199,7 +198,7 @@ void run_single_defect_correction_gpu(
     bool has_mg = (mg.num_levels() > 1);
     double mg_weight = 0.25;
     if (has_mg) {
-        launch_fill_periodic_halo<WaveT, 4>(d_psi_band, my_states, Nx, Ny, Nz,
+        launch_fill_periodic_halo<WaveT, HALO>(d_psi_band, my_states, Nx, Ny, Nz,
                                             Gx, Gy, Gz, periodic, stream);
         launch_eval_full_residual_wave<WaveT>(
             d_psi_band, d_vnl_band, d_vloc_wave, d_eig_wave, d_r_wave, d_r_32,
@@ -207,15 +206,15 @@ void run_single_defect_correction_gpu(
 
         mg.coarse_helmholtz_correction(d_e_32, d_r_32, periodic, stream);
 
-        downcast_field_to_fp32_kernel<WaveT><<<blocks, threads, 0, stream>>>(
+        downcast_field_to_fp32_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
             d_psi_band, d_r_32, Nx, Ny, Nz, Gx, Gy, Gz);
 #if 1
-auto ov_gram = compute_batched_gram_m3<LowT, 4>(
+auto ov_gram = compute_batched_gram_m3<LowT, HALO>(
     d_r_32, d_e_32, d_e_32,
     reinterpret_cast<Complex<double>*>(d_dot_partials),
     my_states, Nx, Ny, Nz, Gx, Gy, Gz, DOT_BLOCKS, stream);
 #else
-        auto ov_gram = compute_batched_gram_m3<LowT, 4>(
+        auto ov_gram = compute_batched_gram_m3<LowT, HALO>(
             d_r_32, d_e_32, d_e_32, d_dot_partials, my_states, Nx, Ny, Nz, Gx,
             Gy, Gz, DOT_BLOCKS, stream);
 #endif
@@ -230,7 +229,7 @@ auto ov_gram = compute_batched_gram_m3<LowT, 4>(
                                  sizeof(std::complex<double>),
                              gpuMemcpyHostToDevice, stream);
 
-        project_correction_orthogonal_kernel<WaveT, 4>
+        project_correction_orthogonal_kernel<WaveT, HALO>
             <<<blocks, threads, 0, stream>>>(d_psi_band, d_e_32, d_dot_partials,
                                              vel, Nx, Ny, Nz, Gx, Gy, Gz);
     }
@@ -238,13 +237,13 @@ auto ov_gram = compute_batched_gram_m3<LowT, 4>(
     // 4. Construct total preconditioned residual rmmres = (saved_psi -
     // smoothed_psi) - mg_weight * mg_corr
     LowT *d_rmmres_slot_32 = d_hist_r.at(static_cast<size_t>(slot));
-    build_rmmres_signed_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
+    build_rmmres_signed_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
         d_saved_psi, d_psi_band, d_e_32, has_mg, mg_weight, d_p_wave,
         d_rmmres_slot_32, Nx, Ny, Nz, Gx, Gy, Gz);
     // 5. RMM-DIIS combination + line-minimized lambda step (matches RmmDiis.cpp
     // compute_lambda)
     if (diis_hist_len >= 2) {
-        auto grams = compute_diis_gram_matrix<LowT, 4>(
+        auto grams = compute_diis_gram_matrix<LowT, HALO>(
             d_hist_r, diis_hist_len, reinterpret_cast<Complex<double>*>(d_dot_partials), my_states, Nx, Ny, Nz, Gx,
             Gy, Gz, DOT_BLOCKS, stream);
         std::vector<LowT> h_coeffs(
@@ -278,7 +277,7 @@ for (int b = 0; b < my_states; ++b) {
         if (diis_hist_len >= 2) {
             // d_r_32 = r_init = eig * u0 - H * u0 (using d_saved_psi,
             // d_vnl_band, and d_r_wave scratch)
-            launch_fill_periodic_halo<WaveT, 4>(d_saved_psi, my_states, Nx, Ny,
+            launch_fill_periodic_halo<WaveT, HALO>(d_saved_psi, my_states, Nx, Ny,
                                                 Nz, Gx, Gy, Gz, periodic,
                                                 stream);
             launch_eval_full_residual_wave<WaveT>(
@@ -291,12 +290,12 @@ for (int b = 0; b < my_states; ++b) {
                                 static_cast<size_t>(Gy) *
                                 static_cast<size_t>(Gz) * sizeof(WaveT);
             (void)gpuMemsetAsync(d_r_wave, 0, band_bytes, stream);
-            launch_fill_periodic_halo<WaveT, 4>(d_p_wave, my_states, Nx, Ny, Nz,
+            launch_fill_periodic_halo<WaveT, HALO>(d_p_wave, my_states, Nx, Ny, Nz,
                                                 Gx, Gy, Gz, periodic, stream);
             launch_eval_full_residual_wave<WaveT>(
                 d_p_wave, d_r_wave, d_vloc_wave, d_eig_wave, d_r_wave, d_e_32,
                 my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream);
-            auto lam_gram = compute_batched_gram_m3<LowT, 4>(
+            auto lam_gram = compute_batched_gram_m3<LowT, HALO>(
                 d_e_32, d_r_32, d_e_32, reinterpret_cast<Complex<double>*>(d_dot_partials), my_states, Nx, Ny, Nz,
                 Gx, Gy, Gz, DOT_BLOCKS, stream);
             for (int b = 0; b < my_states; ++b) {
@@ -313,7 +312,7 @@ for (int b = 0; b < my_states; ++b) {
         }
         // Compute optimal DIIS linear combination d_r_wave = sum_m c_m *
         // saved_psi_m
-        combine_diis_history_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
+        combine_diis_history_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
             d_hist_psi_ptrs, d_diis_coeffs, d_r_wave, diis_hist_len, Nx, Ny, Nz,
             Gx, Gy, Gz);
         // Reuse d_inv_norms (already allocated to safe_states * sizeof(RealT))
@@ -322,15 +321,15 @@ for (int b = 0; b < my_states; ++b) {
                              static_cast<size_t>(my_states) * sizeof(RealT),
                              gpuMemcpyHostToDevice, stream);
 // This is the extrapolation
-        rmm_step_axpy_per_band_kernel<WaveT, 4><<<blocks, threads, 0, stream>>>(
+        rmm_step_axpy_per_band_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
             d_r_wave, d_p_wave, d_psi_band, d_inv_norms, Nx, Ny, Nz, Gx, Gy,
             Gz);
     } else if (has_mg) {
-        launch_apply_fp32_correction<WaveT, 4>(
+        launch_apply_fp32_correction<WaveT, HALO>(
             d_psi_band, d_e_32, my_states, Nx, Ny, Nz, Gx, Gy, Gz, stream,
             static_cast<float>(mg_weight * fg_step));
     }
-    launch_renormalize_wavefunctions<WaveT, 4>(
+    launch_renormalize_wavefunctions<WaveT, HALO>(
         d_psi_band, d_norm_partials, d_inv_norms, vel, my_states, Nx, Ny, Nz,
         Gx, Gy, Gz, DOT_BLOCKS, stream);
 }

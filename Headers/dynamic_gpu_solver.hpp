@@ -8,6 +8,10 @@
 #include "rayleigh_diis_helpers.hpp"
 #include "ProlongGpuBatch.h"
 #include "RmgTimer.h"
+#include "const.h"
+#include "typedefs.h"
+#include "State.h"
+#include "rmg_control.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +22,7 @@
 #include <memory>
 #include <mpi.h>
 #include <vector>
+#include <type_traits> 
 
 template <typename Canonical64T> struct DualPrecisionTypes;
 
@@ -74,7 +79,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         MPI_Comm_size(comm_, &n_ranks_);
         MPI_Comm_rank(comm_, &rank_);
 
-        Halo3D halo{4, 4, 4};
+        fd_halo_ = std::max(4, ct.kohn_sham_fd_order / 2);
+        Halo3D halo{fd_halo_, fd_halo_, fd_halo_};
 #if GPU_AWARE_MPI
         bool use_gpu_aware_mpi = true;
 #else
@@ -316,18 +322,28 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                 {reinterpret_cast<WaveT *>(bstate.raw_hist_psi.at(0)),
                  reinterpret_cast<WaveT *>(bstate.raw_hist_psi.at(1)),
                  reinterpret_cast<WaveT *>(bstate.raw_hist_psi.at(2))}};
-            run_single_defect_correction_gpu<WaveT>(
-                d_psi, d_vnl, reinterpret_cast<const RealT *>(raw_vloc_wave_),
-                d_eig_wave, d_eig_32_, h_eig_wave, h_eig_32,
-                reinterpret_cast<WaveT *>(raw_r_wave_),
-                reinterpret_cast<WaveT *>(raw_p_wave_), d_r_32_, d_e_32_,
-                hist_psi_typed, bstate.d_hist_r,
-                reinterpret_cast<WaveT *const *>(bstate.raw_hist_psi_ptrs),
-                bstate.d_hist_r_ptrs, d_diis_coeffs_, d_dot_partials_,
-                d_norm_partials_, reinterpret_cast<RealT *>(raw_inv_norms_),
-                *mg_, fine_taps_, bstate.hist_len, my_max_states_, Nx_, Ny_,
-                Nz_, Gx_, Gy_, Gz_, vel_, periodic_, eig_mix_fraction,
-                eig_max_step, fg_step, stream);
+            auto launch_dc = [&](auto halo_tag) {
+                constexpr int H = decltype(halo_tag)::value;
+                run_single_defect_correction_gpu<WaveT, H>(
+                    d_psi, d_vnl, reinterpret_cast<const RealT *>(raw_vloc_wave_),
+                    d_eig_wave, d_eig_32_, h_eig_wave, h_eig_32,
+                    reinterpret_cast<WaveT *>(raw_r_wave_),
+                    reinterpret_cast<WaveT *>(raw_p_wave_), d_r_32_, d_e_32_,
+                    hist_psi_typed, bstate.d_hist_r,
+                    reinterpret_cast<WaveT *const *>(bstate.raw_hist_psi_ptrs),
+                    bstate.d_hist_r_ptrs, d_diis_coeffs_, d_dot_partials_,
+                    d_norm_partials_, reinterpret_cast<RealT *>(raw_inv_norms_),
+                    *mg_, fine_taps_, bstate.hist_len, my_max_states_, Nx_, Ny_,
+                    Nz_, Gx_, Gy_, Gz_, vel_, periodic_, eig_mix_fraction,
+                    eig_max_step, fg_step, stream);
+            };
+            if (fd_halo_ == 4) {
+                launch_dc(std::integral_constant<int, 4>{});
+            } else if (fd_halo_ == 5) {
+                launch_dc(std::integral_constant<int, 5>{});
+            } else {
+                launch_dc(std::integral_constant<int, 6>{});
+            }
         }
         RT1 = new RmgTimer("3-MgridSubspace: inv transpose");
         if constexpr (std::is_same_v<WaveT, Wave32T>) {
@@ -360,6 +376,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
     int max_block_states() const { return max_block_states_; }
 
     int my_max_states() const { return my_max_states_; }
+
+    int fd_halo() const { return fd_halo_; }
 
     template <typename WaveT>
     void accumulate_kpoint_density(
@@ -417,7 +435,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             prolong->accumulate_kpoint(
                 d_up, d_dn, d_local_occ, my_max_states_,
                 kweight, dv_fine, renormalize, is_complex, prec,
-                rmg::GridHalo3D{4, 4, 4}, stream);
+                rmg::GridHalo3D{fd_halo_, fd_halo_, fd_halo_}, stream);
         }
     }
 
@@ -448,10 +466,10 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         transposer_64_->forward(h_tags.data(), d_psi);
         (void)gpuDeviceSynchronize();
         size_t interior_sample =
-            (static_cast<size_t>(4) * static_cast<size_t>(Gy_) +
-             static_cast<size_t>(4)) *
+            (static_cast<size_t>(fd_halo_) * static_cast<size_t>(Gy_) +
+             static_cast<size_t>(fd_halo_)) *
                 static_cast<size_t>(Gz_) +
-            static_cast<size_t>(4);
+            static_cast<size_t>(fd_halo_);
         for (int b = 0; b < my_max_states_; ++b) {
             Wave64T sample{};
             (void)gpuMemcpy(&sample,
@@ -516,6 +534,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
     int my_max_states_ = 0;
     int Nx_ = 0, Ny_ = 0, Nz_ = 0;
     int Gx_ = 0, Gy_ = 0, Gz_ = 0;
+    int fd_halo_ = 4;
     double vel_ = 1.0;
     bool periodic_ = true;
     std::vector<int> my_state_indices_;

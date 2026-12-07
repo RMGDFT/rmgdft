@@ -4,6 +4,7 @@
 #include "custom_stencils.hpp"
 #include "multigrid_transfer.hpp"
 #include "periodic_halo.hpp"
+#include <type_traits>
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -43,6 +44,11 @@ template <typename LowT> class MultigridPreconditioner {
         assert(static_cast<int>(coarse_taps_2nd_per_level.size()) >=
                num_levels_ - 1);
 
+        fine_halo_ = 4;
+        for (const auto &tap : fine_taps_8th) {
+            fine_halo_ = std::max({fine_halo_, std::abs(tap.dx), std::abs(tap.dy), std::abs(tap.dz)});
+        }
+
         levels_.resize(static_cast<size_t>(num_levels_));
         d_e_.resize(static_cast<size_t>(num_levels_), nullptr);
         d_rhs_.resize(static_cast<size_t>(num_levels_), nullptr);
@@ -52,7 +58,7 @@ template <typename LowT> class MultigridPreconditioner {
 
         for (int l = 0; l < num_levels_; ++l) {
             size_t ul = static_cast<size_t>(l);
-            int h = (l == 0) ? 4 : 1;
+            int h = (l == 0) ? fine_halo_ : 1;
 
             MultigridLevelConfig cfg{};
             cfg.Nx = cur_nx;
@@ -145,7 +151,10 @@ template <typename LowT> class MultigridPreconditioner {
         assert(static_cast<int>(coarse_taps_2nd_per_level.size()) >=
                num_levels_ - 1);
 
-        fine_stencil_ = make_custom_stencil<WeightT, 4, 104>(fine_taps_8th);
+        if (fine_halo_ == 4)      fine_stencil_ = make_custom_stencil<WeightT, 4, 168>(fine_taps_8th);
+        else if (fine_halo_ == 5) fine_stencil_ = make_custom_stencil<WeightT, 5, 168>(fine_taps_8th);
+        else                      fine_stencil_ = make_custom_stencil<WeightT, 6, 168>(fine_taps_8th);
+
 
         constexpr int N_SAMPLE = 16;
         constexpr double TWO_PI_OVER_N =
@@ -256,13 +265,19 @@ template <typename LowT> class MultigridPreconditioner {
         {
             const auto &fine = levels_.at(0);
             const auto &crse = levels_.at(1);
-            launch_fill_periodic_halo<LowT, 4>(
-                const_cast<LowT *>(d_r0), my_band_states_, fine.Nx, fine.Ny,
-                fine.Nz, fine.Gx, fine.Gy, fine.Gz, periodic, stream);
-            launch_restrict_3d<LowT, 4, 1>(
-                d_r0, d_rhs_.at(1), my_band_states_, fine.Nx, fine.Ny, fine.Nz,
-                fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
-                crse.Gy, crse.Gz, periodic, stream);
+            auto restrict_fine = [&](auto h_tag) {
+                constexpr int H = decltype(h_tag)::value;
+                launch_fill_periodic_halo<LowT, H>(
+                    const_cast<LowT *>(d_r0), my_band_states_, fine.Nx, fine.Ny,
+                    fine.Nz, fine.Gx, fine.Gy, fine.Gz, periodic, stream);
+                launch_restrict_3d<LowT, H, 1>(
+                    d_r0, d_rhs_.at(1), my_band_states_, fine.Nx, fine.Ny, fine.Nz,
+                    fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
+                    crse.Gy, crse.Gz, periodic, stream);
+            };
+            if (fine_halo_ == 4)      restrict_fine(std::integral_constant<int, 4>{});
+            else if (fine_halo_ == 5) restrict_fine(std::integral_constant<int, 5>{});
+            else                      restrict_fine(std::integral_constant<int, 6>{});
         }
 
         // 2. Downward sweep across coarse levels 1 .. num_levels_ - 2
@@ -349,10 +364,16 @@ template <typename LowT> class MultigridPreconditioner {
                             static_cast<size_t>(fine.Gy) *
                             static_cast<size_t>(fine.Gz);
             (void)gpuMemsetAsync(d_e0, 0, elems0 * sizeof(LowT), stream);
-            launch_prolongate_add_3d<LowT, 4, 1>(
-                d_e_.at(1), d_e0, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
-                fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
-                crse.Gy, crse.Gz, periodic, stream);
+            auto prolong_fine = [&](auto h_tag) {
+                constexpr int H = decltype(h_tag)::value;
+                launch_prolongate_add_3d<LowT, H, 1>(
+                    d_e_.at(1), d_e0, my_band_states_, fine.Nx, fine.Ny, fine.Nz,
+                    fine.Gx, fine.Gy, fine.Gz, crse.Nx, crse.Ny, crse.Nz, crse.Gx,
+                    crse.Gy, crse.Gz, periodic, stream);
+            };
+            if (fine_halo_ == 4)      prolong_fine(std::integral_constant<int, 4>{});
+            else if (fine_halo_ == 5) prolong_fine(std::integral_constant<int, 5>{});
+            else                      prolong_fine(std::integral_constant<int, 6>{});
         }
     }
     int num_levels() const { return num_levels_; }
@@ -379,6 +400,7 @@ template <typename LowT> class MultigridPreconditioner {
                                              1.0f, 0.0f, lvl.Nx, lvl.Ny, lvl.Nz,
                                              lvl.Gx, lvl.Gy, lvl.Gz);
     }
+    int fine_halo_ = 4;
     int my_band_states_ = 0;
     int num_levels_ = 1;
     int coarsest_solve_deg_ = 6;
