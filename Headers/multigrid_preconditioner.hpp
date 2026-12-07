@@ -382,11 +382,14 @@ template <typename LowT> class MultigridPreconditioner {
             const auto &clvl = levels_.at(ulast);
             const auto &st_last = coarse_stencils_.at(ulast - 1);
             //printf("LAMBDA  %f  %f\n", clvl.lambda_min, clvl.lambda_max);
+            // this seems to produce better results than a fixed value
+            int deg = std::min(clvl.Gx, std::min(clvl.Gy, clvl.Gz)) / 2;
+            deg = std::max(deg, 6);
             chebyshev_smooth_batched<LowT, 1, 26>(
                 d_e_.at(ulast), d_cheb_d_, d_cheb_Au_, d_rhs_.at(ulast),
                 d_zero_vloc_, d_zero_eig_, my_band_states_, clvl.Nx, clvl.Ny,
                 clvl.Nz, clvl.Gx, clvl.Gy, clvl.Gz, st_last, clvl.lambda_min,
-                clvl.lambda_max, clvl.pre_smooth_deg, true, periodic, stream);
+                clvl.lambda_max, deg, true, periodic, stream);
         }
         // 4. Upward V-cycle sweep across coarse levels num_levels_ - 2 .. 1:
         //    prolongate coarse error correction d_e_[l+1] -> d_e_[l] and apply
