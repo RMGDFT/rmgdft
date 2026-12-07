@@ -249,11 +249,17 @@ template <typename LowT> class MultigridPreconditioner {
         if (my_band_states_ <= 0 || degree <= 0)
             return;
         const auto &fine = levels_.at(0);
-        chebyshev_smooth_batched<LowT, 4, 104>(
-            d_e0, d_cheb_d_, d_cheb_Au_, d_r0, d_vloc_0, d_eigvals_fp32,
-            my_band_states_, fine.Nx, fine.Ny, fine.Nz, fine.Gx, fine.Gy,
-            fine.Gz, fine_stencil_, fine.lambda_min, fine.lambda_max, degree,
-            zero_initial_guess, periodic, stream);
+        auto run_smooth = [&](auto h_tag) {
+            constexpr int H = decltype(h_tag)::value;
+            chebyshev_smooth_batched<LowT, H, 168>(
+                d_e0, d_cheb_d_, d_cheb_Au_, d_r0, d_vloc_0, d_eigvals_fp32,
+                my_band_states_, fine.Nx, fine.Ny, fine.Nz, fine.Gx, fine.Gy,
+                fine.Gz, fine_stencil_, fine.lambda_min, fine.lambda_max, degree,
+                zero_initial_guess, periodic, stream);
+        };
+        if (fine_halo_ == 4)      run_smooth(std::integral_constant<int, 4>{});
+        else if (fine_halo_ == 5) run_smooth(std::integral_constant<int, 5>{});
+        else                      run_smooth(std::integral_constant<int, 6>{});
     }
 
     void coarse_helmholtz_correction(LowT *d_e0, const LowT *d_r0,
