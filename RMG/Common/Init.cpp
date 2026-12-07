@@ -714,7 +714,10 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
                 GetVtotPsi (&vxc_psi[is*P0_BASIS], &vxc[is*FP0_BASIS], Rmg_G->default_FG_RATIO);
         }
 
-        /*Now we can do subspace diagonalization */
+        /* Now we can do subspace diagonalization but make sure everything is synced first */
+        rmg::sync_device();
+        MPI_Barrier(MPI_COMM_WORLD);
+        rmg::sync_device();
         for (int kpt =0; kpt < ct.num_kpts_pe; kpt++)
         {
 
