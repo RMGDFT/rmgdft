@@ -470,6 +470,7 @@ rmg::tddft<OrbitalType, MatrixType>::tddft(spinobj<double> &vxc_in,
         }
         for(int kpt = 0; kpt < ct.num_kpts_pe; kpt++) {
             VecPHmatrix(Kptr[kpt], ct.efield_tddft_crds, desca, ct.tddft_start_state, numst);
+            CurrentNlpp(Kptr[kpt], desca, ct.tddft_start_state, numst);
 
             if(pre_steps == 0 && !ct.tddft_laser_pulse)
             {
@@ -480,7 +481,6 @@ rmg::tddft<OrbitalType, MatrixType>::tddft(spinobj<double> &vxc_in,
                 memcpy(Kptr[kpt]->Hmatrix_0_cpu, Kptr[kpt]->Hmatrix_m1_cpu, matrix_size);
             }
 
-            CurrentNlpp(Kptr[kpt], desca, ct.tddft_start_state, numst);
 
             if(0)
             {
@@ -762,6 +762,7 @@ void rmg::tddft<OrbitalType, MatrixType>::tddft_md(void)
         }
         for(int kpt = 0; kpt < ct.num_kpts_pe; kpt++) {
             VecPHmatrix(Kptr[kpt], ct.efield_tddft_crds, desca, ct.tddft_start_state, numst);
+            CurrentNlpp(Kptr[kpt], desca, ct.tddft_start_state, numst);
             if(ct.tddft_laser_pulse)
             {
                 std::fill(Kptr[kpt]->VecMatrix_cpu.begin(), Kptr[kpt]->VecMatrix_cpu.end(), 0.0);
@@ -769,7 +770,6 @@ void rmg::tddft<OrbitalType, MatrixType>::tddft_md(void)
                 daxpy ( &n2_C ,  &ct.efield_tddft_crds[1], (double *)Kptr[kpt]->Pymatrix_cpu, &ione , (double *)Kptr[kpt]->VecMatrix_cpu.data(),  &ione) ;
                 daxpy ( &n2_C ,  &ct.efield_tddft_crds[2], (double *)Kptr[kpt]->Pzmatrix_cpu, &ione , (double *)Kptr[kpt]->VecMatrix_cpu.data(),  &ione) ;
             }
-            CurrentNlpp(Kptr[kpt], desca, ct.tddft_start_state, numst);
         }
         if(ct.verbose) {
             rmg::printlog("\n done VecP matrix ");
