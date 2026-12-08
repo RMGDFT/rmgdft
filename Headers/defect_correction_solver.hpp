@@ -354,6 +354,7 @@ void run_single_defect_correction_gpu(
                 nspin);
             // Zero d_r_wave to act as zero V_nl for H_loc * rmmres, then
             // evaluate r_pr0 into d_e_32
+#if 0
             size_t band_bytes = static_cast<size_t>(total_spin_grids) *
                                 static_cast<size_t>(Gx) *
                                 static_cast<size_t>(Gy) *
@@ -365,6 +366,26 @@ void run_single_defect_correction_gpu(
             launch_eval_full_residual_wave<WaveT>(
                 d_p_wave, d_r_wave, d_vloc_wave, d_eig_wave, d_r_wave, d_e_32,
                 my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream, nspin);
+#else
+// This block includes the V_nl
+            const WaveT *d_vnl_for_rpr0 = d_r_wave;
+            if (nspin == 2) {
+                d_vnl_for_rpr0 = d_vnl_band;
+            } else {
+                size_t band_bytes = static_cast<size_t>(total_spin_grids) *
+                                    static_cast<size_t>(Gx) *
+                                    static_cast<size_t>(Gy) *
+                                    static_cast<size_t>(Gz) * sizeof(WaveT);
+                (void)gpuMemsetAsync(d_r_wave, 0, band_bytes, stream);
+            }
+            launch_fill_periodic_halo<WaveT, HALO>(d_p_wave, total_spin_grids,
+                                                   Nx, Ny, Nz, Gx, Gy, Gz,
+                                                   periodic, stream);
+            launch_eval_full_residual_wave<WaveT>(
+                d_p_wave, d_vnl_for_rpr0, d_vloc_wave, d_eig_wave, d_r_wave,
+                d_e_32, my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream,
+                nspin);
+#endif
             auto lam_gram = compute_batched_gram_m3<LowT, HALO>(
                 d_e_32, d_r_32, d_e_32,
                 reinterpret_cast<Complex<double>*>(d_dot_partials), my_states,
