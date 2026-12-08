@@ -92,18 +92,20 @@ __device__ __forceinline__ void accumulate_noncoll_density(
     double ur = u.x, ui = u.y, dr = d.x, di = d.y;
     r00 += w * (ur * ur + ui * ui);
     r11 += w * (dr * dr + di * di);
-    r01_re += w * (ur * dr + ui * di);
-    r01_im += w * (ui * dr - ur * di);
+    r01_re += 2.0 * w * (ur * dr + ui * di);
+    r01_im += 2.0 * w * (ui * dr - ur * di);
 }
+
 __device__ __forceinline__ void accumulate_noncoll_density(
     GpuDoubleComplex u, GpuDoubleComplex d, double w,
     double &r00, double &r11, double &r01_re, double &r01_im) {
     double ur = u.x, ui = u.y, dr = d.x, di = d.y;
     r00 += w * (ur * ur + ui * ui);
     r11 += w * (dr * dr + di * di);
-    r01_re += w * (ur * dr + ui * di);
-    r01_im += w * (ui * dr - ur * di);
+    r01_re += 2.0 * w * (ur * dr + ui * di);
+    r01_im += 2.0 * w * (ui * dr - ur * di);
 }
+
 __device__ __forceinline__ void accumulate_noncoll_density(
     float, float, double, double &, double &, double &, double &) {}
 __device__ __forceinline__ void accumulate_noncoll_density(

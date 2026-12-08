@@ -275,6 +275,21 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
 
     // Sum partial fine-grid densities across k-point/spin pool communicators.
     MPI_Allreduce(MPI_IN_PLACE, rho, FP0_BASIS * factor, MPI_DOUBLE, MPI_SUM, pct.kpsub_comm);
+
+    // Convert [r00, m_x, m_y, r11] into RMGDFT's [n_tot, m_x, m_y, m_z] format
+    // matching `GetNewRhoPre` in `GetNewRho.cpp`:
+    //   rho[0] = |psi_up|^2 + |psi_dn|^2
+    //   rho[3] = |psi_up|^2 - |psi_dn|^2
+    if (noncoll) {
+        double *rho_00 = rho;
+        double *rho_11 = rho + 3 * static_cast<size_t>(FP0_BASIS);
+        for (int idx = 0; idx < FP0_BASIS; ++idx) {
+            double r00 = rho_00[idx];
+            double r11 = rho_11[idx];
+            rho_00[idx] = r00 + r11;
+            rho_11[idx] = r00 - r11;
+        }
+    }
 }
 
 #endif
