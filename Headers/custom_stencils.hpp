@@ -233,6 +233,81 @@ eval_stateless_stencil_3d(const FieldT *HIP_RESTRICT field_state, int gx,
 // ============================================================================
 
 // ============================================================================
+// apply_shifted_hamiltonian_noncoll_kernel
+// ============================================================================
+// Applies the shifted noncollinear local Kohn-Sham operator across interior
+// voxels of all `my_states` 2-component spinors in reduced precision
+// (`FieldT = std::complex<float>`):
+//
+//   (A u)_up = T_k u_up + (V_uu - eigvals[b]) * u_up + V_ud * u_dn
+//   (A u)_dn = T_k u_dn + conj(V_ud) * u_up + (V_dd - eigvals[b]) * u_dn
+//
+// Memory layouts:
+//   - u, Au : [my_states, 2, Gx, Gy, Gz] (spin 0 = up, spin 1 = dn)
+//   - vloc  : [4, Gx, Gy, Gz] -> [V_uu, Re(V_ud), Im(V_ud), V_dd]
+//   - eigvals: [my_states] (shared eigenvalue per 2-component spinor state)
+// ============================================================================
+template <typename FieldT, int HaloRadius, int MaxOffTaps>
+HIP_GLOBAL void apply_shifted_hamiltonian_noncoll_kernel(
+    const FieldT *HIP_RESTRICT u, FieldT *HIP_RESTRICT Au,
+    const float *HIP_RESTRICT vloc, const float *HIP_RESTRICT eigvals, int Nx,
+    int Ny, int Nz, int Gx, int Gy, int Gz,
+    CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
+        stencil) {
+    using WeightT = typename PrecisionTraits<FieldT>::WeightT;
+
+    int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
+             static_cast<int>(threadIdx.x);
+    int iy = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
+             static_cast<int>(threadIdx.y);
+    int ix = static_cast<int>(blockIdx.z) % Nx;
+    int b = static_cast<int>(blockIdx.z) / Nx;
+
+    if (iz >= Nz || iy >= Ny)
+        return;
+
+    int gx = ix + HaloRadius;
+    int gy = iy + HaloRadius;
+    int gz = iz + HaloRadius;
+
+    size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
+    size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
+
+    size_t grid_idx = (static_cast<size_t>(gx) * static_cast<size_t>(Gy) +
+                       static_cast<size_t>(gy)) *
+                          static_cast<size_t>(Gz) +
+                      static_cast<size_t>(gz);
+
+    const FieldT *u_up_state = u + static_cast<size_t>(2 * b + 0) * state_stride;
+    const FieldT *u_dn_state = u + static_cast<size_t>(2 * b + 1) * state_stride;
+
+    size_t idx_up = static_cast<size_t>(2 * b + 0) * state_stride + grid_idx;
+    size_t idx_dn = static_cast<size_t>(2 * b + 1) * state_stride + grid_idx;
+
+    // 1. Diagonal kinetic stencil T_k applied independently to up and down
+    FieldT tu_up = eval_stateless_stencil_3d<FieldT, WeightT, MaxOffTaps>(
+        u_up_state, gx, gy, gz, Gy, Gz, stencil);
+    FieldT tu_dn = eval_stateless_stencil_3d<FieldT, WeightT, MaxOffTaps>(
+        u_dn_state, gx, gy, gz, Gy, Gz, stencil);
+
+    // 2. Load 2x2 Hermitian local potential components at grid_idx
+    float v_uu = vloc[0 * state_stride + grid_idx];
+    float v_ud_re = vloc[1 * state_stride + grid_idx];
+    float v_ud_im = vloc[2 * state_stride + grid_idx];
+    float v_dd = vloc[3 * state_stride + grid_idx];
+
+    float eig = eigvals[b];
+    FieldT u_up = u[idx_up];
+    FieldT u_dn = u[idx_dn];
+
+    // 3. Apply (V_loc - eig * I) * [u_up; u_dn]
+    FieldT v_ud(v_ud_re, v_ud_im);
+    FieldT v_du(v_ud_re, -v_ud_im);
+
+    Au[idx_up] = tu_up + u_up * (v_uu - eig) + stencil_mul_add_complex(v_ud, u_dn);
+    Au[idx_dn] = tu_dn + stencil_mul_add_complex(v_du, u_up) + u_dn * (v_dd - eig);
+}
+// ============================================================================
 // apply_shifted_hamiltonian_kernel
 // ============================================================================
 // Applies the shifted local Kohn-Sham / Helmholtz operator across interior
@@ -282,25 +357,39 @@ HIP_GLOBAL void apply_shifted_hamiltonian_kernel(
     Au[idx] = tu + u[idx] * shift;
 }
 
-// Host launcher for `apply_shifted_hamiltonian_kernel`: refreshes periodic
-// ghost halos on `d_u` (when `periodic == true`) before applying the stencil.
+// Host launcher for `apply_shifted_hamiltonian_kernel` (collinear `nspin == 1`
+// and noncollinear `nspin == 2`). Uses `if constexpr` so real instantiations
+// (`float` / `double`) never instantiate the complex 2x2 spinor kernel.
 template <typename FieldT, int HaloRadius, int MaxOffTaps>
 inline void launch_shifted_hamiltonian(
     FieldT *d_u, FieldT *d_Au, const float *d_vloc, const float *d_eigvals,
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
     const CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
         &stencil,
-    bool periodic = true, gpuStream_t stream = nullptr) {
+    bool periodic = true, gpuStream_t stream = nullptr, int nspin = 1) {
     if (my_band_states <= 0)
         return;
 
+    const int total_spin_grids = my_band_states * nspin;
     launch_fill_periodic_halo<FieldT, HaloRadius>(
-        d_u, my_band_states, Nx, Ny, Nz, Gx, Gy, Gz, periodic, stream);
+        d_u, total_spin_grids, Nx, Ny, Nz, Gx, Gy, Gz, periodic, stream);
 
     dim3 threads(64, 4, 1);
     dim3 blocks(static_cast<unsigned int>((Nz + 63) / 64),
                 static_cast<unsigned int>((Ny + 3) / 4),
                 static_cast<unsigned int>(my_band_states * Nx));
+
+    if constexpr (std::is_same_v<FieldT, std::complex<float>> ||
+                  std::is_same_v<FieldT, std::complex<double>>) {
+        if (nspin == 2) {
+            apply_shifted_hamiltonian_noncoll_kernel<FieldT, HaloRadius,
+                                                     MaxOffTaps>
+                <<<blocks, threads, 0, stream>>>(d_u, d_Au, d_vloc, d_eigvals,
+                                                 Nx, Ny, Nz, Gx, Gy, Gz,
+                                                 stencil);
+            return;
+        }
+    }
 
     apply_shifted_hamiltonian_kernel<FieldT, HaloRadius, MaxOffTaps>
         <<<blocks, threads, 0, stream>>>(d_u, d_Au, d_vloc, d_eigvals, Nx, Ny,
@@ -390,5 +479,137 @@ inline void launch_fine_residual_and_downcast(
     if (halo_r == 4)      launch_hr(std::integral_constant<int, 4>{});
     else if (halo_r == 5) launch_hr(std::integral_constant<int, 5>{});
     else                  launch_hr(std::integral_constant<int, 6>{});
+}
+
+// ============================================================================
+// fine_residual_and_downcast_noncoll_kernel
+// ============================================================================
+// Evaluates the full noncollinear Kohn-Sham residual in canonical precision
+// (`WaveT = std::complex<double>` or `std::complex<float>`) on the finest grid
+// (assumes periodic/Dirichlet halos on both spin components of `psi` are
+// already populated):
+//
+//   (H psi)_up = T_k psi_up + V_uu * psi_up + V_ud * psi_dn + vnl_up
+//   (H psi)_dn = T_k psi_dn + conj(V_ud) * psi_up + V_dd * psi_dn + vnl_dn
+//   res_{up,dn} = eigvals[b] * psi_{up,dn} - (H psi)_{up,dn}
+//
+// Optionally writes canonical residuals to `r_wave` and/or downcasts to
+// reduced precision `r_32` (`std::complex<float>`) in a single memory pass.
+// ============================================================================
+template <typename WaveT, int HaloRadius>
+HIP_GLOBAL void fine_residual_and_downcast_noncoll_kernel(
+    const WaveT *HIP_RESTRICT psi, const WaveT *HIP_RESTRICT vnl,
+    const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT vloc,
+    const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT eigvals,
+    typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
+    WaveT *HIP_RESTRICT r_wave, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
+    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168> stencil) {
+    using RealT = typename PrecisionTraits<WaveT>::RealT;
+    using WeightT = typename PrecisionTraits<WaveT>::WeightT;
+
+    int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
+             static_cast<int>(threadIdx.x);
+    int iy = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
+             static_cast<int>(threadIdx.y);
+    int ix = static_cast<int>(blockIdx.z) % Nx;
+    int b = static_cast<int>(blockIdx.z) / Nx;
+
+    if (iz >= Nz || iy >= Ny)
+        return;
+
+    int gx = ix + HaloRadius;
+    int gy = iy + HaloRadius;
+    int gz = iz + HaloRadius;
+
+    size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
+    size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
+
+    size_t grid_idx = (static_cast<size_t>(gx) * static_cast<size_t>(Gy) +
+                       static_cast<size_t>(gy)) *
+                          static_cast<size_t>(Gz) +
+                      static_cast<size_t>(gz);
+
+    const WaveT *psi_up_state = psi + static_cast<size_t>(2 * b + 0) * state_stride;
+    const WaveT *psi_dn_state = psi + static_cast<size_t>(2 * b + 1) * state_stride;
+
+    size_t idx_up = static_cast<size_t>(2 * b + 0) * state_stride + grid_idx;
+    size_t idx_dn = static_cast<size_t>(2 * b + 1) * state_stride + grid_idx;
+
+    // 1. Kinetic stencil T_k on spin-up and spin-down components
+    WaveT tpsi_up = eval_stateless_stencil_3d<WaveT, WeightT, 168>(
+        psi_up_state, gx, gy, gz, Gy, Gz, stencil);
+    WaveT tpsi_dn = eval_stateless_stencil_3d<WaveT, WeightT, 168>(
+        psi_dn_state, gx, gy, gz, Gy, Gz, stencil);
+
+    // 2. Load 2x2 Hermitian local potential [V_uu, Re(V_ud), Im(V_ud), V_dd]
+    RealT v_uu = vloc[0 * state_stride + grid_idx];
+    RealT v_ud_re = vloc[1 * state_stride + grid_idx];
+    RealT v_ud_im = vloc[2 * state_stride + grid_idx];
+    RealT v_dd = vloc[3 * state_stride + grid_idx];
+
+    WaveT v_ud(v_ud_re, v_ud_im);
+    WaveT v_du(v_ud_re, -v_ud_im);
+
+    WaveT p_up = psi[idx_up];
+    WaveT p_dn = psi[idx_dn];
+    RealT eig_val = eigvals[b];
+
+    // 3. Full Hamiltonian action H * psi (kinetic + 2x2 local + nonlocal SOC)
+    WaveT hpsi_up = tpsi_up + p_up * v_uu + stencil_mul_add_complex(v_ud, p_dn) + vnl[idx_up];
+    WaveT hpsi_dn = tpsi_dn + stencil_mul_add_complex(v_du, p_up) + p_dn * v_dd + vnl[idx_dn];
+
+    WaveT res_up = p_up * eig_val - hpsi_up;
+    WaveT res_dn = p_dn * eig_val - hpsi_dn;
+
+    if (r_wave != nullptr) {
+        r_wave[idx_up] = res_up;
+        r_wave[idx_dn] = res_dn;
+    }
+    if (r_32 != nullptr) {
+        r_32[idx_up] = PrecisionTraits<WaveT>::to_low(res_up);
+        r_32[idx_dn] = PrecisionTraits<WaveT>::to_low(res_dn);
+    }
+}
+
+// Host launcher for `fine_residual_and_downcast_noncoll_kernel`: infers the
+// active ghost halo radius `(Gx - Nx) / 2` (4, 5, or 6) and dispatches the
+// matching compiled `CustomStencil` instantiation across `my_band_states`
+// 2-component spinors.
+template <typename WaveT>
+inline void launch_fine_residual_and_downcast_noncoll(
+    const WaveT *d_psi, const WaveT *d_vnl,
+    const typename PrecisionTraits<WaveT>::RealT *d_vloc_wave,
+    const typename PrecisionTraits<WaveT>::RealT *d_eig_wave,
+    typename PrecisionTraits<WaveT>::LowT *d_r_32, int my_band_states, int Nx,
+    int Ny, int Nz, int Gx, int Gy, int Gz,
+    const std::vector<StencilTap<std::complex<double>>> &fine_taps,
+    gpuStream_t stream = nullptr, WaveT *d_r_wave = nullptr) {
+    if (my_band_states <= 0)
+        return;
+    if constexpr (std::is_same_v<WaveT, std::complex<float>> ||
+                  std::is_same_v<WaveT, std::complex<double>>) {
+        using WeightT = typename PrecisionTraits<WaveT>::WeightT;
+        const int halo_r = (Gx - Nx) / 2;
+        dim3 threads(64, 4, 1);
+        dim3 blocks(static_cast<unsigned int>((Nz + 63) / 64),
+                    static_cast<unsigned int>((Ny + 3) / 4),
+                    static_cast<unsigned int>(my_band_states * Nx));
+        auto launch_hr = [&](auto h_tag) {
+            constexpr int H = decltype(h_tag)::value;
+            auto stencil = make_custom_stencil<WeightT, H, 168>(fine_taps);
+            fine_residual_and_downcast_noncoll_kernel<WaveT, H>
+                <<<blocks, threads, 0, stream>>>(d_psi, d_vnl, d_vloc_wave,
+                                                 d_eig_wave, d_r_32, d_r_wave,
+                                                 Nx, Ny, Nz, Gx, Gy, Gz,
+                                                 stencil);
+        };
+        if (halo_r == 4)      launch_hr(std::integral_constant<int, 4>{});
+        else if (halo_r == 5) launch_hr(std::integral_constant<int, 5>{});
+        else                  launch_hr(std::integral_constant<int, 6>{});
+    } else {
+        (void)d_psi; (void)d_vnl; (void)d_vloc_wave; (void)d_eig_wave;
+        (void)d_r_32; (void)Nx; (void)Ny; (void)Nz; (void)Gx; (void)Gy;
+        (void)Gz; (void)fine_taps; (void)stream; (void)d_r_wave;
+    }
 }
 

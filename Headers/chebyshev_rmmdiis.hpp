@@ -250,13 +250,15 @@ HIP_GLOBAL void
 batched_gram_m3_kernel(const LowT *HIP_RESTRICT r0, const LowT *HIP_RESTRICT r1,
                        const LowT *HIP_RESTRICT r2,
                        Complex<double> *HIP_RESTRICT block_partials,
-                       int Nx, int Ny, int Nz, int Gx, int Gy, int Gz) {
+                       int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
+                       int nspin = 1) {
     int b = static_cast<int>(blockIdx.y);
     int tid = static_cast<int>(threadIdx.x);
 
     size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
     size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
-    size_t state_offset = static_cast<size_t>(b) * state_stride;
+    // Each band `b` owns `nspin` contiguous grids (1 for collinear, 2 for noncollinear)
+    size_t state_offset = static_cast<size_t>(b) * static_cast<size_t>(nspin) * state_stride;
 
     const LowT *p0 = r0 + state_offset;
     const LowT *p1 = r1 + state_offset;
@@ -265,29 +267,30 @@ batched_gram_m3_kernel(const LowT *HIP_RESTRICT r0, const LowT *HIP_RESTRICT r1,
     double g00 = 0.0, g11 = 0.0, g22 = 0.0;
     Complex<double> g01{0.0, 0.0}, g02{0.0, 0.0}, g12{0.0, 0.0};
 
-    int total_inner = Nx * Ny * Nz;
+    int inner_vol = Nx * Ny * Nz;
+    int total_inner = nspin * inner_vol;
     for (int idx =
              static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) + tid;
          idx < total_inner;
          idx += static_cast<int>(gridDim.x) * static_cast<int>(blockDim.x)) {
-        int iz = idx % Nz;
-        int tmp = idx / Nz;
+        int spin = idx / inner_vol;
+        int rem  = idx % inner_vol;
+
+        int iz = rem % Nz;
+        int tmp = rem / Nz;
         int iy = tmp % Ny;
         int ix = tmp / Ny;
 
         size_t g_idx =
+            static_cast<size_t>(spin) * state_stride +
             (static_cast<size_t>(ix + HaloRadius) * static_cast<size_t>(Gy) +
              static_cast<size_t>(iy + HaloRadius)) *
                 static_cast<size_t>(Gz) +
             static_cast<size_t>(iz + HaloRadius);
 
-//        Complex<double> v0 = to_complex64(p0[g_idx]);
-//        Complex<double> v1 = to_complex64(p1[g_idx]);
-//        Complex<double> v2 = to_complex64(p2[g_idx]);
-
-Complex<double> v0 = to_dev_complex64(p0[g_idx]);
-Complex<double> v1 = to_dev_complex64(p1[g_idx]);
-Complex<double> v2 = to_dev_complex64(p2[g_idx]);
+        Complex<double> v0 = to_dev_complex64(p0[g_idx]);
+        Complex<double> v1 = to_dev_complex64(p1[g_idx]);
+        Complex<double> v2 = to_dev_complex64(p2[g_idx]);
 
         g00 += v0.real() * v0.real() + v0.imag() * v0.imag();
         g11 += v1.real() * v1.real() + v1.imag() * v1.imag();
@@ -295,13 +298,13 @@ Complex<double> v2 = to_dev_complex64(p2[g_idx]);
 
         g01 +=
             Complex<double>(v0.real() * v1.real() + v0.imag() * v1.imag(),
-                                 v0.real() * v1.imag() - v0.imag() * v1.real());
+                            v0.real() * v1.imag() - v0.imag() * v1.real());
         g02 +=
             Complex<double>(v0.real() * v2.real() + v0.imag() * v2.imag(),
-                                 v0.real() * v2.imag() - v0.imag() * v2.real());
+                            v0.real() * v2.imag() - v0.imag() * v2.real());
         g12 +=
             Complex<double>(v1.real() * v2.real() + v1.imag() * v2.imag(),
-                                 v1.real() * v2.imag() - v1.imag() * v2.real());
+                            v1.real() * v2.imag() - v1.imag() * v2.real());
     }
 
     __shared__ double s_re[6 * DOT_BLOCK_SIZE];
@@ -321,7 +324,6 @@ Complex<double> v2 = to_dev_complex64(p2[g_idx]);
     s_im[5 * DOT_BLOCK_SIZE + tid] = g12.imag();
     __syncthreads();
 
-    // Shared-memory tree reduction across DOT_BLOCK_SIZE threads.
     for (int s = DOT_BLOCK_SIZE / 2; s > 0; s >>= 1) {
         if (tid < s) {
             for (int k = 0; k < 6; ++k) {
@@ -342,7 +344,7 @@ Complex<double> v2 = to_dev_complex64(p2[g_idx]);
         for (int k = 0; k < 6; ++k) {
             block_partials[out_base + static_cast<size_t>(k)] =
                 Complex<double>(s_re[k * DOT_BLOCK_SIZE],
-                                     s_im[k * DOT_BLOCK_SIZE]);
+                                s_im[k * DOT_BLOCK_SIZE]);
         }
     }
 }
@@ -360,7 +362,7 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
                         Complex<double> *d_dot_partials,
                         int my_band_states, int Nx, int Ny, int Nz, int Gx,
                         int Gy, int Gz, int num_blocks = 256,
-                        gpuStream_t stream = nullptr) {
+                        gpuStream_t stream = nullptr, int nspin=1) {
     std::vector<std::array<Complex<double>, 9>> result(
         static_cast<size_t>(std::max(0, my_band_states)));
     if (my_band_states <= 0)
@@ -369,7 +371,7 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
     dim3 blocks(static_cast<unsigned int>(num_blocks),
                 static_cast<unsigned int>(my_band_states), 1);
     batched_gram_m3_kernel<LowT, HaloRadius><<<blocks, threads, 0, stream>>>(
-        d_r0, d_r1, d_r2, d_dot_partials, Nx, Ny, Nz, Gx, Gy, Gz);
+        d_r0, d_r1, d_r2, d_dot_partials, Nx, Ny, Nz, Gx, Gy, Gz, nspin);
     size_t total_partials = static_cast<size_t>(my_band_states) *
                             static_cast<size_t>(num_blocks) * 6;
     std::vector<Complex<double>> h_partials(total_partials);
@@ -601,31 +603,36 @@ inline void launch_apply_fp32_correction(
 // ============================================================================
 // batched_norm_sq_kernel
 // ============================================================================
-// Computes the squared L2 norm sum_{interior} |psi[b, r]|^2 in FP64 precision
-// across all interior grid points for each state `b`, writing per-block
-// partial sums into `block_partials`.
+// Computes the squared L2 norm sum_{spin, interior} |psi[b, spin, r]|^2 in
+// FP64 precision across all interior grid points (and both spinor components
+// when `nspin == 2`) for each state `b`.
 // ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_norm_sq_kernel(const WaveT *HIP_RESTRICT psi,
                                        double *HIP_RESTRICT block_partials,
                                        int Nx, int Ny, int Nz, int Gx, int Gy,
-                                       int Gz) {
+                                       int Gz, int nspin = 1) {
     int b = static_cast<int>(blockIdx.y);
     int tid = static_cast<int>(threadIdx.x);
     size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
     size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
-    const WaveT *pb = psi + static_cast<size_t>(b) * state_stride;
+    const WaveT *pb =
+        psi + static_cast<size_t>(b) * static_cast<size_t>(nspin) * state_stride;
     double local_sum = 0.0;
-    int total_inner = Nx * Ny * Nz;
+    int inner_vol = Nx * Ny * Nz;
+    int total_inner = nspin * inner_vol;
     for (int idx =
              static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) + tid;
          idx < total_inner;
          idx += static_cast<int>(gridDim.x) * static_cast<int>(blockDim.x)) {
-        int iz = idx % Nz;
-        int tmp = idx / Nz;
+        int spin = idx / inner_vol;
+        int rem = idx % inner_vol;
+        int iz = rem % Nz;
+        int tmp = rem / Nz;
         int iy = tmp % Ny;
         int ix = tmp / Ny;
         size_t g_idx =
+            static_cast<size_t>(spin) * state_stride +
             (static_cast<size_t>(ix + HaloRadius) * static_cast<size_t>(Gy) +
              static_cast<size_t>(iy + HaloRadius)) *
                 static_cast<size_t>(Gz) +
@@ -652,25 +659,28 @@ HIP_GLOBAL void batched_norm_sq_kernel(const WaveT *HIP_RESTRICT psi,
 // ============================================================================
 // batched_scale_wavefunction_kernel
 // ============================================================================
-// Scales interior voxels of each state `b` by `inv_norms[b]`.
+// Scales interior voxels of each state `b` (and all `nspin` spinor
+// components of state `b`) by `inv_norms[b]`.
+// Expects `blockIdx.z` launched over `my_band_states * nspin * Nx`.
 // ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_scale_wavefunction_kernel(
     WaveT *HIP_RESTRICT psi,
     const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT inv_norms,
-    int Nx, int Ny, int Nz, int Gx, int Gy, int Gz) {
+    int Nx, int Ny, int Nz, int Gx, int Gy, int Gz, int nspin = 1) {
     int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
              static_cast<int>(threadIdx.x);
     int iy = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
              static_cast<int>(threadIdx.y);
     int ix = static_cast<int>(blockIdx.z) % Nx;
-    int b = static_cast<int>(blockIdx.z) / Nx;
+    int sb = static_cast<int>(blockIdx.z) / Nx; // sb = b * nspin + spin
+    int b = sb / nspin;
     if (iz >= Nz || iy >= Ny)
         return;
     size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
     size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
     size_t idx =
-        static_cast<size_t>(b) * state_stride +
+        static_cast<size_t>(sb) * state_stride +
         (static_cast<size_t>(ix + HaloRadius) * static_cast<size_t>(Gy) +
          static_cast<size_t>(iy + HaloRadius)) *
             static_cast<size_t>(Gz) +
@@ -682,16 +692,14 @@ HIP_GLOBAL void batched_scale_wavefunction_kernel(
 // launch_renormalize_wavefunctions
 // ============================================================================
 // Normalizes each state `b` in `d_psi` to unit volume integral:
-//     <psi_b | psi_b> * vel = 1
-// by reducing squared norms on GPU, computing `1 / sqrt(sum * vel)` on host,
-// uploading `d_inv_norms`, and scaling all interior grid points in place.
+//     sum_{spin} <psi_{b,spin} | psi_{b,spin}> * vel = 1
 // ============================================================================
 template <typename WaveT, int HaloRadius>
 inline void launch_renormalize_wavefunctions(
     WaveT *d_psi, double *d_norm_partials,
     typename PrecisionTraits<WaveT>::RealT *d_inv_norms, double vel,
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    int num_blocks = 256, gpuStream_t stream = nullptr) {
+    int num_blocks = 256, gpuStream_t stream = nullptr, int nspin = 1) {
     if (my_band_states <= 0)
         return;
     using RealT = typename PrecisionTraits<WaveT>::RealT;
@@ -700,7 +708,7 @@ inline void launch_renormalize_wavefunctions(
                     static_cast<unsigned int>(my_band_states), 1);
     batched_norm_sq_kernel<WaveT, HaloRadius>
         <<<red_blocks, red_threads, 0, stream>>>(d_psi, d_norm_partials, Nx, Ny,
-                                                 Nz, Gx, Gy, Gz);
+                                                 Nz, Gx, Gy, Gz, nspin);
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
     std::vector<double> h_partials(total_partials);
@@ -728,9 +736,9 @@ inline void launch_renormalize_wavefunctions(
     dim3 scale_threads(64, 4, 1);
     dim3 scale_blocks(static_cast<unsigned int>((Nz + 63) / 64),
                       static_cast<unsigned int>((Ny + 3) / 4),
-                      static_cast<unsigned int>(my_band_states * Nx));
+                      static_cast<unsigned int>(my_band_states * nspin * Nx));
     batched_scale_wavefunction_kernel<WaveT, HaloRadius>
         <<<scale_blocks, scale_threads, 0, stream>>>(d_psi, d_inv_norms, Nx, Ny,
-                                                     Nz, Gx, Gy, Gz);
+                                                     Nz, Gx, Gy, Gz, nspin);
 }
 

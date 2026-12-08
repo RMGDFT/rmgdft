@@ -366,7 +366,8 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
                       desired_mpi_batch,
                       pre_smooth_deg,
                       post_smooth_deg,
-                      coarsest_solve_deg);
+                      coarsest_solve_deg,
+                      ct.noncoll);
     }
     this->mg_bridge->update_stencil_taps(fine_taps_8th, coarse_taps_2nd);
 
@@ -383,23 +384,69 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
     std::vector<double> deig(20);
     std::fill(deig.begin(), deig.end(), 0.0);
 
-    if(use_32)
+    const int halo_r = std::max(4, ct.kohn_sham_fd_order) / 2;
+    if (!ct.noncoll)
     {
-         std::vector< float > h_vloc_padded;
-         wfobj<float> vtot_psi_32;
-         for(int i=0;i < vtot_psi_32.pbasis;i++) vtot_psi_32[i] = (float)vtot_psi[i];
-         gather_vloc_padded(pct.grid_comm, vtot_psi_32.data(), my_box, NX, NY, NZ,
-                            h_vloc_padded, /*periodic=*/true,
-                            std::max(4, ct.kohn_sham_fd_order)/2);
-         this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
+        if (use_32)
+        {
+            std::vector< float > h_vloc_padded;
+            wfobj<float> vtot_psi_32;
+            for (int i = 0; i < vtot_psi_32.pbasis; i++) vtot_psi_32[i] = static_cast<float>(vtot_psi[i]);
+            gather_vloc_padded(pct.grid_comm, vtot_psi_32.data(), my_box, NX, NY, NZ,
+                               h_vloc_padded, /*periodic=*/true, halo_r);
+            this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
+        }
+        else
+        {
+            std::vector< double > h_vloc_padded;
+            gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ,
+                               h_vloc_padded, /*periodic=*/true, halo_r);
+            this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
+        }
     }
     else
     {
-         std::vector< double > h_vloc_padded;
-         gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ,
-                            h_vloc_padded, /*periodic=*/true,
-                            std::max(4, ct.kohn_sham_fd_order)/2);
-         this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
+        // Noncollinear 2x2 Hermitian potential components:
+        //   comp 0: V_uu = vtot_psi + vxc_z
+        //   comp 1: Re(V_ud) = vxc_x
+        //   comp 2: Im(V_ud) = vxc_y
+        //   comp 3: V_dd = vtot_psi - vxc_z
+        const double *vxc_x = &vxc_psi[1 * pbasis];
+        const double *vxc_y = &vxc_psi[2 * pbasis];
+        const double *vxc_z = &vxc_psi[3 * pbasis];
+
+        std::vector< double > v_uu(pbasis);
+        std::vector< double > v_dd(pbasis);
+        for (int i = 0; i < pbasis; ++i) {
+            v_uu[i] = vtot_psi[i] + vxc_z[i];
+            v_dd[i] = vtot_psi[i] - vxc_z[i];
+        }
+        const double *comps[4] = { v_uu.data(), vxc_x, vxc_y, v_dd.data() };
+
+        if (use_32)
+        {
+            std::vector< float > h_vloc_padded;
+            std::vector< float > comp_32(pbasis);
+            for (int c = 0; c < 4; ++c) {
+                for (int i = 0; i < pbasis; ++i) comp_32[i] = static_cast<float>(comps[c][i]);
+                std::vector< float > comp_padded;
+                gather_vloc_padded(pct.grid_comm, comp_32.data(), my_box, NX, NY, NZ,
+                                   comp_padded, /*periodic=*/true, halo_r);
+                h_vloc_padded.insert(h_vloc_padded.end(), comp_padded.begin(), comp_padded.end());
+            }
+            this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
+        }
+        else
+        {
+            std::vector< double > h_vloc_padded;
+            for (int c = 0; c < 4; ++c) {
+                std::vector< double > comp_padded;
+                gather_vloc_padded(pct.grid_comm, comps[c], my_box, NX, NY, NZ,
+                                   comp_padded, /*periodic=*/true, halo_r);
+                h_vloc_padded.insert(h_vloc_padded.end(), comp_padded.begin(), comp_padded.end());
+            }
+            this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
+        }
     }
 
     for(int vcycle = 0;vcycle < ct.eig_parm.mucycles;vcycle++)

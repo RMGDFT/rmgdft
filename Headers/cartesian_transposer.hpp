@@ -142,6 +142,57 @@ HIP_GLOBAL void transpose_3d_cartesian_halo_kernel(
 }
 
 // ============================================================================
+// gather_3d_cartesian_pair_kernel
+// ============================================================================
+// Dual-array 3D Cartesian gather kernel (mirror of scatter_3d_cartesian_pair_kernel):
+// packs interior voxels from two ghost-padded GPU buffers (`src_a`, `src_b`)
+// into peer-interleaved blocks [field_a_peer_block | field_b_peer_block] in
+// `dst_pair` for a single reverse `MPI_Alltoallv`.
+// ============================================================================
+template <typename T>
+HIP_GLOBAL void gather_3d_cartesian_pair_kernel(
+    const T *HIP_RESTRICT src_a, const T *HIP_RESTRICT src_b,
+    T *HIP_RESTRICT dst_pair, const SubBox3D *HIP_RESTRICT boxes,
+    const size_t *HIP_RESTRICT elem_offsets, int n_peers, int b_local, int Gx,
+    int Gy, int Gz, int hx, int hy, int hz) {
+    int p = static_cast<int>(blockIdx.y);
+    int b = static_cast<int>(blockIdx.z);
+    if (p >= n_peers || b >= b_local)
+        return;
+
+    SubBox3D box = *(boxes + p);
+    size_t p_count = static_cast<size_t>(box.nx) * static_cast<size_t>(box.ny) *
+                     static_cast<size_t>(box.nz);
+    size_t idx =
+        static_cast<size_t>(blockIdx.x) * static_cast<size_t>(blockDim.x) +
+        static_cast<size_t>(threadIdx.x);
+    if (idx >= p_count)
+        return;
+
+    int z_loc = static_cast<int>(idx % static_cast<size_t>(box.nz));
+    size_t tmp = idx / static_cast<size_t>(box.nz);
+    int y_loc = static_cast<int>(tmp % static_cast<size_t>(box.ny));
+    int x_loc = static_cast<int>(tmp / static_cast<size_t>(box.ny));
+
+    size_t gx = static_cast<size_t>(box.x0 + x_loc + hx);
+    size_t gy = static_cast<size_t>(box.y0 + y_loc + hy);
+    size_t gz = static_cast<size_t>(box.z0 + z_loc + hz);
+
+    size_t cart_idx = ((static_cast<size_t>(b) * static_cast<size_t>(Gx) + gx) *
+                           static_cast<size_t>(Gy) +
+                       gy) *
+                          static_cast<size_t>(Gz) +
+                      gz;
+
+    size_t peer_base = (*(elem_offsets + p)) * static_cast<size_t>(2 * b_local);
+    size_t slice_off = static_cast<size_t>(b) * p_count + idx;
+    size_t half_peer = static_cast<size_t>(b_local) * p_count;
+
+    *(dst_pair + peer_base + slice_off) = *(src_a + cart_idx);
+    *(dst_pair + peer_base + half_peer + slice_off) = *(src_b + cart_idx);
+}
+
+// ============================================================================
 // scatter_3d_cartesian_pair_kernel
 // ============================================================================
 // Dual-array 3D Cartesian scatter kernel: unpacks peer-interleaved paired
@@ -746,6 +797,58 @@ template <typename T> class CartesianWavefunctionTransposer {
     int Gx() const { return Gx_; }
     int Gy() const { return Gy_; }
     int Gz() const { return Gz_; }
+
+    // ============================================================================
+    // inverse_pair (Same-Precision T -> T)
+    // ============================================================================
+    void inverse_pair(const T *d_gpu_band_a, const T *d_gpu_band_b,
+                      T *h_pinned_a, T *h_pinned_b) {
+        if (!gpu_aware_mpi_) {
+            inverse_pair_host_staged(d_gpu_band_a, d_gpu_band_b, h_pinned_a,
+                                     h_pinned_b);
+            return;
+        }
+        assert(pair_enabled_);
+        size_t domain_batch_elems =
+            static_cast<size_t>(batch_states_) * my_g_local_;
+        if (n_uniform_batches_ > 0) {
+            launch_3d_gather_pair(d_gpu_band_a, d_gpu_band_b,
+                                  d_band_stage_.at(0), b_local_,
+                                  work_stream_.at(0));
+        }
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            size_t nxt = static_cast<size_t>((step + 1) % 2);
+            (void)gpuStreamSynchronize(work_stream_.at(cur));
+            if (step + 1 < n_uniform_batches_) {
+                (void)gpuStreamSynchronize(copy_stream_.at(nxt));
+                size_t nxt_off =
+                    static_cast<size_t>((step + 1) * b_local_) * gpu_allocated_grid_;
+                launch_3d_gather_pair(d_gpu_band_a + nxt_off,
+                                      d_gpu_band_b + nxt_off,
+                                      d_band_stage_.at(nxt), b_local_,
+                                      work_stream_.at(nxt));
+            }
+            MPI_Alltoallv(d_band_stage_.at(cur), u2_recvcounts_.data(),
+                          u2_rdispls_.data(), get_mpi_type<T>(),
+                          d_domain_stage_.at(cur), u2_sendcounts_.data(),
+                          u2_sdispls_.data(), get_mpi_type<T>(), comm_);
+            if (domain_batch_elems > 0) {
+                size_t dst_off =
+                    static_cast<size_t>(step) * domain_batch_elems;
+                unstage_pair_d2h(d_domain_stage_.at(cur), h_pinned_a + dst_off,
+                                 h_pinned_b + dst_off, b_local_,
+                                 copy_stream_.at(cur));
+            }
+        }
+        (void)gpuDeviceSynchronize();
+        if (rem_states_ > 0) {
+            inverse_pair_remainder(d_gpu_band_a, d_gpu_band_b, h_pinned_a,
+                                   h_pinned_b);
+            (void)gpuDeviceSynchronize();
+        }
+    }
+
   private:
     // ============================================================================
     // Host-Staged Mixed-Precision Fallbacks (`gpu_aware_mpi_ == false`)
@@ -1062,6 +1165,166 @@ template <typename T> class CartesianWavefunctionTransposer {
             src_pair, dst_a, dst_b, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
             Gx_, Gy_, Gz_, halo_.hx, halo_.hy, halo_.hz);
     }
+
+  private:
+    void unstage_pair_d2h(const T *d_pair_src, T *h_a, T *h_b,
+                          int states_per_peer, gpuStream_t stream) {
+        size_t peer_bytes =
+            static_cast<size_t>(states_per_peer) * my_g_local_ * sizeof(T);
+        if (peer_bytes == 0)
+            return;
+        size_t src_pitch = 2 * peer_bytes;
+        size_t height = static_cast<size_t>(n_ranks_);
+        (void)gpuMemcpy2DAsync(h_a, peer_bytes, d_pair_src, src_pitch,
+                               peer_bytes, height, gpuMemcpyDeviceToHost,
+                               stream);
+        (void)gpuMemcpy2DAsync(
+            h_b, peer_bytes,
+            reinterpret_cast<const char *>(d_pair_src) + peer_bytes, src_pitch,
+            peer_bytes, height, gpuMemcpyDeviceToHost, stream);
+    }
+
+    void launch_3d_gather_pair(const T *src_a, const T *src_b, T *dst_pair,
+                               int b_loc, gpuStream_t stream) {
+        if (b_loc <= 0 || max_g_local_ == 0)
+            return;
+        dim3 threads(256);
+        unsigned int grid_x = static_cast<unsigned int>(
+            (max_g_local_ + threads.x - 1) / threads.x);
+        dim3 blocks(grid_x, static_cast<unsigned int>(n_ranks_),
+                    static_cast<unsigned int>(b_loc));
+        gather_3d_cartesian_pair_kernel<T><<<blocks, threads, 0, stream>>>(
+            src_a, src_b, dst_pair, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
+            Gx_, Gy_, Gz_, halo_.hx, halo_.hy, halo_.hz);
+    }
+
+    void inverse_pair_remainder(const T *d_gpu_band_a, const T *d_gpu_band_b,
+                                T *h_pinned_a, T *h_pinned_b) {
+        size_t offset_elems =
+            static_cast<size_t>(n_uniform_batches_ * batch_states_) *
+            my_g_local_;
+        size_t band_offset =
+            static_cast<size_t>(n_uniform_batches_ * b_local_) *
+            gpu_allocated_grid_;
+        if (my_rem_local_ > 0) {
+            launch_3d_gather_pair(
+                d_gpu_band_a + band_offset, d_gpu_band_b + band_offset,
+                d_band_stage_.at(0), my_rem_local_, work_stream_.at(0));
+            (void)gpuStreamSynchronize(work_stream_.at(0));
+        }
+        MPI_Alltoallv(d_band_stage_.at(0), r2_recvcounts_.data(),
+                      r2_rdispls_.data(), get_mpi_type<T>(),
+                      d_domain_stage_.at(0), r2_sendcounts_.data(),
+                      r2_sdispls_.data(), get_mpi_type<T>(), comm_);
+        for (size_t p = 0; p < static_cast<size_t>(n_ranks_); ++p) {
+            size_t h_off = offset_elems + static_cast<size_t>(r_sdispls_.at(p));
+            size_t d_off = static_cast<size_t>(r2_sdispls_.at(p));
+            size_t cnt = static_cast<size_t>(r_sendcounts_.at(p));
+            if (cnt > 0) {
+                (void)gpuMemcpyAsync(h_pinned_a + h_off,
+                                     d_domain_stage_.at(0) + d_off,
+                                     cnt * sizeof(T), gpuMemcpyDeviceToHost,
+                                     copy_stream_.at(0));
+                (void)gpuMemcpyAsync(h_pinned_b + h_off,
+                                     d_domain_stage_.at(0) + d_off + cnt,
+                                     cnt * sizeof(T), gpuMemcpyDeviceToHost,
+                                     copy_stream_.at(0));
+            }
+        }
+    }
+
+    void inverse_pair_host_staged(const T *d_gpu_band_a, const T *d_gpu_band_b,
+                                  T *h_pinned_a, T *h_pinned_b) {
+        assert(pair_enabled_);
+        size_t domain_batch_elems =
+            static_cast<size_t>(batch_states_) * my_g_local_;
+        size_t band_pair_elems =
+            2 * static_cast<size_t>(b_local_) * interior_grid_;
+
+        if (n_uniform_batches_ > 0) {
+            launch_3d_gather_pair(d_gpu_band_a, d_gpu_band_b,
+                                  d_band_stage_.at(0), b_local_,
+                                  work_stream_.at(0));
+        }
+        for (int step = 0; step < n_uniform_batches_; ++step) {
+            size_t cur = static_cast<size_t>(step % 2);
+            size_t nxt = static_cast<size_t>((step + 1) % 2);
+
+            (void)gpuStreamSynchronize(work_stream_.at(cur));
+            if (band_pair_elems > 0) {
+                (void)gpuMemcpyAsync(h_band_stage_.at(cur), d_band_stage_.at(cur),
+                                     band_pair_elems * sizeof(T),
+                                     gpuMemcpyDeviceToHost, copy_stream_.at(cur));
+            }
+            if (step + 1 < n_uniform_batches_) {
+                size_t nxt_off =
+                    static_cast<size_t>((step + 1) * b_local_) * gpu_allocated_grid_;
+                launch_3d_gather_pair(d_gpu_band_a + nxt_off,
+                                      d_gpu_band_b + nxt_off,
+                                      d_band_stage_.at(nxt), b_local_,
+                                      work_stream_.at(nxt));
+            }
+
+            (void)gpuStreamSynchronize(copy_stream_.at(cur));
+            MPI_Alltoallv(h_band_stage_.at(cur), u2_recvcounts_.data(),
+                          u2_rdispls_.data(), get_mpi_type<T>(),
+                          h_domain_stage_.at(cur), u2_sendcounts_.data(),
+                          u2_sdispls_.data(), get_mpi_type<T>(), comm_);
+
+            size_t off = static_cast<size_t>(step) * domain_batch_elems;
+            size_t peer_elems = static_cast<size_t>(b_local_) * my_g_local_;
+            for (size_t p = 0; p < static_cast<size_t>(n_ranks_); ++p) {
+                std::memcpy(h_pinned_a + off + p * peer_elems,
+                            h_domain_stage_.at(cur) + (2 * p) * peer_elems,
+                            peer_elems * sizeof(T));
+                std::memcpy(h_pinned_b + off + p * peer_elems,
+                            h_domain_stage_.at(cur) + (2 * p + 1) * peer_elems,
+                            peer_elems * sizeof(T));
+            }
+        }
+        (void)gpuDeviceSynchronize();
+
+        if (rem_states_ > 0) {
+            size_t offset_elems =
+                static_cast<size_t>(n_uniform_batches_ * batch_states_) *
+                my_g_local_;
+            size_t band_offset =
+                static_cast<size_t>(n_uniform_batches_ * b_local_) *
+                gpu_allocated_grid_;
+            size_t rem_pair_elems =
+                2 * static_cast<size_t>(my_rem_local_) * interior_grid_;
+
+            if (rem_pair_elems > 0) {
+                launch_3d_gather_pair(d_gpu_band_a + band_offset,
+                                      d_gpu_band_b + band_offset,
+                                      d_band_stage_.at(0), my_rem_local_,
+                                      work_stream_.at(0));
+                (void)gpuStreamSynchronize(work_stream_.at(0));
+                (void)gpuMemcpyAsync(h_band_stage_.at(0), d_band_stage_.at(0),
+                                     rem_pair_elems * sizeof(T),
+                                     gpuMemcpyDeviceToHost, copy_stream_.at(0));
+                (void)gpuStreamSynchronize(copy_stream_.at(0));
+            }
+            MPI_Alltoallv(h_band_stage_.at(0), r2_recvcounts_.data(),
+                          r2_rdispls_.data(), get_mpi_type<T>(),
+                          h_domain_stage_.at(0), r2_sendcounts_.data(),
+                          r2_sdispls_.data(), get_mpi_type<T>(), comm_);
+
+            for (size_t p = 0; p < static_cast<size_t>(n_ranks_); ++p) {
+                size_t h_off = offset_elems + static_cast<size_t>(r_sdispls_.at(p));
+                size_t d_off = static_cast<size_t>(r2_sdispls_.at(p));
+                size_t cnt = static_cast<size_t>(r_sendcounts_.at(p));
+                if (cnt > 0) {
+                    std::memcpy(h_pinned_a + h_off,
+                                h_domain_stage_.at(0) + d_off, cnt * sizeof(T));
+                    std::memcpy(h_pinned_b + h_off,
+                                h_domain_stage_.at(0) + d_off + cnt,
+                                cnt * sizeof(T));
+                }
+            }
+        }
+    }
+
     // Precomputes send/receive element counts and displacements for single-field
     // (u_*, r_*) and paired-field (u2_*, r2_*) MPI_Alltoallv exchanges across
     // uniform batches and any trailing remainder states.
@@ -1489,4 +1752,5 @@ template <typename T> class CartesianWavefunctionTransposer {
     std::vector<int> r_sendcounts_, r_sdispls_, r_recvcounts_, r_rdispls_;     // Remainder single-field tables
     std::vector<int> r2_sendcounts_, r2_sdispls_, r2_recvcounts_, r2_rdispls_; // Remainder paired-field tables
 };
+
 

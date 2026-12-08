@@ -15,7 +15,8 @@
 // ============================================================================
 // GPU device kernels and host launchers for Rayleigh quotient eigenvalue
 // updates and RMM-DIIS history operations in RMGDFT's GPU RMM-DIIS multigrid
-// eigensolver and preconditioner port (`MgEigState` / `RmmDiis`):
+// eigensolver and preconditioner port (`MgEigState` / `RmmDiis`), supporting
+// both collinear (`nspin = 1`) and noncollinear spinor (`nspin = 2`) states:
 //   1. Exact FP64 inner products (`batched_psi_res_dot_kernel`,
 //      `batched_psi_vnl_dot_kernel`) between canonical wavefunctions (`WaveT`)
 //      and reduced-precision residuals or nonlocal potentials.
@@ -81,37 +82,42 @@ HIP_DEVICE inline OutT rayleigh_cast_from_complex64(const Complex<double> &v) {
 // batched_psi_res_dot_kernel
 // ============================================================================
 // Exact FP64 inner product Re<psi | r> using WaveT psi and FP32 residual r_32
-// across all interior grid points of each state `b`, writing per-block
-// partial sums into `block_partials`.
+// across all `nspin` spinor components and interior grid points of each state
+// `b`, writing per-block partial sums into `block_partials`.
 // ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_psi_res_dot_kernel(
     const WaveT *HIP_RESTRICT psi,
     const typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
     double *HIP_RESTRICT block_partials, int Nx, int Ny, int Nz, int Gx, int Gy,
-    int Gz) {
+    int Gz, int nspin = 1) {
     int b = static_cast<int>(blockIdx.y);
     int tid = static_cast<int>(threadIdx.x);
 
     size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
     size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
+    size_t spinor_stride = static_cast<size_t>(nspin) * state_stride;
 
-    const WaveT *pb = psi + static_cast<size_t>(b) * state_stride;
-    const auto *rb = r_32 + static_cast<size_t>(b) * state_stride;
+    const WaveT *pb = psi + static_cast<size_t>(b) * spinor_stride;
+    const auto *rb = r_32 + static_cast<size_t>(b) * spinor_stride;
 
     double local_dot = 0.0;
-    int total_inner = Nx * Ny * Nz;
+    int inner_vol = Nx * Ny * Nz;
+    int total_inner = nspin * inner_vol;
 
     for (int idx =
              static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) + tid;
          idx < total_inner;
          idx += static_cast<int>(gridDim.x) * static_cast<int>(blockDim.x)) {
-        int iz = idx % Nz;
-        int tmp = idx / Nz;
+        int spin = idx / inner_vol;
+        int rem = idx % inner_vol;
+        int iz = rem % Nz;
+        int tmp = rem / Nz;
         int iy = tmp % Ny;
         int ix = tmp / Ny;
 
         size_t g_idx =
+            static_cast<size_t>(spin) * state_stride +
             (static_cast<size_t>(ix + HaloRadius) * static_cast<size_t>(Gy) +
              static_cast<size_t>(iy + HaloRadius)) *
                 static_cast<size_t>(Gz) +
@@ -143,37 +149,42 @@ HIP_GLOBAL void batched_psi_res_dot_kernel(
 // batched_psi_vnl_dot_kernel
 // ============================================================================
 // Exact FP64 inner product Re<psi | V_nl * psi> to compute local-only shift
-// eig_loc = eig - vel * Re<psi | V_nl * psi> across all interior voxels of
-// each state `b`.
+// eig_loc = eig - vel * Re<psi | V_nl * psi> across all `nspin` components
+// and interior voxels of each state `b`.
 // ============================================================================
 template <typename WaveT, int HaloRadius>
 HIP_GLOBAL void batched_psi_vnl_dot_kernel(const WaveT *HIP_RESTRICT psi,
                                            const WaveT *HIP_RESTRICT vnl,
                                            double *HIP_RESTRICT block_partials,
                                            int Nx, int Ny, int Nz, int Gx,
-                                           int Gy, int Gz) {
+                                           int Gy, int Gz, int nspin = 1) {
     int b = static_cast<int>(blockIdx.y);
     int tid = static_cast<int>(threadIdx.x);
 
     size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
     size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
+    size_t spinor_stride = static_cast<size_t>(nspin) * state_stride;
 
-    const WaveT *pb = psi + static_cast<size_t>(b) * state_stride;
-    const WaveT *vnb = vnl + static_cast<size_t>(b) * state_stride;
+    const WaveT *pb = psi + static_cast<size_t>(b) * spinor_stride;
+    const WaveT *vnb = vnl + static_cast<size_t>(b) * spinor_stride;
 
     double local_dot = 0.0;
-    int total_inner = Nx * Ny * Nz;
+    int inner_vol = Nx * Ny * Nz;
+    int total_inner = nspin * inner_vol;
 
     for (int idx =
              static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) + tid;
          idx < total_inner;
          idx += static_cast<int>(gridDim.x) * static_cast<int>(blockDim.x)) {
-        int iz = idx % Nz;
-        int tmp = idx / Nz;
+        int spin = idx / inner_vol;
+        int rem = idx % inner_vol;
+        int iz = rem % Nz;
+        int tmp = rem / Nz;
         int iy = tmp % Ny;
         int ix = tmp / Ny;
 
         size_t g_idx =
+            static_cast<size_t>(spin) * state_stride +
             (static_cast<size_t>(ix + HaloRadius) * static_cast<size_t>(Gy) +
              static_cast<size_t>(iy + HaloRadius)) *
                 static_cast<size_t>(Gz) +
@@ -214,7 +225,7 @@ inline void launch_compute_local_smoother_shifts(
     const WaveT *d_psi, const WaveT *d_vnl, double *d_dot_partials,
     const std::vector<float> &h_eig_32, float *d_eig_loc_32, double vel,
     int my_band_states, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    int num_blocks = 256, gpuStream_t stream = nullptr) {
+    int num_blocks = 256, gpuStream_t stream = nullptr, int nspin = 1) {
     if (my_band_states <= 0)
         return;
 
@@ -224,7 +235,7 @@ inline void launch_compute_local_smoother_shifts(
 
     batched_psi_vnl_dot_kernel<WaveT, HaloRadius>
         <<<blocks, threads, 0, stream>>>(d_psi, d_vnl, d_dot_partials, Nx, Ny,
-                                         Nz, Gx, Gy, Gz);
+                                         Nz, Gx, Gy, Gz, nspin);
 
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
@@ -273,7 +284,7 @@ inline void launch_exact_rayleigh_update(
     typename PrecisionTraits<WaveT>::RealT *d_eig_wave, float *d_eig_32,
     double beta_mix, double max_step, double vel, int my_band_states, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz, int num_blocks = 256,
-    gpuStream_t stream = nullptr) {
+    gpuStream_t stream = nullptr, int nspin = 1) {
     if (my_band_states <= 0 || beta_mix == 0.0)
         return;
     using RealT = typename PrecisionTraits<WaveT>::RealT;
@@ -284,7 +295,7 @@ inline void launch_exact_rayleigh_update(
 
     batched_psi_res_dot_kernel<WaveT, HaloRadius>
         <<<blocks, threads, 0, stream>>>(d_psi, d_r_32, d_dot_partials, Nx, Ny,
-                                         Nz, Gx, Gy, Gz);
+                                         Nz, Gx, Gy, Gz, nspin);
 
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
@@ -343,13 +354,12 @@ inline void launch_exact_rayleigh_update(
                              gpuMemcpyHostToDevice, stream);
     }
 }
-
 // ============================================================================
 // copy_interior_field_kernel
 // ============================================================================
-// Copies interior grid points `[Nx, Ny, Nz]` of all states `b` from `src` to
-// `dst` within ghost-padded buffers `[Gx, Gy, Gz]`, leaving halo layers
-// untouched. Used to snapshot input trial orbitals into RMM-DIIS history slots.
+// Copies interior grid points `[Nx, Ny, Nz]` of all states (or `my_states *
+// nspin` spinor components) from `src` to `dst` within ghost-padded buffers
+// `[Gx, Gy, Gz]`, leaving halo layers untouched.
 // ============================================================================
 template <typename FieldT, int HaloRadius>
 HIP_GLOBAL void copy_interior_field_kernel(const FieldT *HIP_RESTRICT src,
@@ -379,27 +389,30 @@ HIP_GLOBAL void copy_interior_field_kernel(const FieldT *HIP_RESTRICT src,
 // combine_diis_history_kernel
 // ============================================================================
 // Forms the optimal RMM-DIIS linear combination of stored trial wavefunctions
-// for each state `b` on interior grid points using FP64 accumulation:
-//     dst[b, r] = sum_{m = 0}^{hist_len - 1} coeffs[b, m] * hist_ptrs[m][b, r]
+// for each state `b` (and all `nspin` spinor components) on interior grid
+// points using FP64 accumulation:
+//     dst[b, spin, r] = sum_{m = 0}^{hist_len - 1} coeffs[b, m] * hist_ptrs[m][b, spin, r]
+// Expects `blockIdx.z` launched over `my_band_states * nspin * Nx`.
 // ============================================================================
 template <typename FieldT, int HaloRadius>
 HIP_GLOBAL void combine_diis_history_kernel(
     const FieldT *const *HIP_RESTRICT hist_ptrs,
     const typename PrecisionTraits<FieldT>::LowT *HIP_RESTRICT coeffs,
     FieldT *HIP_RESTRICT dst, int hist_len, int Nx, int Ny, int Nz, int Gx,
-    int Gy, int Gz) {
+    int Gy, int Gz, int nspin = 1) {
     int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
              static_cast<int>(threadIdx.x);
     int iy = static_cast<int>(blockIdx.y) * static_cast<int>(blockDim.y) +
              static_cast<int>(threadIdx.y);
     int ix = static_cast<int>(blockIdx.z) % Nx;
-    int b = static_cast<int>(blockIdx.z) / Nx;
+    int sb = static_cast<int>(blockIdx.z) / Nx; // sb = b * nspin + spin
+    int b = sb / nspin;
     if (iz >= Nz || iy >= Ny)
         return;
     size_t plane_stride = static_cast<size_t>(Gy) * static_cast<size_t>(Gz);
     size_t state_stride = static_cast<size_t>(Gx) * plane_stride;
     size_t idx =
-        static_cast<size_t>(b) * state_stride +
+        static_cast<size_t>(sb) * state_stride +
         (static_cast<size_t>(ix + HaloRadius) * static_cast<size_t>(Gy) +
          static_cast<size_t>(iy + HaloRadius)) *
             static_cast<size_t>(Gz) +
@@ -418,9 +431,8 @@ HIP_GLOBAL void combine_diis_history_kernel(
 // compute_diis_gram_matrix
 // ============================================================================
 // Computes the `hist_len x hist_len` (for `hist_len` in {2, 3}) Hermitian
-// residual overlap matrix G_{ij} = <d_hist_r[i] | d_hist_r[j]> for each band
-// `b` by invoking `compute_batched_gram_m3` and slicing the upper-left
-// `hist_len x hist_len` submatrix.
+// residual overlap matrix G_{ij} = <d_hist_r[i] | d_hist_r[j]> summed over all
+// `nspin` spinor components for each band `b`.
 // ============================================================================
 template <typename LowT, int HaloRadius>
 inline std::vector<std::vector<std::complex<double>>>
@@ -428,7 +440,7 @@ compute_diis_gram_matrix(const std::array<LowT *, 3> &d_hist_r, int hist_len,
                          Complex<double> *d_dot_partials,
                          int my_band_states, int Nx, int Ny, int Nz, int Gx,
                          int Gy, int Gz, int num_blocks = 256,
-                         gpuStream_t stream = nullptr) {
+                         gpuStream_t stream = nullptr, int nspin = 1) {
     std::vector<std::vector<std::complex<double>>> grams(
         static_cast<size_t>(my_band_states),
         std::vector<std::complex<double>>(
@@ -440,7 +452,7 @@ compute_diis_gram_matrix(const std::array<LowT *, 3> &d_hist_r, int hist_len,
         d_hist_r.at(0), d_hist_r.at(hist_len > 1 ? 1 : 0),
         d_hist_r.at(hist_len > 2 ? 2 : 0),
         d_dot_partials, my_band_states,
-        Nx, Ny, Nz, Gx, Gy, Gz, num_blocks, stream);
+        Nx, Ny, Nz, Gx, Gy, Gz, num_blocks, stream, nspin);
     for (int b = 0; b < my_band_states; ++b) {
         size_t ub = static_cast<size_t>(b);
         for (int i = 0; i < hist_len; ++i) {
