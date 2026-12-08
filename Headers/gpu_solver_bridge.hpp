@@ -1,3 +1,21 @@
+// ============================================================================
+// gpu_solver_bridge.hpp
+// ============================================================================
+// Pure C++ host interface bridging RMGDFT's C++17/20 compilation units
+// (`MgridSubspace.cpp`, `GetNewRhoGpu.cu`, `Kpoint.h`) to the GPU RMM-DIIS +
+// Multigrid eigensolver (`DynamicPrecisionGpuSolver`) compiled by `hipcc` /
+// `nvcc` inside `Gpufuncs/gpu_solver_bridge.cu`.
+//
+// Design Purpose:
+//   - Isolates HIP/CUDA device headers (`<<<...>>>` launches, device kernels,
+//     and vendor runtime headers) behind a Pimpl (`struct Impl`) boundary so
+//     host translation units include only standard C++ and MPI headers.
+//   - Supports both collinear (`noncoll = false`) and 2-component noncollinear
+//     spinor (`noncoll = true`) wavefunctions in FP32 (`Wave32T`) and FP64
+//     (`Wave64T`) precision, as well as batched coarse-to-fine orbital
+//     transposition for `ProlongGpuBatch`.
+// ============================================================================
+
 #pragma once
 
 #include <complex>
@@ -11,6 +29,13 @@ namespace rmg {
 class ProlongGpuBatch;
 }
 
+// ============================================================================
+// compute_safe_coarse_levels
+// ============================================================================
+// Clamps `requested_coarse_levels` so every coarse multigrid level divides
+// `(Nx0, Ny0, Nz0)` evenly by 2 and maintains at least `min_coarse_dim`
+// interior grid points along every axis.
+// ============================================================================
 inline int compute_safe_coarse_levels(int Nx0, int Ny0, int Nz0,
                                       int requested_coarse_levels,
                                       int min_coarse_dim = 6) {
@@ -38,11 +63,15 @@ inline int compute_safe_coarse_levels(int Nx0, int Ny0, int Nz0,
     return safe_coarse;
 }
 
+// 3D Cartesian MPI sub-box origin `(x0, y0, z0)` and interior extents
+// `(nx, ny, nz)` on the global coarse grid `(Nx, Ny, Nz)`.
 struct GpuSubBox3D {
     int x0 = 0, y0 = 0, z0 = 0;
     int nx = 0, ny = 0, nz = 0;
 };
 
+// Host-side finite-difference stencil tap descriptor `(dx, dy, dz, weight)`
+// passed from `MgridSubspace.cpp` into `GpuSolverBridge`.
 struct GpuStencilTap {
     int dx = 0;
     int dy = 0;
@@ -50,6 +79,13 @@ struct GpuStencilTap {
     std::complex<double> weight{0.0, 0.0};
 };
 
+// ============================================================================
+// GpuSolverBridge
+// ============================================================================
+// Pimpl host wrapper around `DynamicPrecisionGpuSolver<Canonical64T>`,
+// instantiated for `double` (Gamma-only real orbitals) and
+// `std::complex<double>` (general k-points and noncollinear spinors).
+// ============================================================================
 template <typename Canonical64T> class GpuSolverBridge {
   public:
     using Wave32T =
@@ -57,6 +93,7 @@ template <typename Canonical64T> class GpuSolverBridge {
                                     std::complex<float>>;
     using Wave64T = Canonical64T;
 
+    // Low-level C-array constructor implemented in `gpu_solver_bridge.cu`.
     GpuSolverBridge(MPI_Comm parent_comm, int max_block_states, int Nx, int Ny,
                     int Nz, GpuSubBox3D my_box, int mg_num_levels,
                     const GpuStencilTap *fine_taps_8th, int num_fine_taps,
@@ -68,6 +105,9 @@ template <typename Canonical64T> class GpuSolverBridge {
                     int pre_smooth_deg = 2, int post_smooth_deg = 2,
                     int coarsest_solve_deg = 6, bool noncoll = false);
 
+    // Convenience `std::vector` constructor that clamps `mg_num_levels` via
+    // `compute_safe_coarse_levels` and forwards pointer/count arrays to the
+    // low-level constructor.
     GpuSolverBridge(
         MPI_Comm parent_comm, int max_block_states, int Nx, int Ny, int Nz,
         GpuSubBox3D my_box, int mg_num_levels,
@@ -107,9 +147,12 @@ template <typename Canonical64T> class GpuSolverBridge {
     GpuSolverBridge(const GpuSolverBridge &) = delete;
     GpuSolverBridge &operator=(const GpuSolverBridge &) = delete;
 
+    // Accessors for configured state-block capacity and local GPU band count.
     int max_block_states() const;
     int my_max_states() const;
 
+    // Rebuilds fine-grid and coarse-grid finite-difference stencil tables on
+    // device (e.g., when k-points or lattice vectors update) and resets DIIS.
     void update_stencil_taps(const GpuStencilTap *fine_taps_8th,
                              int num_fine_taps,
                              const GpuStencilTap *const *coarse_taps_2nd,
@@ -131,6 +174,9 @@ template <typename Canonical64T> class GpuSolverBridge {
                             cnts.data());
     }
 
+    // Uploads the ghost-padded full-grid local potential (`1 * Gx*Gy*Gz` for
+    // collinear; `4 * Gx*Gy*Gz` `[V_uu, Re V_ud, Im V_ud, V_dd]` for
+    // noncollinear) and invalidates RMM-DIIS histories.
     void upload_local_potential_32(const float *h_vloc_padded);
     void upload_local_potential_64(const double *h_vloc_padded);
 
@@ -142,7 +188,19 @@ template <typename Canonical64T> class GpuSolverBridge {
             upload_local_potential_64(h_vloc_padded);
         }
     }
-
+    // ========================================================================
+    // solve_block_32 / solve_block_64
+    // ========================================================================
+    // Advances one block of `cur_block_states` orbitals starting at
+    // `block_state_offset` through a single GPU RMM-DIIS + Multigrid
+    // defect-correction iteration in FP32 (`solve_block_32`) or FP64
+    // (`solve_block_64`) precision, updating `h_psi_block` and
+    // `global_eigvals` in place.
+    //
+    // In noncollinear mode (`noncoll == true`), `h_psi_block` and `h_vnl_block`
+    // hold contiguous 2-component spinors `[psi_up (pbasis), psi_dn (pbasis)]`
+    // per state.
+    // ========================================================================
     void solve_block_32(Wave32T *h_psi_block, const Wave32T *h_vnl_block,
                         double *global_eigvals, int total_states,
                         int block_state_offset, int cur_block_states,
@@ -161,6 +219,8 @@ template <typename Canonical64T> class GpuSolverBridge {
                         double eig_mix_fraction = 0.7,
                         double eig_max_step = 0.25);
 
+    // Convenience `std::vector<double>` overloads forwarding to the raw-pointer
+    // `solve_block_{32,64}` entry points.
     void solve_block_32(Wave32T *h_psi_block, const Wave32T *h_vnl_block,
                         std::vector<double> &global_eigvals,
                         int block_state_offset, int cur_block_states,
@@ -194,6 +254,8 @@ template <typename Canonical64T> class GpuSolverBridge {
                        eig_max_step);
     }
 
+    // Compile-time precision dispatch wrapper selecting `solve_block_32` or
+    // `solve_block_64` based on `KpointType`.
     template <typename KpointType>
     void solve_block(KpointType *h_psi_block, const KpointType *h_vnl_block,
                      double *global_eigvals, int total_states,
@@ -214,6 +276,15 @@ template <typename Canonical64T> class GpuSolverBridge {
         }
     }
 
+    // ========================================================================
+    // accumulate_kpoint_density_32 / accumulate_kpoint_density_64
+    // ========================================================================
+    // Batched density construction hook called by `GetNewRhoGpu.cu`:
+    // all-to-all transposes coarse-grid orbitals (`h_psi_up`, and `h_psi_dn`
+    // when noncollinear) onto full-grid GPU states in FP32 or FP64 precision,
+    // uploads local band occupations, and invokes
+    // `ProlongGpuBatch::accumulate_kpoint` on `stream`.
+    // ========================================================================
     void accumulate_kpoint_density_32(
         const Wave64T *h_psi_up, const Wave64T *h_psi_dn,
         const double *h_occ, int cur_block_states,
@@ -228,6 +299,8 @@ template <typename Canonical64T> class GpuSolverBridge {
         rmg::ProlongGpuBatch *prolong, double *d_local_occ,
         void *stream = nullptr);
 
+    // Page-locks / unpins host orbital allocations (such as `orbital_storage`)
+    // for zero-copy GPU DMA transfers during MPI all-to-all transposes.
     static void pin_host_memory(void *ptr, std::size_t bytes);
     static void unpin_host_memory(void *ptr);
 

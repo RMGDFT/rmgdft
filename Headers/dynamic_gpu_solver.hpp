@@ -25,6 +25,31 @@
 #include <vector>
 #include <type_traits> 
 
+// ============================================================================
+// dynamic_gpu_solver.hpp
+// ============================================================================
+// Top-level GPU RMM-DIIS + Multigrid eigensolver orchestrator for RMGDFT's
+// Kohn-Sham subspace solver (`MgridSubspaceBlockedGpu` / `GpuSolverBridge`),
+// supporting collinear (`noncoll = false`, `nspin = 1`) and noncollinear
+// spinor (`noncoll = true`, `nspin = 2`) calculations in FP32 and FP64.
+//
+// Responsibilities:
+//   1. Manages persistent dual-precision MPI all-to-all Cartesian transposers
+//      (`transposer_32_`, `transposer_64_`) converting domain-decomposed host
+//      orbitals into state-decomposed full-grid GPU buffers `[my_max_states_,
+//      nspin_, Gx_, Gy_, Gz_]`.
+//   2. Owns the reduced-precision (`LowT`) `MultigridPreconditioner` V-cycle
+//      hierarchy across `my_max_states_ * nspin_` spinor components.
+//   3. Maintains per-state-block RMM-DIIS trial wavefunction and preconditioned
+//      residual histories (`block_diis_`), resetting history whenever the
+//      local potential or finite-difference stencil taps update.
+//   4. Provides batched coarse-orbital transposition and occupation upload
+//      (`accumulate_kpoint_density`) for `GetNewRhoGpu` + `ProlongGpuBatch`.
+// ============================================================================
+
+// Maps canonical host wavefunction precision (`double` or `std::complex<double>`)
+// to active 32-bit/64-bit solver types (`Wave32T`, `Wave64T`), real scalar type
+// (`Real64T`), and reduced-precision multigrid/Gram type (`LowT`).
 template <typename Canonical64T> struct DualPrecisionTypes;
 
 template <> struct DualPrecisionTypes<double> {
@@ -43,8 +68,13 @@ template <> struct DualPrecisionTypes<std::complex<double>> {
     using LowWtT = std::complex<float>;
 };
 
-// Packs separate [my_states, grid_elems] spin-up and spin-down buffers into
-// contiguous [my_states, 2, grid_elems] spinor layout on device.
+// ============================================================================
+// interleave_spinor_pair_kernel
+// ============================================================================
+// Packs separate `[my_states, grid_elems]` spin-up (`src_up`) and spin-down
+// (`src_dn`) buffers produced by `CartesianWavefunctionTransposer::forward_pair`
+// into contiguous `[my_states, 2, grid_elems]` spinor layout (`dst_spinor`).
+// ============================================================================
 template <typename T>
 HIP_GLOBAL void interleave_spinor_pair_kernel(
     const T *HIP_RESTRICT src_up, const T *HIP_RESTRICT src_dn,
@@ -59,8 +89,13 @@ HIP_GLOBAL void interleave_spinor_pair_kernel(
     dst_spinor[(2 * b + 1) * grid_elems + g] = src_dn[idx];
 }
 
-// Unpacks [my_states, 2, grid_elems] spinor layout into separate
-// [my_states, grid_elems] spin-up and spin-down buffers on device.
+// ============================================================================
+// deinterleave_spinor_pair_kernel
+// ============================================================================
+// Unpacks `[my_states, 2, grid_elems]` spinor layout (`src_spinor`) back into
+// separate `[my_states, grid_elems]` spin-up (`dst_up`) and spin-down (`dst_dn`)
+// buffers for reverse MPI all-to-all transposition to host memory.
+// ============================================================================
 template <typename T>
 HIP_GLOBAL void deinterleave_spinor_pair_kernel(
     const T *HIP_RESTRICT src_spinor, T *HIP_RESTRICT dst_up,
@@ -74,7 +109,13 @@ HIP_GLOBAL void deinterleave_spinor_pair_kernel(
     dst_up[idx] = src_spinor[(2 * b + 0) * grid_elems + g];
     dst_dn[idx] = src_spinor[(2 * b + 1) * grid_elems + g];
 }
-
+// ============================================================================
+// DynamicPrecisionGpuSolver
+// ============================================================================
+// Persistent per-k-point GPU eigensolver instance encapsulating device buffers,
+// RMM-DIIS history slots, multigrid preconditioner levels, and MPI state-block
+// transposes.
+// ============================================================================
 template <typename Canonical64T> class DynamicPrecisionGpuSolver {
   public:
     using Types = DualPrecisionTypes<Canonical64T>;
@@ -84,9 +125,12 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
     using LowT = typename Types::LowT;
     using LowWtT = typename Types::LowWtT;
 
-    static constexpr int DOT_BLOCKS = 256;
-    static constexpr int MAX_DIIS = 3;
+    static constexpr int DOT_BLOCKS = 256; // Thread blocks per band for FP64 inner products
+    static constexpr int MAX_DIIS = 3;     // Maximum RMM-DIIS subspace history depth
 
+    // Per-state-block RMM-DIIS history ring buffer holding up to `MAX_DIIS`
+    // canonical trial wavefunctions (`raw_hist_psi`) and reduced-precision
+    // preconditioned residuals (`d_hist_r`), plus device pointer arrays.
     struct BlockDiisState {
         int hist_len = 0;
         std::array<void *, MAX_DIIS> raw_hist_psi = {
@@ -96,6 +140,9 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         LowT **d_hist_r_ptrs = nullptr;
     };
 
+    // Initializes dual-precision transposers, the multigrid preconditioner
+    // hierarchy, device workspace buffers, and pinned noncollinear staging
+    // buffers, then probes the exact local-to-block state index mapping.
     DynamicPrecisionGpuSolver(
         MPI_Comm parent_comm, int max_block_states, int Nx, int Ny, int Nz,
         SubBox3D my_box, int mg_num_levels,
@@ -191,6 +238,9 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         (void)gpuMemset(d_r_32_, 0, band_elems * sizeof(LowT));
         (void)gpuMemset(d_e_32_, 0, band_elems * sizeof(LowT));
     }
+    // Frees all persistent device workspace buffers, per-block RMM-DIIS
+    // history rings, pinned host spinor staging buffers, transposers, and the
+    // duplicated MPI communicator.
     ~DynamicPrecisionGpuSolver() {
         (void)gpuDeviceSynchronize();
         mg_.reset();
@@ -248,12 +298,16 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
     DynamicPrecisionGpuSolver &
     operator=(const DynamicPrecisionGpuSolver &) = delete;
 
+    // Invalidates all stored RMM-DIIS subspace histories across state blocks
+    // (called whenever the Hamiltonian operator changes).
     void reset_diis_history() {
         for (auto &kv : block_diis_) {
             kv.second.hist_len = 0;
         }
     }
 
+    // Updates fine-grid and coarse-grid finite-difference stencil taps (e.g.,
+    // after lattice-vector or k-point changes) and resets DIIS histories.
     void update_stencil_taps(
         const std::vector<StencilTap<std::complex<double>>> &fine_taps_8th,
         const std::vector<std::vector<StencilTap<std::complex<double>>>>
@@ -263,6 +317,10 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         reset_diis_history();
     }
 
+    // Uploads the ghost-padded full-grid local potential into both canonical
+    // (`raw_vloc_wave_`) and reduced-precision (`d_vloc_32_`) device buffers
+    // (`1 * grid_elems` for collinear; `4 * grid_elems` `[V_uu, Re V_ud,
+    // Im V_ud, V_dd]` for noncollinear) and resets RMM-DIIS histories.
     template <typename VlocT>
     void upload_local_potential(const VlocT *h_vloc_padded,
                                 gpuStream_t stream = nullptr) {
@@ -291,6 +349,23 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         (void)gpuStreamSynchronize(stream);
         reset_diis_history();
     }
+    // ========================================================================
+    // solve_wavefunction_block
+    // ========================================================================
+    // Executes one RMM-DIIS + Multigrid defect-correction step for a block of
+    // `cur_block_states` orbitals starting at `block_state_offset`:
+    //   1. Advances the per-block RMM-DIIS ring buffer (`bstate.hist_len`,
+    //      rotating pointers once `MAX_DIIS` slots are populated).
+    //   2. Uploads per-state eigenvalues (`h_eig_wave`, `h_eig_32`) for the
+    //      bands owned by this rank (`my_state_indices_`).
+    //   3. All-to-all transposes domain-decomposed `h_psi_block` and
+    //      `h_vnl_block` onto full-grid GPU buffers (`d_psi`, `d_vnl`),
+    //      interleaving spin-up and spin-down components when `noncoll_ == true`.
+    //   4. Runs `run_single_defect_correction_gpu` across `my_max_states_`
+    //      bands (`nspin_ = 1` or `2`) on `stream`.
+    //   5. All-to-all transposes updated wavefunctions back to `h_psi_block`
+    //      and reduces updated eigenvalues across `comm_` via `MPI_Allreduce`.
+    // ========================================================================
     template <typename WaveT, typename HostT, typename EigHostT>
     void solve_wavefunction_block(HostT *h_psi_block, const HostT *h_vnl_block,
                                   std::vector<EigHostT> &global_eigvals,
@@ -309,6 +384,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
 
         assert(cur_block_states > 0 && cur_block_states <= max_block_states_);
 
+        // 1. Advance or rotate the per-block RMM-DIIS ring buffer.
         BlockDiisState &bstate = get_or_create_block_diis(block_state_offset);
         if (bstate.hist_len < MAX_DIIS) {
             bstate.hist_len += 1;
@@ -329,6 +405,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                                  MAX_DIIS * sizeof(LowT *),
                                  gpuMemcpyHostToDevice, stream);
         }
+
+        // 2. Gather and upload eigenvalues for the states owned by this MPI rank.
         int my_active_states = 0;
         for (int b = 0; b < my_max_states_; ++b) {
             if (my_state_indices_.at(static_cast<size_t>(b)) <
@@ -363,6 +441,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                                  gpuMemcpyHostToDevice, stream);
         }
 
+        // 3. Forward MPI all-to-all transpose from spatial domain to full-grid GPU states.
         size_t grid_elems = static_cast<size_t>(Gx_) *
                             static_cast<size_t>(Gy_) * static_cast<size_t>(Gz_);
         WaveT *d_psi = reinterpret_cast<WaveT *>(raw_psi_band_);
@@ -378,6 +457,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                                              d_vnl);
             }
         } else {
+            // Unpack [cur_block_states, 2, dom_elems_] spinors into separate
+            // pinned buffers, transpose via forward_pair, and interleave to [my_states, 2, grid_elems].
             HostT *h_up = reinterpret_cast<HostT *>(h_spinor_up_);
             HostT *h_dn = reinterpret_cast<HostT *>(h_spinor_dn_);
             WaveT *d_tmp_up = reinterpret_cast<WaveT *>(raw_r_wave_);
@@ -425,6 +506,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             }
         }
         delete RT1;
+        // 4. Execute one RMM-DIIS + Multigrid defect-correction step on active bands.
         if (my_active_states > 0) {
             std::array<WaveT *, 3> hist_psi_typed = {
                 {reinterpret_cast<WaveT *>(bstate.raw_hist_psi.at(0)),
@@ -454,6 +536,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             }
         }
 
+        // 5. Inverse MPI all-to-all transpose back to domain-decomposed host memory.
         RT1 = new RmgTimer("3-MgridSubspace: inv transpose");
         if (!noncoll_) {
             if constexpr (std::is_same_v<WaveT, Wave32T>) {
@@ -493,8 +576,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
         delete RT1;
 
-        // Gather updated eigenvalues across ranks via MPI_Allreduce(MPI_SUM)
-        // using exact my_state_indices_
+        // 6. Gather updated eigenvalues across ranks via MPI_Allreduce(MPI_SUM)
+        // using exact my_state_indices_.
         std::vector<double> local_block_eigs(
             static_cast<size_t>(cur_block_states), 0.0);
         for (int b = 0; b < my_max_states_; ++b) {
@@ -514,6 +597,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                     reduced_block_eigs.at(static_cast<size_t>(s)));
         }
     }
+    // Accessors for block capacity, per-rank state count, FD halo radius, and
+    // noncollinear spinor mode.
     int max_block_states() const { return max_block_states_; }
 
     int my_max_states() const { return my_max_states_; }
@@ -522,6 +607,15 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
 
     bool noncoll() const { return noncoll_; }
 
+    // ========================================================================
+    // accumulate_kpoint_density
+    // ========================================================================
+    // Transposes a block of coarse-grid orbitals (`h_psi_up`, and `h_psi_dn`
+    // when noncollinear) onto full-grid GPU buffers, uploads occupations for
+    // the bands assigned to this rank (`my_state_indices_`), and invokes
+    // `ProlongGpuBatch::accumulate_kpoint` to prolongate onto the fine grid and
+    // accumulate occupation-weighted charge/spin density.
+    // ========================================================================
     template <typename WaveT>
     void accumulate_kpoint_density(
         const Wave64T *h_psi_up, const Wave64T *h_psi_dn,
@@ -581,8 +675,10 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                 rmg::GridHalo3D{fd_halo_, fd_halo_, fd_halo_}, stream);
         }
     }
-
   private:
+    // Performs a one-time sentinel transpose during construction to determine
+    // which block state index `s` in `[0, max_block_states_)` lands in each
+    // local GPU slot `b` in `[0, my_max_states_)`.
     void discover_local_state_indices(const SubBox3D &my_box,
                                       size_t grid_elems) {
         my_state_indices_.assign(
@@ -630,6 +726,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
     }
 
+    // Lazily allocates and registers device history buffers and pointer arrays
+    // for the state block starting at `block_state_offset`.
     BlockDiisState &get_or_create_block_diis(int block_state_offset) {
         auto it = block_diis_.find(block_state_offset);
         if (it != block_diis_.end()) {
@@ -660,6 +758,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         return inserted.first->second;
     }
 
+    // Frees device history buffers associated with a single `BlockDiisState`.
     void free_block_diis(BlockDiisState &st) {
         for (int m = 0; m < MAX_DIIS; ++m) {
             size_t um = static_cast<size_t>(m);
@@ -674,40 +773,40 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             (void)gpuFree(st.d_hist_r_ptrs);
     }
 
-    MPI_Comm comm_ = MPI_COMM_NULL;
-    int n_ranks_ = 0;
-    int rank_ = 0;
-    int max_block_states_ = 0;
-    int my_max_states_ = 0;
-    int Nx_ = 0, Ny_ = 0, Nz_ = 0;
-    int Gx_ = 0, Gy_ = 0, Gz_ = 0;
-    int fd_halo_ = 4;
-    double vel_ = 1.0;
-    bool periodic_ = true;
-    bool noncoll_ = false;
-    int nspin_ = 1;
-    size_t dom_elems_ = 0;
-    void *h_spinor_up_ = nullptr;
-    void *h_spinor_dn_ = nullptr;
-    std::vector<int> my_state_indices_;
-    std::map<int, BlockDiisState> block_diis_;
-    std::vector<StencilTap<std::complex<double>>> fine_taps_;
-    std::unique_ptr<CartesianWavefunctionTransposer<Wave32T>> transposer_32_;
-    std::unique_ptr<CartesianWavefunctionTransposer<Wave64T>> transposer_64_;
-    std::unique_ptr<MultigridPreconditioner<LowT>> mg_;
-    void *raw_psi_band_ = nullptr;
-    void *raw_vnl_band_ = nullptr;
-    void *raw_r_wave_ = nullptr;
-    void *raw_p_wave_ = nullptr;
-    void *raw_vloc_wave_ = nullptr;
-    float *d_vloc_32_ = nullptr;
-    void *raw_eig_wave_ = nullptr;
-    float *d_eig_32_ = nullptr;
-    LowT *d_r_32_ = nullptr;
-    LowT *d_e_32_ = nullptr;
-    LowT *d_diis_coeffs_ = nullptr;
-    std::complex<double> *d_dot_partials_ = nullptr;
-    double *d_norm_partials_ = nullptr;
-    void *raw_inv_norms_ = nullptr;
+    MPI_Comm comm_ = MPI_COMM_NULL;                            // Duplicated spatial grid communicator
+    int n_ranks_ = 0;                                          // Number of ranks in comm_
+    int rank_ = 0;                                             // Local rank in comm_
+    int max_block_states_ = 0;                                 // Max states per solver block
+    int my_max_states_ = 0;                                    // States assigned to this rank
+    int Nx_ = 0, Ny_ = 0, Nz_ = 0;                             // Global interior coarse grid dimensions
+    int Gx_ = 0, Gy_ = 0, Gz_ = 0;                             // Ghost-padded coarse grid dimensions
+    int fd_halo_ = 4;                                          // Finite-difference halo radius
+    double vel_ = 1.0;                                         // Coarse-grid voxel volume element
+    bool periodic_ = true;                                     // True for periodic boundary conditions
+    bool noncoll_ = false;                                     // True for 2-component noncollinear spinors
+    int nspin_ = 1;                                            // 1 for collinear, 2 for noncollinear
+    size_t dom_elems_ = 0;                                     // Local MPI sub-box voxel count
+    void *h_spinor_up_ = nullptr;                              // Pinned host spin-up staging buffer
+    void *h_spinor_dn_ = nullptr;                              // Pinned host spin-down staging buffer
+    std::vector<int> my_state_indices_;                        // Local GPU slot -> block state index map
+    std::map<int, BlockDiisState> block_diis_;                 // Per-block RMM-DIIS history map
+    std::vector<StencilTap<std::complex<double>>> fine_taps_;  // Active fine-grid FD stencil taps
+    std::unique_ptr<CartesianWavefunctionTransposer<Wave32T>> transposer_32_; // FP32 MPI transposer
+    std::unique_ptr<CartesianWavefunctionTransposer<Wave64T>> transposer_64_; // FP64 MPI transposer
+    std::unique_ptr<MultigridPreconditioner<LowT>> mg_;        // Reduced-precision MG preconditioner
+    void *raw_psi_band_ = nullptr;                             // Active wavefunction buffer [my_states, nspin, G]
+    void *raw_vnl_band_ = nullptr;                             // Nonlocal potential buffer [my_states, nspin, G]
+    void *raw_r_wave_ = nullptr;                               // Canonical residual / scratch buffer
+    void *raw_p_wave_ = nullptr;                               // Chebyshev search direction / scratch buffer
+    void *raw_vloc_wave_ = nullptr;                            // Canonical local potential [1 or 4, G]
+    float *d_vloc_32_ = nullptr;                               // FP32 local potential [1 or 4, G]
+    void *raw_eig_wave_ = nullptr;                             // Canonical per-state eigenvalues
+    float *d_eig_32_ = nullptr;                                // FP32 per-state eigenvalues
+    LowT *d_r_32_ = nullptr;                                   // Reduced-precision residual buffer
+    LowT *d_e_32_ = nullptr;                                   // Reduced-precision MG error correction buffer
+    LowT *d_diis_coeffs_ = nullptr;                            // Device RMM-DIIS linear combination weights
+    std::complex<double> *d_dot_partials_ = nullptr;           // FP64 Gram/dot reduction partials
+    double *d_norm_partials_ = nullptr;                        // FP64 norm reduction partials
+    void *raw_inv_norms_ = nullptr;                            // Per-state inverse norms / step lengths
 };
 
