@@ -184,7 +184,8 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
         const int max_block = bridge->max_block_states();
 
         const size_t req_pad = static_cast<size_t>(max_block) * P0_BASIS;
-        if ((noncoll || (nstates % max_block) != 0) && req_pad > s_pad_cap) {
+        if ((noncoll || (nstates % max_block) != 0) &&
+            (req_pad > s_pad_cap || (noncoll && s_pad_dn == nullptr))) {
             if (s_pad_up) { gpuFreeHost(s_pad_up); s_pad_up = nullptr; }
             if (s_pad_dn) { gpuFreeHost(s_pad_dn); s_pad_dn = nullptr; }
             gpuMallocHost((void **)&s_pad_up, req_pad * sizeof(OrbitalType));
@@ -249,6 +250,8 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
                     h_up_ptr, h_dn_ptr, block_occ.data(), cur_states,
                     kweight, dv_fine, renormalize, s_prolong.get(), d_local_occ, stream);
             }
+            gpuStreamSynchronize(stream);
+            MPI_Barrier(pct.grid_comm);
         }
     }
 

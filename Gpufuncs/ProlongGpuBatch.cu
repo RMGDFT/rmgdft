@@ -1026,15 +1026,17 @@ void ProlongGpuBatch::finalize_and_scatter(
     if (use_gpu_aware_mpi_) {
         // Direct device-to-device MPI_Reduce_scatter_block across spatial ranks.
         GPU_STREAM_SYNC(stream);
-        double *recv_target = add_to_existing_rho ? d_rho_recv_ : d_rho_sub;
-        MPI_Reduce_scatter_block(d_rho_send_, recv_target, chunk, MPI_DOUBLE, MPI_SUM, grid_comm_);
+        MPI_Reduce_scatter_block(d_rho_send_, d_rho_recv_, chunk, MPI_DOUBLE, MPI_SUM, grid_comm_);
         if (add_to_existing_rho) {
             int threads = 256;
             int blocks = static_cast<int>((chunk + threads - 1) / threads);
             add_reduced_buckets_kernel<<<blocks, threads, 0, stream>>>(d_rho_recv_, d_rho_sub, chunk);
-            GPU_STREAM_SYNC(stream);
+        } else {
+            GPU_MEMCPY_ASYNC(d_rho_sub, d_rho_recv_, static_cast<size_t>(chunk) * sizeof(double), hipMemcpyDeviceToDevice, stream);
         }
+        GPU_STREAM_SYNC(stream);
     } else {
+
         // Host-staged fallback when GPU-aware MPI is disabled: copy buckets to
         // host, execute MPI_Reduce_scatter_block, and upload reduced sub-box.
         h_rho_send_.resize(send_elems);

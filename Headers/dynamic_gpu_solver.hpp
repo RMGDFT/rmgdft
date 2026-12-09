@@ -24,6 +24,7 @@
 #include <mpi.h>
 #include <vector>
 #include <type_traits> 
+#include <tuple> 
 
 // ============================================================================
 // dynamic_gpu_solver.hpp
@@ -170,14 +171,26 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
 #else
         bool use_gpu_aware_mpi = false;
 #endif
-        transposer_32_ =
-            std::make_unique<CartesianWavefunctionTransposer<Wave32T>>(
-                comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
-                desired_mpi_batch, true, use_gpu_aware_mpi);
-        transposer_64_ =
-            std::make_unique<CartesianWavefunctionTransposer<Wave64T>>(
-                comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
-                desired_mpi_batch, true, use_gpu_aware_mpi);
+         using TransKey = std::tuple<int, int, int, int, int, int>;
+         static std::map<TransKey, std::shared_ptr<CartesianWavefunctionTransposer<Wave32T>>> s_t32_cache;
+         static std::map<TransKey, std::shared_ptr<CartesianWavefunctionTransposer<Wave64T>>> s_t64_cache;
+         TransKey key{max_block_states_, Nx_, Ny_, Nz_, fd_halo_, desired_mpi_batch};
+
+         auto &t32 = s_t32_cache[key];
+         if (!t32) {
+             t32 = std::make_shared<CartesianWavefunctionTransposer<Wave32T>>(
+                 comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
+                 desired_mpi_batch, true, use_gpu_aware_mpi);
+         }
+         transposer_32_ = t32;
+
+         auto &t64 = s_t64_cache[key];
+         if (!t64) {
+             t64 = std::make_shared<CartesianWavefunctionTransposer<Wave64T>>(
+                 comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
+                 desired_mpi_batch, true, use_gpu_aware_mpi);
+         }
+         transposer_64_ = t64;
 
         my_max_states_ = transposer_64_->my_band_states();
         Gx_ = transposer_64_->Gx();
@@ -791,8 +804,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
     std::vector<int> my_state_indices_;                        // Local GPU slot -> block state index map
     std::map<int, BlockDiisState> block_diis_;                 // Per-block RMM-DIIS history map
     std::vector<StencilTap<std::complex<double>>> fine_taps_;  // Active fine-grid FD stencil taps
-    std::unique_ptr<CartesianWavefunctionTransposer<Wave32T>> transposer_32_; // FP32 MPI transposer
-    std::unique_ptr<CartesianWavefunctionTransposer<Wave64T>> transposer_64_; // FP64 MPI transposer
+    std::shared_ptr<CartesianWavefunctionTransposer<Wave32T>> transposer_32_;
+    std::shared_ptr<CartesianWavefunctionTransposer<Wave64T>> transposer_64_;
     std::unique_ptr<MultigridPreconditioner<LowT>> mg_;        // Reduced-precision MG preconditioner
     void *raw_psi_band_ = nullptr;                             // Active wavefunction buffer [my_states, nspin, G]
     void *raw_vnl_band_ = nullptr;                             // Nonlocal potential buffer [my_states, nspin, G]
