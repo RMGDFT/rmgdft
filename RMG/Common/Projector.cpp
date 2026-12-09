@@ -512,7 +512,7 @@ template <class KpointType> void Projector<KpointType>::project(Kpoint<KpointTyp
                 rzero, p, this->num_tot_proj);
 
         if(pct.grid_npes != 1)
-            MPI_Allreduce(MPI_IN_PLACE, (double *)p, length, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
+            rmg::block_allreduce((double *)p, length, pct.grid_comm);
 
         return;
     }
