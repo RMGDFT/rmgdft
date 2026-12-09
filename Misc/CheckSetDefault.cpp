@@ -264,8 +264,6 @@ void CheckSetDefault(void)
         if(!ct.norm_conserving_pp && my_rank==0)
             printf("Disabling full coalescence as it's only available for norm conserviing pseudopotentials.\n");
 
-        if(ct.noncoll && my_rank==0)
-            printf("Disabling full coalescence as it's not available for noncollinear magnetism.\n");
     }
     else if(ct.coalesce_type == AUTO_COALESCE)
     {
