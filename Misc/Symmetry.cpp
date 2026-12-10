@@ -417,7 +417,8 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
                 }
             }
 
-            if (delta < symprec && time_rev[isym] == time_rev[jsym])
+            //if (delta < symprec && time_rev[isym] == time_rev[jsym])
+            if (delta < symprec)
             {
                 already_in = true;
                 break;
