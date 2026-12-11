@@ -57,7 +57,7 @@ void AppNls(Kpoint<KpointType> *kpoint, KpointType *sintR,
 
     int P0_BASIS = kpoint->pbasis;
     size_t stop = (size_t)num_states * (size_t)P0_BASIS * (size_t) ct.noncoll_factor;
-    if(ct.xc_is_hybrid && Functional::is_exx_active() && (first_state < num_states))
+    if(ct.xc_is_hybrid && Functional::is_exx_active())
     {
         for(size_t i = 0; i < stop; i++) nv[i] += ct.exx_fraction * kpoint->vexx[(size_t)first_state*(size_t)P0_BASIS + i];
         //AppExx(kpoint, psi, num_states, kpoint->vexx, &nv[(size_t)first_state*(size_t)P0_BASIS]);
