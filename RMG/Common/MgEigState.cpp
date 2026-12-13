@@ -43,6 +43,7 @@
 #include "Solvers.h"
 #include "rmg_complex.h"
 #include "rmgthreads.h"
+#include "Functional.h"
 
 
 // The version of anchor residual in the multigrid class requires that the data be in a
@@ -251,6 +252,13 @@ void MgEigState (Kpoint<OrbitalType> *kptr, State<OrbitalType> * sp, double * vt
         }
     }
 
+    int smooth_order = 3;
+    double lambda_scale = 1.0;
+    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    {
+        smooth_order=6;
+        lambda_scale = 1.1;
+    }
     bool is_jacobi = true;
     if(ct.norm_conserving_pp) is_jacobi = false;
     std::span<CalcType> wbuf(work2_t, pbasis_noncoll);
@@ -259,7 +267,7 @@ void MgEigState (Kpoint<OrbitalType> *kptr, State<OrbitalType> * sp, double * vt
               vtot_psi, vxc_psi, dinv,
               nv_t, res2_t,
               wbuf,
-              sp->eig[0], 3, is_jacobi, ct.lambda_max, ct.lambda_min, vcycle);
+              sp->eig[0], smooth_order, is_jacobi, lambda_scale*ct.lambda_max, lambda_scale*ct.lambda_min, vcycle);
 
     if(ct.use_rmm_diis)
         sp->dptr->addfunc(saved_psi);

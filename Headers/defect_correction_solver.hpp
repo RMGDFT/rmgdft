@@ -7,6 +7,12 @@
 #include "multigrid_preconditioner.hpp"
 #include "periodic_halo.hpp"
 #include "rayleigh_diis_helpers.hpp"
+#include "RmgTimer.h"
+#include "const.h"
+#include "typedefs.h"
+#include "State.h"
+#include "rmg_control.h"
+#include "Functional.h"
 
 #include <algorithm>
 #include <array>
@@ -251,10 +257,17 @@ void run_single_defect_correction_gpu(
 
     // 2. Fine-grid Chebyshev smoother (RMGDFT mg_smoother.cpp, order = 3)
     int smooth_order = (mg.pre_smooth_deg() > 0) ? mg.pre_smooth_deg() : 3;
+    int lambda_scale = 1.0;
+    // Stability adjustments when exact exchange is switched on
+    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    {
+        smooth_order *= 2;
+        lambda_scale = 1.1;
+    }
     launch_rmg_mgsmoother_gpu<WaveT, HALO>(
         d_psi_band, d_vnl_band, d_vloc_wave, d_eig_wave, d_eig_32, h_eig_wave,
         h_eig_32, d_r_wave, d_p_wave, d_r_32, d_norm_partials, d_inv_norms,
-        fine_taps, mg.fine_lambda_min(), mg.fine_lambda_max(), smooth_order,
+        fine_taps, lambda_scale*mg.fine_lambda_min(), lambda_scale*mg.fine_lambda_max(), smooth_order,
         my_states, Nx, Ny, Nz, Gx, Gy, Gz, vel, periodic, eig_mix_fraction,
         eig_max_step, stream, false, nspin);
 

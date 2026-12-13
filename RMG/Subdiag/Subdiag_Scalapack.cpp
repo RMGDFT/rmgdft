@@ -47,6 +47,9 @@
 
 
 #include "Scalapack.h"
+//#include "get_diagonal.hpp"
+#include "canonicalize.hpp"
+
 
 Scalapack *MainSp;
 extern Scalapack *MainSp;
@@ -65,6 +68,8 @@ char * Subdiag_Scalapack (Kpoint<KpointType> *kptr, KpointType *hpsi, int first_
     RmgTimer *RT1;
     int my_rank;
     MPI_Comm_rank(pct.grid_comm, &my_rank);
+
+    if(ct.xc_is_hybrid && Functional::is_exx_active()) use_symmetric = false;
 
     if (SP.GetN() != num_states)
     {
@@ -162,6 +167,9 @@ char * Subdiag_Scalapack (Kpoint<KpointType> *kptr, KpointType *hpsi, int first_
     RT1 = new RmgTimer("4-Diagonalization: MPI_Bcast");
     SP.BcastRoot(eigs.data(), num_states, MPI_DOUBLE);
     delete RT1;
+
+//scalapack_utils::canonicalize_eigenvectors(num_states, num_states, distAij, desca, pct.grid_comm);
+//auto diagonal = get_scalapack_diagonal(distAij, desca, pct.grid_comm)
 
     // If subspace diagonalization is used every step, use eigenvalues obtained here 
     // as the correct eigenvalues

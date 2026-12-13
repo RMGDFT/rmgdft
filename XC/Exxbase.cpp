@@ -1046,7 +1046,6 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
         MPI_Wait(&req, &mrstatus);
         if(i)
         {
-            double cm = 0.25;
             if(i < nstates_occ)
             {
                 double t1 = 0.0;
@@ -1054,15 +1053,12 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
                 for(int idx=0;idx < pbasis;idx++) t1 += (atbuf[idx] - old_vexx[idx])*(atbuf[idx] - old_vexx[idx]);
                 tvexx_RMS += t1;
             }
-            // Simple mixing/extrapolation
+            // Simple mixing
+            double cm = ct.exx_vexx_mixing;
             double *vptr = &vexx[(size_t)(i-1) * (size_t)pbasis];
-            if( ct.exx_steps > 0 && ct.vexx_rms >=  1.0e-8 && cm != 0.0)
+            if( ct.exx_steps > 0 && ct.exx_vexx_mixing < 1.0)
             {
-                for(int ii=0;ii < pbasis;ii++) vptr[ii] = (1.0+cm)*atbuf[ii] - cm*vptr[ii];
-            }
-            else if( ct.exx_steps > 1 && ct.vexx_rms < 1.0e-8)
-            {
-                for(int ii=0;ii < pbasis;ii++) vptr[ii] = 0.7*atbuf[ii] + 0.3*vptr[ii];
+                for(int ii=0;ii < pbasis;ii++) vptr[ii] = cm*atbuf[ii] + (1.0 - cm)*vptr[ii];
             }
             else
             {
