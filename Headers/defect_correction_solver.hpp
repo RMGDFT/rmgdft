@@ -257,7 +257,7 @@ void run_single_defect_correction_gpu(
 
     // 2. Fine-grid Chebyshev smoother (RMGDFT mg_smoother.cpp, order = 3)
     int smooth_order = (mg.pre_smooth_deg() > 0) ? mg.pre_smooth_deg() : 3;
-    int lambda_scale = 1.0;
+    double lambda_scale = 1.0;
     // Stability adjustments when exact exchange is switched on
     if(ct.xc_is_hybrid && Functional::is_exx_active())
     {
