@@ -923,8 +923,13 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 #endif
 #pragma omp critical(part5)
         {
+#if HIP_ENABLED || CUDA_ENABLED
+            gpuMallocHost((void **)&pvec[tid], sizeof(std::complex<double>) * pwave->pbasis);
+            gpuMallocHost((void **)&wvec[tid], sizeof(std::complex<float>) * pwave->pbasis);
+#else
             pvec[tid] = (std::complex<double> *)fftw_malloc(sizeof(std::complex<double>) * pwave->pbasis);
             wvec[tid] = (std::complex<float> *)fftw_malloc(sizeof(std::complex<double>) * pwave->pbasis);
+#endif
         }
     }
 
@@ -933,7 +938,11 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
     int npes = G.get_NPES();
 
     double *atbuf;
+#if HIP_ENABLED || CUDA_ENABLED
+    gpuMallocHost((void **)&atbuf, pwave->pbasis*sizeof(double));
+#else
     MPI_Alloc_mem(pwave->pbasis*sizeof(double), MPI_INFO_NULL, &atbuf);
+#endif
     double *vexx_global = new double[pwave->pbasis]();
 
     // Write serial wavefunction files. May need to do some numa optimization here at some point
@@ -1091,15 +1100,24 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
     close(serial_fd);
 
     delete [] vexx_global;
+#if HIP_ENABLED || CUDA_ENABLED
+    gpuFreeHost(atbuf);
+#else
     MPI_Free_mem(atbuf);
+#endif
 
     for(int tid=0;tid < ct.OMP_THREADS_PER_NODE;tid++)
     {
 #if SYCL_ENABLED && RMG_SYCL_PW_FFT
         pwave->queues[tid].wait();
 #endif
+#if HIP_ENABLED || CUDA_ENABLED
+        gpuFreeHost(wvec[tid]);
+        gpuFreeHost(pvec[tid]);
+#else
         fftw_free(wvec[tid]);
         fftw_free(pvec[tid]);
+#endif
     }
 
 }
@@ -2315,8 +2333,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     wvec.resize(ct.OMP_THREADS_PER_NODE);
     for(int tid=0;tid < ct.OMP_THREADS_PER_NODE;tid++)
     {
+#if HIP_ENABLED || CUDA_ENABLED
+        gpuMallocHost((void **)&pvec[tid], sizeof(std::complex<double>) * pwave->pbasis);
+        gpuMallocHost((void **)&wvec[tid], sizeof(std::complex<float>) * pwave->pbasis);
+#else
         pvec[tid] = (std::complex<double> *)fftw_malloc(sizeof(std::complex<double>) * pwave->pbasis);
         wvec[tid] = (std::complex<float> *)fftw_malloc(sizeof(std::complex<float>) * pwave->pbasis);
+#endif
     }
 
     // Write serial wavefunction files. May need to do some numa optimization here at some point
@@ -2340,8 +2363,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     std::complex<double> *sbuf[2], *rbuf[2];
     for(int b = 0;b < 2;b++)
     {
+#if HIP_ENABLED || CUDA_ENABLED
+        gpuMallocHost((void **)&sbuf[b], 2*(size_t)pwave->pbasis*sizeof(double));
+        gpuMallocHost((void **)&rbuf[b], 2*(size_t)npes*(size_t)pbasis*sizeof(double));
+#else
         MPI_Alloc_mem(2*pwave->pbasis*sizeof(double), MPI_INFO_NULL, &sbuf[b]);
         MPI_Alloc_mem(2*(size_t)npes*(size_t)pbasis*sizeof(double), MPI_INFO_NULL, &rbuf[b]);
+#endif
     }
     std::vector<int> rcounts(npes, pbasis), rdispls(npes);
     for(int s = 0;s < npes;s++) rdispls[s] = s * pbasis;
@@ -2481,7 +2509,9 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             MPI_Datatype statetype;
             MPI_Type_contiguous(nbasis, MPI_DOUBLE_COMPLEX, &statetype);
             MPI_Type_commit(&statetype);
+            rmg::sync_device();
             MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, psi_q, scnt.data(), sdsp.data(), statetype, G.comm);
+            rmg::sync_device();
             MPI_Type_free(&statetype);
             delete RT1;
 
@@ -2579,8 +2609,10 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                 // The previous round has to be in place before its buffers are reused.
                 MPI_Wait(&req, &mrstatus);
                 if(r) add_round(r - 1);
+                rmg::sync_device();
                 MPI_Ialltoallv(sbuf[r % 2], recvcounts.data(), irecvoffsets.data(), MPI_DOUBLE_COMPLEX,
                                rbuf[r % 2], rcounts.data(), rdispls.data(), MPI_DOUBLE_COMPLEX, G.comm, &req);
+                rmg::sync_device();
                 delete RT1;
             }
 
@@ -2638,8 +2670,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
     for(int b = 0;b < 2;b++)
     {
+#if HIP_ENABLED || CUDA_ENABLED
+        gpuFreeHost(rbuf[b]);
+        gpuFreeHost(sbuf[b]);
+#else
         MPI_Free_mem(rbuf[b]);
         MPI_Free_mem(sbuf[b]);
+#endif
     }
 
     RmgFreeHost(psi_q);
@@ -2648,8 +2685,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 #if SYCL_ENABLED && RMG_SYCL_PW_FFT
         pwave->queues[tid].wait();
 #endif
+#if HIP_ENABLED || CUDA_ENABLED
+        gpuFreeHost(wvec[tid]);
+        gpuFreeHost(pvec[tid]);
+#else
         fftw_free(wvec[tid]);
         fftw_free(pvec[tid]);
+#endif
     }
 
 }
