@@ -258,6 +258,12 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
             Kstates[is].eig[1] = Kstates[is].eig[0];
         }
 
+        // We break after 1 mu_cycle when exact exchange is active which
+        // turns the RMM-DIIS into a single steepest descents step. This
+        // produces slower convergence in the inner loop but is much
+        // more stable.
+        if(ct.xc_is_hybrid && Functional::is_exx_active()) break;
+
         RmgTimer RTO("3-MgridSubspace: ortho");
         int stop = std::min(first+block_size, this->nstates-first);
         MGOrtho.orthogonalize(first, stop, this->orbital_storage, true);
