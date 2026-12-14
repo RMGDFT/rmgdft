@@ -495,15 +495,10 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
         rmg::sync_device();
         for (int is = 0; is < N; is++) Kstates[first + is].eig[0] = global_eigvals[first + is];
 
-        // We break after 1 mu_cycle when exact exchange is active which
-        // turns the RMM-DIIS into a single steepest descents step. This
-        // produces slower convergence in the inner loop but is much
-        // more stable.
-        if(ct.xc_is_hybrid && Functional::is_exx_active()) break;
-
         RmgTimer RTO("3-MgridSubspace: ortho");
         int stop = std::min(first+block_size, this->nstates-first);
         MGOrtho.orthogonalize(first, stop, this->orbital_storage, true);
+        rmg::sync_device();
 
     }
 
