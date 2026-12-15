@@ -84,6 +84,10 @@ void FftLaplacian(std::complex<double> *x, std::complex<double> *lapx, Pw &pwave
 
 void FftFilter(double *x, Pw &pwaves, Pw &c_pwaves, int type);
 void FftFilter(double *x, Pw &pwaves, Pw &c_pwaves, double factor);
+
+void FftFilter(double *x, Pw &pwaves, double factor);
+void FftFilter(std::complex<double> *x, Pw &pwaves, double factor);
+
 void FftFilter(fgobj<double> &x, Pw &pwaves, Pw &c_pwaves, int type);
 void FftFilter(fgobj<double> &x, Pw &pwaves, Pw &c_pwaves, double factor);
 void FftFilterPair(double *x, double *y, Pw &pwaves, Pw &c_pwaves);
