@@ -53,6 +53,8 @@ template ortho<double>::~ortho(void);
 template ortho<std::complex<double>>::~ortho(void);
 template void ortho<double>::orthogonalize(int, int, double *, bool);
 template void ortho<std::complex<double>>::orthogonalize(int, int, std::complex<double>*, bool);
+template void ortho<double>::orthogonalize_lowdin(double *, int);
+template void ortho<std::complex<double>>::orthogonalize_lowdin(std::complex<double>*, int);
 template void ortho<double>::orthogonalize_scalapack(int, double *);
 template void ortho<std::complex<double>>::orthogonalize_scalapack(int, std::complex<double>*);
 
@@ -292,6 +294,155 @@ template <class T> void ortho<T>::orthogonalize(int nbase, int notcon, T *psi, b
             (size_t)notcon * (size_t)this->pbasis * sizeof(T), gpuMemcpyDeviceToHost);
 #endif
     rmg::sync_device();
+}
+
+
+template <class T> void ortho<T>::orthogonalize_lowdin(T *psi, int nstates)
+{
+    if(!ct.norm_conserving_pp) return;
+
+    if (nstates <= 0) return;
+
+    double vel = Rmg_L.get_omega() /
+        ((double)((size_t)Rmg_G->get_NX_GRID(1) * (size_t)Rmg_G->get_NY_GRID(1) * (size_t)Rmg_G->get_NZ_GRID(1)));
+
+    char *trans_n = "n";
+    char *trans_t = "t";
+    char *trans_c = "c";
+    char *trans_a = std::is_same_v<T, std::complex<double>> ? trans_c : trans_t;
+
+    T zero(0.0), one(1.0), alphavel(vel);
+    size_t msize  = static_cast<size_t>(nstates) * nstates;
+    size_t wfsize = static_cast<size_t>(pbasis) * nstates;
+
+    std::vector<T> O_h(msize, zero);
+    std::vector<T> U_scaled(msize, zero);
+    std::vector<T> X_h(msize, zero);
+    std::vector<double> evals(nstates, 0.0);
+
+#if HIP_ENABLED || CUDA_ENABLED
+    T *psi_d, *psi_tmp_d, *U_d, *O_d, *X_d;
+    rmg_device_pool->malloc(&psi_d, wfsize);
+    rmg_device_pool->malloc(&psi_tmp_d, wfsize);
+    rmg_device_pool->malloc(&U_d, msize);
+    rmg_device_pool->malloc(&O_d, msize);
+    rmg_device_pool->malloc(&X_d, msize);
+    gpuMemcpy(psi_d, psi, wfsize * sizeof(T), gpuMemcpyHostToDevice);
+#elif SYCL_ENABLED
+    T *psi_d, *psi_tmp_d, *U_d, *O_d, *X_d;
+    gpuMalloc((void **)&psi_d, wfsize * sizeof(T));
+    gpuMalloc((void **)&psi_tmp_d, wfsize * sizeof(T));
+    gpuMalloc((void **)&U_d, msize * sizeof(T));
+    gpuMalloc((void **)&O_d, msize * sizeof(T));
+    gpuMalloc((void **)&X_d, msize * sizeof(T));
+    gpuMemcpy(psi_d, psi, wfsize * sizeof(T), gpuMemcpyHostToDevice);
+#else
+    T *psi_d = psi;
+    std::vector<T> psi_tmp_h(wfsize);
+    T *psi_tmp_d = psi_tmp_h.data();
+    T *U_d = U_scaled.data();
+    T *O_d = O_h.data();
+    T *X_d = X_h.data();
+#endif
+
+    // 1. Compute local overlap matrix O = psi^H * psi * vel
+    rmg::gemm(trans_a, trans_n, nstates, nstates, pbasis, alphavel,
+              psi_d, pbasis, psi_d, pbasis, zero, O_d, nstates);
+    rmg::sync_device();
+
+#if (HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED) && !GPU_AWARE_MPI
+    gpuMemcpy(O_h.data(), O_d, msize * sizeof(T), gpuMemcpyDeviceToHost);
+    rmg::sync_device();
+    rmg::block_allreduce(O_h.data(), msize, pct.grid_comm);
+#else
+    rmg::block_allreduce(O_d, msize, pct.grid_comm);
+    rmg::sync_device();
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
+    gpuMemcpy(O_h.data(), O_d, msize * sizeof(T), gpuMemcpyDeviceToHost);
+    rmg::sync_device();
+#endif
+#endif
+
+    // 2. Eigendecomposition on host: O_h = U * diag(evals) * U^H
+    // (O_h is overwritten with eigenvectors U)
+    int info = 0, lwork = -1, liwork = -1, iwork_query = 0;
+    if constexpr (std::is_same_v<T, double>) {
+        double work_query = 0.0;
+        dsyevd("V", "L", &nstates, O_h.data(), &nstates, evals.data(),
+               &work_query, &lwork, &iwork_query, &liwork, &info);
+        lwork  = static_cast<int>(work_query);
+        liwork = iwork_query;
+        std::vector<double> work(lwork);
+        std::vector<int> iwork(liwork);
+        dsyevd("V", "U", &nstates, O_h.data(), &nstates, evals.data(),
+               work.data(), &lwork, iwork.data(), &liwork, &info);
+    } else {
+        int lrwork = -1;
+        std::complex<double> work_query(0.0);
+        double rwork_query = 0.0;
+        zheevd("V", "U", &nstates, (double *)O_h.data(), &nstates, evals.data(),
+               (double *)&work_query, &lwork, &rwork_query, &lrwork, &iwork_query, &liwork, &info);
+        lwork  = static_cast<int>(work_query.real());
+        lrwork = static_cast<int>(rwork_query);
+        liwork = iwork_query;
+        std::vector<std::complex<double>> work(lwork);
+        std::vector<double> rwork(lrwork);
+        std::vector<int> iwork(liwork);
+        zheevd("V", "U", &nstates, (double *)O_h.data(), &nstates, evals.data(),
+               (double *)work.data(), &lwork, rwork.data(), &lrwork, iwork.data(), &liwork, &info);
+    }
+
+    if (info != 0) {
+        throw RmgFatalException() << "Error in " << __FILE__ << " at line " << __LINE__
+                                  << ". dsyevd/zheevd failed with info = " << info << "\n";
+    }
+
+    // 3. Scale columns of U by 1 / sqrt(lambda_i): U_scaled = U * Lambda^(-1/2)
+    const double eig_tol = 1.0e-14;
+    for (int j = 0; j < nstates; ++j) {
+        double inv_sqrt_ev = (evals[j] > eig_tol) ? (1.0 / std::sqrt(evals[j])) : 0.0;
+        T scale(inv_sqrt_ev);
+        for (int i = 0; i < nstates; ++i) {
+            U_scaled[static_cast<size_t>(j) * nstates + i] =
+                O_h[static_cast<size_t>(j) * nstates + i] * scale;
+        }
+    }
+
+    // 4. Reconstruct O^(-1/2) = U_scaled * U^H
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
+    gpuMemcpy(O_d, O_h.data(), msize * sizeof(T), gpuMemcpyHostToDevice);
+    gpuMemcpy(U_d, U_scaled.data(), msize * sizeof(T), gpuMemcpyHostToDevice);
+    rmg::sync_device();
+#endif
+    rmg::gemm(trans_n, trans_a, nstates, nstates, nstates, one,
+              U_d, nstates, O_d, nstates, zero, X_d, nstates);
+    rmg::sync_device();
+
+    // 5. Rotate wavefunctions: psi = psi * O^(-1/2)
+    rmg::gemm(trans_n, trans_n, pbasis, nstates, nstates, one,
+              psi_d, pbasis, X_d, nstates, zero, psi_tmp_d, pbasis);
+    rmg::sync_device();
+
+#if HIP_ENABLED || CUDA_ENABLED
+    gpuMemcpy(psi, psi_tmp_d, wfsize * sizeof(T), gpuMemcpyDeviceToHost);
+    rmg::sync_device();
+    rmg_device_pool->free(X_d);
+    rmg_device_pool->free(O_d);
+    rmg_device_pool->free(U_d);
+    rmg_device_pool->free(psi_tmp_d);
+    rmg_device_pool->free(psi_d);
+#elif SYCL_ENABLED
+    gpuMemcpy(psi, psi_tmp_d, wfsize * sizeof(T), gpuMemcpyDeviceToHost);
+    rmg::sync_device();
+    gpuFree(X_d);
+    gpuFree(O_d);
+    gpuFree(U_d);
+    gpuFree(psi_tmp_d);
+    gpuFree(psi_d);
+#else
+    std::copy(psi_tmp_h.begin(), psi_tmp_h.end(), psi);
+#endif
+
 }
 
 template <class T> void ortho<T>::orthogonalize_scalapack(int notcon, T *psi)
