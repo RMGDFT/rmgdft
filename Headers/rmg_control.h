@@ -191,6 +191,7 @@ public:
     bool ExxIntChol;
     int exxdiv_treatment;
     bool gamma_extrapolation;
+    double exx_filter_fraction;
 
     /* Exx convergence multiplier. Threshold checked in the inner (Scf) is multiplied by this */
     double exx_convergence_factor;

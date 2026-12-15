@@ -44,6 +44,7 @@
 #include "HdfHelpers.h"
 #include "Gpufuncs.h"
 #include "rmg_reduce.h"
+#include "rmg_ortho.h"
 
 using namespace hdfHelper;
 // This class implements exact exchange for delocalized orbitals.
@@ -2291,6 +2292,10 @@ template <class T> void Exxbase<T>::WriteWfsToSingleFile()
         int dis_dim = G.get_P0_BASIS(1);
 
         wfptr = &psi[(ik * ct.max_states * dis_dim) * ct.noncoll_factor];
+        // Stores a copy of the wavefunctions in upper half of orbital storage and
+        // filters the lower half by factor so they can be written to disk then
+        // original are copied back at the end of the loop
+        filter_wfgrid(wfptr, ct.exx_filter_fraction);
 
         dis_dim = dis_dim * nstates;
         MPI_File_write_all(mpi_fhand, wfptr, dis_dim, wftype, &status);
@@ -2301,6 +2306,14 @@ template <class T> void Exxbase<T>::WriteWfsToSingleFile()
 
         MPI_Barrier(G.comm);
         MPI_File_close(&mpi_fhand);
+        // Copy original orbitals back
+        if(ct.exx_filter_fraction < 1.0)
+        {
+            std::memcpy(&psi[(ik * ct.max_states * G.get_P0_BASIS(1)) * ct.noncoll_factor], 
+                    &psi[(size_t)nstates * (size_t)ct.noncoll_factor * (size_t)G.get_P0_BASIS(1)],
+                    (size_t)nstates * (size_t)G.get_P0_BASIS(1)*sizeof(T)*(size_t)ct.noncoll_factor);
+        }
+
     }
     MPI_Type_free(&grid_c);
     fflush(NULL);
@@ -2813,6 +2826,25 @@ template <class T> void Exxbase<T>::setup_exxdiv()
     }
 }
 
+template <class T> void Exxbase<T>::filter_wfgrid(T *psi, double factor)
+{
+    if(factor == 1.0) return;
+
+    size_t wfstride = G.get_P0_BASIS(1);
+    std::memcpy(&psi[(size_t)nstates * (size_t)ct.noncoll_factor * wfstride],
+                psi, (size_t)nstates * (size_t)wfstride*sizeof(T)*(size_t)ct.noncoll_factor);
+    T *tpsi = psi;
+    for(int is=0;is < ct.noncoll_factor*nstates_occ;is++)
+    {
+        FftFilter(tpsi, *coarse_pwaves, factor);
+        tpsi += wfstride;
+    }
+
+    // Doesn't seem to make much difference
+    rmg::ortho<T> MGOrtho(nstates_occ, wfstride*ct.noncoll_factor);
+    MGOrtho.orthogonalize_lowdin(psi, nstates_occ);
+
+}
 
 template void Exxbase<double>::Remap(double *, double *);
 template void Exxbase<std::complex<double>>::Remap(std::complex<double> *, std::complex<double> *);

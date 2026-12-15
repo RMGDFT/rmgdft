@@ -138,6 +138,7 @@ private:
     double exxdiv = 0.0;
 
 
+    void filter_wfgrid(T *psi, double factor);
     void fftpair_gamma(double *psi_i, double *psi_j, double *p, double *workbuf, double *coul_fac, double *vg);
     void fftpair_gamma(double *psi_i, double *psi_j, double *p, float *workbuf, double *coul_fac, double *vg);
     void fftpair(T *psi_i, T*psi_j, std::complex<double> *p, double *);

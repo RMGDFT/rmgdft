@@ -1384,6 +1384,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "consistency has been achieved. ",
             "exx_convergence_criterion must lie in the range (1.0e-12,1.0e-6). Resetting to default value of 1.0e-9. ", XC_OPTIONS);
 
+    If.RegisterInputKey("exx_filter_fraction", &lc.exx_filter_fraction, 0.1, 1.0, 1.0,
+            CHECK_AND_FIX, OPTIONAL,
+            "The wavefunctions used for the exact exchange kernel are filtered in G-space "
+            "by this fraction with the default value of 1.0 meaning no filtering. ",
+            "exx_filter_fraction must lie in the range (0.1, 1.0). Resetting to default value of 1.0. ",
+            XC_OPTIONS|EXPERIMENTAL_OPTION);
+
     If.RegisterInputKey("exx_energy_convergence_criterion", &lc.exx_energy_convergence_criterion, 0.0, 1.0e-2, 0.0,
             CHECK_AND_FIX, OPTIONAL,
             "Optional EXX exit criterion in Ha on |f1 - (f0+f2)/2|, where f0, f1 and f2 are the Fock energies of the "

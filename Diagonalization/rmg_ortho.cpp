@@ -376,6 +376,7 @@ template <class T> void ortho<T>::orthogonalize_lowdin(T *psi, int nstates)
         std::vector<int> iwork(liwork);
         dsyevd("V", "U", &nstates, O_h.data(), &nstates, evals.data(),
                work.data(), &lwork, iwork.data(), &liwork, &info);
+        MPI_Bcast((double *)O_h.data(), nstates*nstates, MPI_DOUBLE, 0, pct.grid_comm);
     } else {
         int lrwork = -1;
         std::complex<double> work_query(0.0);
@@ -390,6 +391,7 @@ template <class T> void ortho<T>::orthogonalize_lowdin(T *psi, int nstates)
         std::vector<int> iwork(liwork);
         zheevd("V", "U", &nstates, (double *)O_h.data(), &nstates, evals.data(),
                (double *)work.data(), &lwork, rwork.data(), &lrwork, iwork.data(), &liwork, &info);
+        MPI_Bcast((double *)O_h.data(), 2*nstates*nstates, MPI_DOUBLE, 0, pct.grid_comm);
     }
 
     if (info != 0) {
