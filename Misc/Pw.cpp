@@ -305,14 +305,14 @@ void Pw::pw_internal (rmg::grid &G, Lattice &L, int ratio, bool gamma_flag, bool
           if(status != rocfft_status_success) printf("ERROR making C2C plans.\n");
           work_size = std::max(work_size, tmp_size);
 
-          status = rocfft_plan_create(&gpu_plans_d2z[0], rocfft_placement_notinplace, 
+          status = rocfft_plan_create(&gpu_plans_d2z[0], rocfft_placement_inplace, 
                    rocfft_transform_type_real_forward, rocfft_precision_double, 3, lengths, 1, NULL);
           if(status != rocfft_status_success) printf("ERROR making D2Z plans.\n");
           status = rocfft_plan_get_work_buffer_size(gpu_plans_d2z[0], &tmp_size);
           if(status != rocfft_status_success) printf("ERROR making D2Z plans.\n");
           work_size = std::max(work_size, tmp_size);
 
-          status = rocfft_plan_create(&gpu_plans_z2d[0], rocfft_placement_notinplace, 
+          status = rocfft_plan_create(&gpu_plans_z2d[0], rocfft_placement_inplace, 
                    rocfft_transform_type_real_inverse, rocfft_precision_double, 3, lengths, 1, NULL);
           if(status != rocfft_status_success) printf("ERROR making Z2D plans.\n");
           status = rocfft_plan_get_work_buffer_size(gpu_plans_z2d[0], &tmp_size);
@@ -636,7 +636,7 @@ void Pw::FftForward (double * in, std::complex<double> * out, bool copy_to_dev, 
       double *tptr = (double *)host_bufs[tid];
       if(copy_to_dev)
       {
-          if(tptr != in)  for(size_t i = 0;i < pbasis;i++) tptr[i] = in[i];
+          if(tptr != in)  for(size_t i = 0;i < global_basis_alloc;i++) tptr[i] = in[i];
 	  gpuMemcpyAsync(dev_bufs[tid], host_bufs[tid], global_basis_alloc*sizeof(double), gpuMemcpyHostToDevice, streams[tid]);
       }
       cufftExecD2Z(gpu_plans_d2z[tid], (cufftDoubleReal*)dev_bufs[tid], (cufftDoubleComplex*)dev_bufs[tid]);
@@ -1417,14 +1417,15 @@ Pw::~Pw(void)
           gpuStreamDestroy(streams[i]);
 
 #elif HIP_ENABLED
+      // Only one plan needed for all threads with rocfft
+      rocfft_plan_destroy(gpu_plans[0]);
+      rocfft_plan_destroy(gpu_plans_f[0]);
+      rocfft_plan_destroy(gpu_plans_r2c[0]);
+      rocfft_plan_destroy(gpu_plans_c2r[0]);
+      rocfft_plan_destroy(gpu_plans_d2z[0]);
+      rocfft_plan_destroy(gpu_plans_z2d[0]);
       for (int i = 0; i < num_streams; i++)
       {
-         rocfft_plan_destroy(gpu_plans[i]);
-         rocfft_plan_destroy(gpu_plans_f[i]);
-         rocfft_plan_destroy(gpu_plans_r2c[i]);
-         rocfft_plan_destroy(gpu_plans_c2r[i]);
-         rocfft_plan_destroy(gpu_plans_d2z[i]);
-         rocfft_plan_destroy(gpu_plans_z2d[i]);
          if(use_internal_buffers)
          {
              gpuFreeHost(host_bufs[i]);
