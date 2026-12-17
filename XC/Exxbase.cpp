@@ -26,6 +26,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <iterator>
+#include <climits>
+#include <cstring>
+#include <algorithm>
 #include <omp.h>
 
 #include "WriteEshdf.h"
@@ -45,6 +48,7 @@
 #include "Gpufuncs.h"
 #include "rmg_reduce.h"
 #include "rmg_ortho.h"
+#include "ExxGpuGamma.h"
 
 using namespace hdfHelper;
 // This class implements exact exchange for delocalized orbitals.
@@ -895,11 +899,476 @@ template <class T> void Exxbase<T>::setup_gfac(double *kq)
 #endif
 }
 
+// Updates one row of the gamma point exchange potential: the change of every occupied row
+// (r < nocc) enters the RMS sum, then the new row is mixed into vexx (or copied in on the first
+// exchange step and when no mixing is requested). Every row, the last one included, is treated
+// the same way.
+static void exx_update_row(double *vrow, const double *nrow, int pbasis, int r, int nocc, double &rms)
+{
+    if(r < nocc)
+    {
+        double t1 = 0.0;
+        for(int idx=0;idx < pbasis;idx++) t1 += (nrow[idx] - vrow[idx])*(nrow[idx] - vrow[idx]);
+        rms += t1;
+    }
+    double cm = ct.exx_vexx_mixing;
+    if(ct.exx_steps > 0 && cm < 1.0)
+    {
+        for(int idx=0;idx < pbasis;idx++) vrow[idx] = cm*nrow[idx] + (1.0 - cm)*vrow[idx];
+    }
+    else
+    {
+        std::memcpy(vrow, nrow, pbasis * sizeof(double));
+    }
+}
+
+// Number of whole orbitals moved per MPI_Alltoallv in StatesToFull/FullToStates. Keeps the
+// counts on the whole-orbital side below INT_MAX and the temporary buffer near 2 GB.
+static int transpose_substep(size_t ngrid, size_t elsize)
+{
+    size_t by_int = (size_t)INT_MAX / ngrid;
+    size_t by_mem = ((size_t)2 << 30) / (ngrid * elsize);
+    return (int)std::max<size_t>(1, std::min(by_int, by_mem));
+}
+
+template void Exxbase<double>::StatesToFull(double *, const std::vector<int> &, const std::vector<int> &, double *,
+        const std::function<void(double *, int, int)> &);
+template void Exxbase<std::complex<double>>::StatesToFull(std::complex<double> *, const std::vector<int> &,
+        const std::vector<int> &, std::complex<double> *, const std::function<void(std::complex<double> *, int, int)> &);
+template <class T> void Exxbase<T>::StatesToFull(T *local, const std::vector<int> &start, const std::vector<int> &count, T *full,
+        const std::function<void(T *, int, int)> &sink)
+{
+    MPI_Datatype wtype = (typeid(T) == typeid(std::complex<double>)) ? MPI_DOUBLE_COMPLEX : MPI_DOUBLE;
+    int npes = G.get_NPES();
+    int me = G.get_rank();
+    size_t gdimy = (size_t)G.get_NY_GRID(1);
+    size_t gdimz = (size_t)G.get_NZ_GRID(1);
+    size_t ngrid = (size_t)G.get_NX_GRID(1) * gdimy * gdimz;
+
+    // Sending side counts in local orbital pieces (pbasis values), so displacements are state
+    // numbers. Receiving side counts in values, bounded by the sub step size.
+    MPI_Datatype piece;
+    MPI_Type_contiguous(pbasis, wtype, &piece);
+    MPI_Type_commit(&piece);
+
+    int sub = transpose_substep(ngrid, sizeof(T));
+    int maxc = *std::max_element(count.begin(), count.end());
+    std::vector<int> scnt(npes), sdsp(npes), rcnt(npes), rdsp(npes);
+    std::vector<T> rbuf;
+
+    for(int u0 = 0;u0 < maxc;u0 += sub)
+    {
+        size_t nmine = (size_t)std::max(0, std::min(sub, count[me] - u0));
+        for(int q = 0;q < npes;q++)
+        {
+            scnt[q] = std::max(0, std::min(sub, count[q] - u0));
+            sdsp[q] = start[q] + u0;
+            rcnt[q] = (int)(nmine * (size_t)recvcounts[q]);
+            rdsp[q] = (int)(nmine * recvoffsets[q]);
+        }
+        rbuf.resize(nmine * ngrid);
+        MPI_Alltoallv(local, scnt.data(), sdsp.data(), piece, rbuf.data(), rcnt.data(), rdsp.data(), wtype, G.comm);
+        if(sink)
+        {
+            sink(rbuf.data(), (int)nmine, u0);
+            continue;
+        }
+
+        // rbuf holds, for each source rank, its subdomain of every state in this sub step.
+        T *out = full + (size_t)u0 * ngrid;
+#pragma omp parallel for collapse(2)
+        for(int q = 0;q < npes;q++)
+        {
+            for(int k = 0;k < (int)nmine;k++)
+            {
+                size_t dx = (size_t)dimsx[q], dy = (size_t)dimsy[q], dz = (size_t)dimsz[q];
+                size_t xo = (size_t)xoffsets[q], yo = (size_t)yoffsets[q], zo = (size_t)zoffsets[q];
+                const T *src = &rbuf[nmine * recvoffsets[q] + (size_t)k * (size_t)recvcounts[q]];
+                T *dst = &out[(size_t)k * ngrid];
+                for(size_t ix = 0;ix < dx;ix++)
+                    for(size_t iy = 0;iy < dy;iy++)
+                        for(size_t iz = 0;iz < dz;iz++)
+                            dst[(ix + xo) * gdimy * gdimz + (iy + yo) * gdimz + iz + zo] = src[ix * dy * dz + iy * dz + iz];
+            }
+        }
+    }
+    MPI_Type_free(&piece);
+}
+
+template void Exxbase<double>::FullToStates(double *, const std::vector<int> &, const std::vector<int> &, double *,
+        const std::function<void(double *, int, int)> &);
+template void Exxbase<std::complex<double>>::FullToStates(std::complex<double> *, const std::vector<int> &,
+        const std::vector<int> &, std::complex<double> *, const std::function<void(std::complex<double> *, int, int)> &);
+template <class T> void Exxbase<T>::FullToStates(T *full, const std::vector<int> &start, const std::vector<int> &count, T *local,
+        const std::function<void(T *, int, int)> &source)
+{
+    MPI_Datatype wtype = (typeid(T) == typeid(std::complex<double>)) ? MPI_DOUBLE_COMPLEX : MPI_DOUBLE;
+    int npes = G.get_NPES();
+    int me = G.get_rank();
+    size_t gdimy = (size_t)G.get_NY_GRID(1);
+    size_t gdimz = (size_t)G.get_NZ_GRID(1);
+    size_t ngrid = (size_t)G.get_NX_GRID(1) * gdimy * gdimz;
+
+    MPI_Datatype piece;
+    MPI_Type_contiguous(pbasis, wtype, &piece);
+    MPI_Type_commit(&piece);
+
+    int sub = transpose_substep(ngrid, sizeof(T));
+    int maxc = *std::max_element(count.begin(), count.end());
+    std::vector<int> scnt(npes), sdsp(npes), rcnt(npes), rdsp(npes);
+    std::vector<T> sbuf;
+
+    for(int u0 = 0;u0 < maxc;u0 += sub)
+    {
+        size_t nmine = (size_t)std::max(0, std::min(sub, count[me] - u0));
+        sbuf.resize(nmine * ngrid);
+        if(source)
+        {
+            source(sbuf.data(), (int)nmine, u0);
+        }
+        else
+        {
+        const T *in = full + (size_t)u0 * ngrid;
+#pragma omp parallel for collapse(2)
+        for(int q = 0;q < npes;q++)
+        {
+            for(int k = 0;k < (int)nmine;k++)
+            {
+                size_t dx = (size_t)dimsx[q], dy = (size_t)dimsy[q], dz = (size_t)dimsz[q];
+                size_t xo = (size_t)xoffsets[q], yo = (size_t)yoffsets[q], zo = (size_t)zoffsets[q];
+                T *dst = &sbuf[nmine * recvoffsets[q] + (size_t)k * (size_t)recvcounts[q]];
+                const T *src = &in[(size_t)k * ngrid];
+                for(size_t ix = 0;ix < dx;ix++)
+                    for(size_t iy = 0;iy < dy;iy++)
+                        for(size_t iz = 0;iz < dz;iz++)
+                            dst[ix * dy * dz + iy * dz + iz] = src[(ix + xo) * gdimy * gdimz + (iy + yo) * gdimz + iz + zo];
+            }
+        }
+        }
+
+        for(int q = 0;q < npes;q++)
+        {
+            scnt[q] = (int)(nmine * (size_t)recvcounts[q]);
+            sdsp[q] = (int)(nmine * recvoffsets[q]);
+            rcnt[q] = std::max(0, std::min(sub, count[q] - u0));
+            rdsp[q] = start[q] + u0;
+        }
+        MPI_Alltoallv(sbuf.data(), scnt.data(), sdsp.data(), wtype, local, rcnt.data(), rdsp.data(), piece, G.comm);
+    }
+    MPI_Type_free(&piece);
+}
+
+#if HIP_ENABLED || CUDA_ENABLED
+// Gamma point exchange potential without the wavefunction file.
+//
+// Each rank owns a block of outer states (rows). Rows are processed in tiles of T; for each tile
+// the occupied orbitals make one trip around a ring of all ranks in chunks of C (ExxGpuRing), and
+// every rank adds the contribution of every pair to its own rows on the GPU, so rows need no
+// reduction. Tiles and chunks are cut out of the domain decomposed (filtered) psi with in memory
+// transposes when they are needed, so neither device nor host memory grows with the number of
+// states. The finished rows are transposed back and the RMS change and mixing are applied exactly
+// as in the file based loop below.
+template <> bool Exxbase<double>::VexxGammaRing(double *vexx, bool use_float_fft)
+{
+    if(!ExxGpuRing::Enabled()) return false;
+    if(pwave->pbasis != (size_t)pwave->global_dimx * (size_t)pwave->global_dimy * (size_t)pwave->global_dimz) return false;
+    if(pwave->pbasis > (size_t)INT_MAX) return false;
+    if(ct.noncoll) return false;
+
+    double scale = - 1.0 / (double)pwave->global_basis;
+    double occ_norm = (ct.nspin == 1) ? 0.5 : 1.0;
+    int npes = G.get_NPES();
+    int me = G.get_rank();
+    size_t ngrid = pwave->pbasis;
+    int nx = pwave->global_dimx, ny = pwave->global_dimy, nz = pwave->global_dimz;
+
+    // Same definition as in the file based loop: one past the highest occupied state on any rank.
+    int nocc = 0;
+    for(int st=0;st < nstates;st++) if(occ[st] > 1.0e-6) nocc = st+1;
+    MPI_Allreduce(MPI_IN_PLACE, &nocc, 1, MPI_INT, MPI_MAX, G.comm);
+    if(nocc == 0) return false;
+
+    auto split = [npes](int n, std::vector<int> &start, std::vector<int> &count) {
+        start.assign(npes, 0);
+        count.assign(npes, 0);
+        int block = n / npes, rem = n % npes, s = 0;
+        for(int r = 0;r < npes;r++)
+        {
+            count[r] = block + ((r < rem) ? 1 : 0);
+            start[r] = s;
+            s += count[r];
+        }
+    };
+    // Piece [t*step, t*step+step) of every rank's block.
+    auto piece = [npes](const std::vector<int> &bstart, const std::vector<int> &bcount, int t, int step,
+                        std::vector<int> &start, std::vector<int> &count) {
+        start.resize(npes);
+        count.resize(npes);
+        for(int r = 0;r < npes;r++)
+        {
+            count[r] = std::max(0, std::min(step, bcount[r] - t * step));
+            start[r] = bstart[r] + t * step;
+        }
+    };
+
+    std::vector<int> rstart, rcount, ostart, ocount, ustart, ucount;
+    split(nstates, rstart, rcount);
+    split(nocc, ostart, ocount);
+    // For the symmetric ring every rank holds a balanced share of the occupied states followed by
+    // a balanced share of the unoccupied ones, so all ranks have the same mix of rows.
+    split(nstates - nocc, ustart, ucount);
+    for(int r = 0;r < npes;r++) ustart[r] += nocc;
+    int maxsym = 0;
+    for(int r = 0;r < npes;r++) maxsym = std::max(maxsym, ocount[r] + ucount[r]);
+    int maxrows = *std::max_element(rcount.begin(), rcount.end());
+    int maxj = *std::max_element(ocount.begin(), ocount.end());
+
+    // Tile and chunk sizes from free device memory, the same on every rank.
+#if HIP_ENABLED
+    gpuSetDevice(ct.hip_dev);
+#else
+    gpuSetDevice(ct.cu_dev);
+#endif
+    if(ct.verbose)
+    {
+        // Free device memory at entry, min and max over ranks. A steady decrease from call to call
+        // means device memory is not being returned between calls.
+        size_t fb = 0, tb = 0;
+        ExxGpuRing::DeviceMemory(fb, tb);
+        double fmin = (double)fb / 1.0e9, fmax = fmin;
+        MPI_Allreduce(MPI_IN_PLACE, &fmin, 1, MPI_DOUBLE, MPI_MIN, G.comm);
+        MPI_Allreduce(MPI_IN_PLACE, &fmax, 1, MPI_DOUBLE, MPI_MAX, G.comm);
+        if(pct.gridpe == 0)
+            printf("Exx: free device memory at entry %.2f .. %.2f GB of %.2f GB (exx step %d)\n",
+                   fmin, fmax, (double)tb / 1.0e9, ct.exx_steps);
+        fflush(stdout);
+    }
+    int T = 0, C = 0;
+    int sizes[2] = {INT_MAX, INT_MAX};
+    if(ExxGpuRing::ChooseSizes(nx, ny, nz, use_float_fft, ExxGpuRing::DefaultMaxBatch(), std::max(maxrows, maxsym), maxj, T, C))
+    {
+        sizes[0] = T;
+        sizes[1] = C;
+    }
+    else
+    {
+        sizes[0] = sizes[1] = 0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, sizes, 2, MPI_INT, MPI_MIN, G.comm);
+    T = sizes[0];
+    C = sizes[1];
+    if(T < 1 || C < 1)
+    {
+        if(pct.gridpe == 0) printf("Exx: not enough device memory for the GPU ring. Using the file based path.\n");
+        return false;
+    }
+
+    std::vector<double> w(nocc);
+    for(int j = 0;j < nocc;j++) w[j] = scale * occ_norm * occ[j];
+
+    ExxGpuRing *ring = nullptr;
+    int ok = 1;
+    try
+    {
+        ring = new ExxGpuRing(nx, ny, nz, w.data(), nocc, gfac_dev_packed, use_float_fft,
+                              ExxGpuRing::DefaultMaxBatch(), T, C);
+    }
+    catch(const std::exception &e)
+    {
+        printf("Exx rank %d: %s\n", me, e.what());
+        ok = 0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, G.comm);
+    if(!ok)
+    {
+        delete ring;
+        if(pct.gridpe == 0) printf("Exx: GPU ring setup failed. Using the file based path.\n");
+        return false;
+    }
+
+    // Symmetric ring when all of a rank's rows fit in one tile (T is the same on every rank), unless
+    // switched off with RMG_EXX_SYM=0. Otherwise the rows are processed in tiles without symmetry.
+    const char *symenv = std::getenv("RMG_EXX_SYM");
+    bool sym = (T >= maxsym) && !(symenv && std::strcmp(symenv, "0") == 0);
+    int ntiles = sym ? 1 : (maxrows + T - 1) / T;
+    int nchunks = (maxj + C - 1) / C;
+    if(ct.verbose && pct.gridpe == 0)
+        printf("Exx: GPU ring over %d ranks%s: up to %d rows in %d tile(s) of %d, up to %d occupied orbitals "
+               "in %d chunk(s) of %d, batch %d\n", npes, sym ? " (symmetric)" : "", sym ? maxsym : maxrows,
+               ntiles, T, maxj, nchunks, C, ring->BatchSize());
+
+    // Reorder the transposed pieces on the GPU when the decomposition is a regular slab grid
+    // (it always is in RMG); otherwise reorder on the host. Every rank must take the same path.
+    int gpu_xfer = 0;
+    try
+    {
+        gpu_xfer = ring->SetLayout(dimsx, dimsy, dimsz, xoffsets, yoffsets, zoffsets, recvcounts, recvoffsets) ? 1 : 0;
+    }
+    catch(const std::exception &e)
+    {
+        gpu_xfer = 0;
+    }
+    MPI_Allreduce(MPI_IN_PLACE, &gpu_xfer, 1, MPI_INT, MPI_MIN, G.comm);
+    if(ct.verbose && pct.gridpe == 0 && !gpu_xfer)
+        printf("Exx: transposes reordered on the host\n");
+
+    std::vector<double> rows, chunk;
+    if(!gpu_xfer)
+    {
+        rows.resize((size_t)T * ngrid);
+        chunk.resize((size_t)C * ngrid);
+    }
+    std::vector<double> vnew((size_t)nstates * (size_t)pbasis);
+    std::vector<int> tstart, tcount, cstart, ccount;
+    auto load_rows = [ring](double *p, int n, int u0) { ring->LoadRowsSub(p, n, u0); };
+    auto load_chunk = [ring](double *p, int n, int u0) { ring->LoadChunkSub(p, n, u0); };
+    auto pack_rows = [ring](double *p, int n, int u0) { ring->PackRowsSub(p, n, u0); };
+
+    // Filter and orthogonalise as WriteWfsToSingleFile does. psi is restored at the end.
+    {
+        RmgTimer RT1("5-Functional: Exx filter");
+        filter_wfgrid(psi, ct.exx_filter_fraction);
+    }
+
+    // A failure inside the ring cannot be recovered collectively (other ranks may be waiting on
+    // this one), so report it with the rank and abort the job cleanly instead of dumping core.
+    try
+    {
+        if(sym)
+        {
+            // Rows: occupied share first, then the unoccupied share. Chunks come from the resident
+            // occupied rows, so no transposes are needed for them.
+            int no = ocount[me], nu = ucount[me];
+            auto load_occ = [ring](double *p, int n, int u0) { ring->LoadRowsSub(p, n, u0); };
+            auto load_unocc = [ring, no](double *p, int n, int u0) { ring->LoadRowsSub(p, n, no + u0); };
+            auto pack_occ = [ring](double *p, int n, int u0) { ring->PackRowsSub(p, n, u0); };
+            auto pack_unocc = [ring, no](double *p, int n, int u0) { ring->PackRowsSub(p, n, no + u0); };
+            {
+                RmgTimer RT1("5-Functional: Exx transpose");
+                if(gpu_xfer)
+                {
+                    StatesToFull(psi, ostart, ocount, nullptr, load_occ);
+                    StatesToFull(psi, ustart, ucount, nullptr, load_unocc);
+                }
+                else
+                {
+                    StatesToFull(psi, ostart, ocount, rows.data());
+                    ring->LoadRowsFull(rows.data(), no, 0);
+                    StatesToFull(psi, ustart, ucount, rows.data());
+                    ring->LoadRowsFull(rows.data(), nu, no);
+                }
+            }
+            ring->ResetRows(no + nu);
+
+            for(int c = 0;c < nchunks;c++)
+            {
+                piece(ostart, ocount, c, C, cstart, ccount);
+                ring->LoadChunkFromRows(c * C, ccount[me]);
+                RmgTimer RT1("5-Functional: Exx potential fft");
+                ring->RunSym(G.comm, cstart, ccount, no, ostart[me], c * C);
+            }
+
+            RmgTimer RT1("5-Functional: Exx transpose");
+            if(gpu_xfer)
+            {
+                FullToStates(nullptr, ostart, ocount, vnew.data(), pack_occ);
+                FullToStates(nullptr, ustart, ucount, vnew.data(), pack_unocc);
+            }
+            else
+            {
+                ring->GetRows(rows.data());
+                FullToStates(rows.data(), ostart, ocount, vnew.data());
+                FullToStates(rows.data() + (size_t)no * ngrid, ustart, ucount, vnew.data());
+            }
+        }
+        else
+        for(int t = 0;t < ntiles;t++)
+        {
+            piece(rstart, rcount, t, T, tstart, tcount);
+            {
+                RmgTimer RT1("5-Functional: Exx transpose");
+                if(gpu_xfer)
+                {
+                    StatesToFull(psi, tstart, tcount, nullptr, load_rows);
+                }
+                else
+                {
+                    StatesToFull(psi, tstart, tcount, rows.data());
+                    ring->LoadRowsFull(rows.data(), tcount[me]);
+                }
+            }
+            ring->ResetRows(tcount[me]);
+
+            for(int c = 0;c < nchunks;c++)
+            {
+                piece(ostart, ocount, c, C, cstart, ccount);
+                {
+                    RmgTimer RT1("5-Functional: Exx transpose");
+                    if(gpu_xfer)
+                    {
+                        StatesToFull(psi, cstart, ccount, nullptr, load_chunk);
+                    }
+                    else
+                    {
+                        StatesToFull(psi, cstart, ccount, chunk.data());
+                        ring->LoadChunkFull(chunk.data(), ccount[me]);
+                    }
+                }
+                RmgTimer RT1("5-Functional: Exx potential fft");
+                ring->Run(G.comm, cstart, ccount);
+            }
+
+            RmgTimer RT1("5-Functional: Exx transpose");
+            if(gpu_xfer)
+            {
+                FullToStates(nullptr, tstart, tcount, vnew.data(), pack_rows);
+            }
+            else
+            {
+                ring->GetRows(rows.data());
+                FullToStates(rows.data(), tstart, tcount, vnew.data());
+            }
+        }
+    }
+    catch(const std::exception &e)
+    {
+        fprintf(stderr, "Exx GPU ring, rank %d (%s precision FFTs, T=%d C=%d batch=%d): %s\n",
+                me, use_float_fft ? "single" : "double", T, C, ring->BatchSize(), e.what());
+        fflush(stderr);
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+    delete ring;
+
+    if(ct.exx_filter_fraction < 1.0)
+    {
+        RmgTimer RT1("5-Functional: Exx filter");
+        std::memcpy(psi, &psi[(size_t)nstates * (size_t)pbasis], (size_t)nstates * (size_t)pbasis * sizeof(double));
+    }
+
+    // RMS change over the occupied rows and mixing of every row.
+    double tvexx_RMS = 0.0;
+    for(int r = 0;r < nstates;r++)
+        exx_update_row(&vexx[(size_t)r * (size_t)pbasis], &vnew[(size_t)r * (size_t)pbasis], pbasis, r, nocc, tvexx_RMS);
+
+    double rscale = (double)nocc*(double)G.get_GLOBAL_BASIS(1);
+    MPI_Allreduce(MPI_IN_PLACE, &tvexx_RMS, 1, MPI_DOUBLE, MPI_SUM, this->G.comm);
+    MPI_Allreduce(MPI_IN_PLACE, &tvexx_RMS, 1, MPI_DOUBLE, MPI_SUM, pct.spin_comm);
+    vexx_RMS[ct.exx_steps] += sqrt(tvexx_RMS / rscale);
+    ct.vexx_rms = vexx_RMS[ct.exx_steps];
+
+    MPI_Barrier(G.comm);
+    return true;
+}
+#endif
+
 // These compute the action of the exact exchange operator on all wavefunctions
 // and writes the result into vfile.
 template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 {
     RmgTimer RT0("5-Functional: Exx potential");
+#if HIP_ENABLED || CUDA_ENABLED
+    if(VexxGammaRing(vexx, use_float_fft)) return;
+#endif
     double scale = - 1.0 / (double)pwave->global_basis;
     // occ holds spin occupations in [0,1] for a spin polarized run and [0,2] otherwise.
     double occ_norm = (ct.nspin == 1) ? 0.5 : 1.0;
@@ -990,6 +1459,7 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
         throw RmgFatalException() << "error in Vexx outer read = " << "\n";
     }
 
+
     // Set up outer orbitals with readahead
     size_t rah = 8;
     size_t length = rah * (size_t)pwave->pbasis * sizeof(double);
@@ -1054,27 +1524,8 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 
         // We wait for communication from previous row to finish and then copy it into place
         MPI_Wait(&req, &mrstatus);
-        if(i)
-        {
-            if(i < nstates_occ)
-            {
-                double t1 = 0.0;
-                double *old_vexx = &vexx[(size_t)(i-1) * (size_t)pbasis];
-                for(int idx=0;idx < pbasis;idx++) t1 += (atbuf[idx] - old_vexx[idx])*(atbuf[idx] - old_vexx[idx]);
-                tvexx_RMS += t1;
-            }
-            // Simple mixing
-            double cm = ct.exx_vexx_mixing;
-            double *vptr = &vexx[(size_t)(i-1) * (size_t)pbasis];
-            if( ct.exx_steps > 0 && ct.exx_vexx_mixing < 1.0)
-            {
-                for(int ii=0;ii < pbasis;ii++) vptr[ii] = cm*atbuf[ii] + (1.0 - cm)*vptr[ii];
-            }
-            else
-            {
-                memcpy(vptr, atbuf, pbasis * sizeof(double));
-            }
-        }
+        // Row i-1 has arrived: RMS change (occupied rows) and mixing.
+        if(i) exx_update_row(&vexx[(size_t)(i-1) * (size_t)pbasis], atbuf, pbasis, i-1, nstates_occ, tvexx_RMS);
 
         // Remap so we can use MPI_Reduce_scatter
         Remap(vexx_global, atbuf);
@@ -1089,7 +1540,7 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 
     // Wait for last transfer to finish and then copy data to correct location
     MPI_Wait(&req, &mrstatus);
-    memcpy(&vexx[(size_t)(nstates-1) * (size_t)pbasis], atbuf, pbasis * sizeof(double));
+    exx_update_row(&vexx[(size_t)(nstates-1) * (size_t)pbasis], atbuf, pbasis, nstates-1, nstates_occ, tvexx_RMS);
 
     scale = (double)nstates_occ*(double)G.get_GLOBAL_BASIS(1);
     MPI_Allreduce(MPI_IN_PLACE, &tvexx_RMS, 1, MPI_DOUBLE, MPI_SUM, this->G.comm);

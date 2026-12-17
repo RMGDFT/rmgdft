@@ -28,6 +28,7 @@
 
 #include <string>
 #include <vector>
+#include <functional>
 #include <set>
 #include <complex>
 #include <mutex>
@@ -173,6 +174,21 @@ private:
     void UnpadR2C(float *in, float *out);
     void UnpadR2C_Accumulate(double *in, double *psi_j, double *vg, double scale);
     void UnpadR2C_Accumulate(float *in, double *psi_j, double *vg, double scale);
+
+    // In memory redistribution between the domain decomposed orbital layout (all states,
+    // pbasis local points each) and whole orbitals on the global grid for a block distribution
+    // of states (rank r gets states [start[r], start[r]+count[r])). Both are collective on G.comm.
+    // Both work in sub steps of a bounded number of orbitals. With a sink (source) the whole
+    // orbital side is not touched: the sink gets the pieces received in each sub step instead of
+    // having them reordered into full, and the source fills the pieces to send for each sub step
+    // (arguments: pieces, orbitals in the sub step, first orbital of the sub step).
+    void StatesToFull(T *local, const std::vector<int> &start, const std::vector<int> &count, T *full,
+                      const std::function<void(T *, int, int)> &sink = nullptr);
+    void FullToStates(T *full, const std::vector<int> &start, const std::vector<int> &count, T *local,
+                      const std::function<void(T *, int, int)> &source = nullptr);
+    // Gamma point exchange potential with the GPU ring (no wavefunction file). Returns false,
+    // on every rank, when it does not apply so that Vexx uses the file based path.
+    bool VexxGammaRing(T *vexx, bool use_float_fft);
 
 #if SYCL_ENABLED
     // Device FFTs for the k-point pair products of the local-FFT exchange: one in-order queue per

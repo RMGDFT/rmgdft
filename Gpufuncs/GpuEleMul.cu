@@ -56,7 +56,7 @@ void GpuEleMul(double *dx, double *dy, int n, cudaStream_t stream)
 {
     cudaStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / n;
+    int numBlocks = (n + blockSize - 1) / blockSize;
     MulVec<<<numBlocks, blockSize, 0, stream>>>(dx, dy, n);
     cudaStreamSynchronize(stream);
 }
@@ -65,7 +65,7 @@ void GpuEleMul(double *dx, std::complex<double> *dy, int n, cudaStream_t stream)
 {
     cudaStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / n;
+    int numBlocks = (n + blockSize - 1) / blockSize;
     MulVec<<<numBlocks, blockSize, 0, stream>>>(dx, (cuDoubleComplex *)dy, n);
     cudaStreamSynchronize(stream);
 }
@@ -74,7 +74,7 @@ void GpuEleMul(double *dx, std::complex<float> *dy, int n, cudaStream_t stream)
 {
     cudaStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / n;
+    int numBlocks = (n + blockSize - 1) / blockSize;
     MulVec1<<<numBlocks, blockSize, 0, stream>>>(dx, (cuFloatComplex *)dy, n);
     cudaStreamSynchronize(stream);
 }

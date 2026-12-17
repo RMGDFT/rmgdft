@@ -54,7 +54,7 @@ void GpuEleMul(double *dx, double *dy, int n, hipStream_t stream)
 {
     gpuStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / n;
+    int numBlocks = (n + blockSize - 1) / blockSize;
     hipLaunchKernelGGL(MulVec, dim3(numBlocks), dim3(blockSize), 0, stream, dx, dy, n);
     gpuStreamSynchronize(stream);
 }
@@ -63,7 +63,7 @@ void GpuEleMul(double *dx, std::complex<double> *dy, int n, hipStream_t stream)
 {
     gpuStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / n;
+    int numBlocks = (n + blockSize - 1) / blockSize;
     hipLaunchKernelGGL(MulVec, dim3(numBlocks), dim3(blockSize), 0, stream, dx, (hipDoubleComplex *)dy, n);
     gpuStreamSynchronize(stream);
 }
@@ -72,7 +72,7 @@ void GpuEleMul(double *dx, std::complex<float> *dy, int n, hipStream_t stream)
 {
     gpuStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / n;
+    int numBlocks = (n + blockSize - 1) / blockSize;
     hipLaunchKernelGGL(MulVec1, dim3(numBlocks), dim3(blockSize), 0, stream, dx, (hipFloatComplex *)dy, n);
     gpuStreamSynchronize(stream);
 }

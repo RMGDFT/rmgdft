@@ -162,6 +162,12 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuStreamCreate hipStreamCreate
     #define gpuStreamDestroy hipStreamDestroy
     #define gpuMalloc hipMalloc
+    #define gpuSuccess hipSuccess
+    #define gpuErrorNotReady hipErrorNotReady
+    #define gpuGetLastError hipGetLastError
+    #define gpuGetErrorString hipGetErrorString
+    #define gpuStreamQuery hipStreamQuery
+    #define gpuMemGetInfo hipMemGetInfo
 
 #elif CUDA_ENABLED
     #define gpuError_t cudaError_t
@@ -186,6 +192,12 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuStreamCreate cudaStreamCreate
     #define gpuStreamDestroy cudaStreamDestroy
     #define gpuMalloc cudaMalloc
+    #define gpuSuccess cudaSuccess
+    #define gpuErrorNotReady cudaErrorNotReady
+    #define gpuGetLastError cudaGetLastError
+    #define gpuGetErrorString cudaGetErrorString
+    #define gpuStreamQuery cudaStreamQuery
+    #define gpuMemGetInfo cudaMemGetInfo
 
 #elif SYCL_ENABLED
     #define gpuError_t int

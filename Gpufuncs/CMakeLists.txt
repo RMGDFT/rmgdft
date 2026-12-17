@@ -102,6 +102,7 @@ set(LIB_TYPE STATIC)
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gramsch_update_psi_gpu.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/app8_del2_gpu.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuEleMul.cu
+  ${PROJECT_SOURCE_DIR}/Gpufuncs/ExxGpuGamma.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuProductBr.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/prolong_orthorhombic.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/prolong_hex.cu
@@ -128,6 +129,7 @@ endif()
 set_source_files_properties(
     GpuProductBr.hip.cpp 
     GpuEleMul.hip.cpp 
+    ExxGpuGamma.hip.cpp
     GpuFill.hip.cpp 
     GpuNegate.hip.cpp 
     gramsch_update_psi_gpu.hip.cpp 
@@ -150,6 +152,7 @@ set_source_files_properties(
 hip_add_library(Gpufuncs
     GpuProductBr.hip.cpp
     GpuEleMul.hip.cpp
+    ExxGpuGamma.hip.cpp
     GpuFill.hip.cpp
     GpuNegate.hip.cpp 
     gramsch_update_psi_gpu.hip.cpp
