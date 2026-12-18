@@ -49,6 +49,7 @@ using GpuDoubleComplex = hipDoubleComplex;
 #define GPU_MEMCPY_ASYNC hipMemcpyAsync
 #define GPU_MEMCPY_H2D hipMemcpyHostToDevice
 #define GPU_MEMCPY_D2H hipMemcpyDeviceToHost
+#define GPU_MEMCPY_D2D hipMemcpyDeviceToDevice
 #define GPU_STREAM_SYNC hipStreamSynchronize
 #else
 #include <cuda_runtime.h>
@@ -63,6 +64,7 @@ using GpuDoubleComplex = cuDoubleComplex;
 #define GPU_MEMCPY_ASYNC cudaMemcpyAsync
 #define GPU_MEMCPY_H2D cudaMemcpyHostToDevice
 #define GPU_MEMCPY_D2H cudaMemcpyDeviceToHost
+#define GPU_MEMCPY_D2D cudaMemcpyDeviceToDevice
 #define GPU_STREAM_SYNC cudaStreamSynchronize
 #endif
 
@@ -1032,7 +1034,7 @@ void ProlongGpuBatch::finalize_and_scatter(
             int blocks = static_cast<int>((chunk + threads - 1) / threads);
             add_reduced_buckets_kernel<<<blocks, threads, 0, stream>>>(d_rho_recv_, d_rho_sub, chunk);
         } else {
-            GPU_MEMCPY_ASYNC(d_rho_sub, d_rho_recv_, static_cast<size_t>(chunk) * sizeof(double), hipMemcpyDeviceToDevice, stream);
+            GPU_MEMCPY_ASYNC(d_rho_sub, d_rho_recv_, static_cast<size_t>(chunk) * sizeof(double), GPU_MEMCPY_D2D, stream);
         }
         GPU_STREAM_SYNC(stream);
     } else {

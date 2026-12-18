@@ -111,6 +111,8 @@ set(LIB_TYPE STATIC)
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuRhomatrixConvert.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuCommuteMatrix.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_solver_bridge.cu
+  ${PROJECT_SOURCE_DIR}/Gpufuncs/GetNewRhoGpu.cu
+  ${PROJECT_SOURCE_DIR}/Gpufuncs/ProlongGpuBatch.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_conversions.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_psi_gather.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuTiledM_transpose.cu)
