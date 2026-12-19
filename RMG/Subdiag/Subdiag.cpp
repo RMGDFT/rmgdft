@@ -39,6 +39,7 @@
 #include "blas.h"
 #include "Solvers.h"
 #include "Functional.h"
+#include <cstdlib>
 #include "RmgMatrix.h"
 #include "blas_driver.h"
 
@@ -145,11 +146,45 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     else
         rmg::gemm(trans_a, trans_n, nstates, nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, tmp_arrayT, pbasis_noncoll, beta, Hij.data(), nstates);
 
+    // The off-diagonal elements of H and S are normally summed across ranks in single precision.
+    // Single-precision rounding of about 1e-7 relative limits how far exact exchange can converge, since
+    // it rotates the orbitals and the stored vexx vectors by that much every diagonalization.
+    // Use double precision whenever exact exchange is active, or always with RMG_SUBDIAG_DOUBLE_REDUCE=1.
+    static const bool force_double_reduce = [](){ const char *e = std::getenv("RMG_SUBDIAG_DOUBLE_REDUCE");
+                                                  return e && std::atoi(e) != 0; }();
+    const bool dbl_reduce = force_double_reduce || (ct.xc_is_hybrid && Functional::is_exx_active());
+    const bool is_cmplx = (typeid(KpointType) == typeid(std::complex<double>));
+    const size_t tr_count = (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2;
+    auto pack_tr = [&](KpointType *sq, KpointType *tr) {
+        if(dbl_reduce) {
+            if(is_cmplx) PackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<double> *)tr);
+            else         PackSqToTr("L", nstates, (double *)sq, nstates, (double *)tr);
+        } else {
+            if(is_cmplx) PackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<float> *)tr);
+            else         PackSqToTr("L", nstates, (double *)sq, nstates, (float *)tr);
+        }
+    };
+    auto unpack_tr = [&](KpointType *sq, KpointType *tr) {
+        if(dbl_reduce) {
+            if(is_cmplx) UnPackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<double> *)tr);
+            else         UnPackSqToTr("L", nstates, (double *)sq, nstates, (double *)tr);
+        } else {
+            if(is_cmplx) UnPackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<float> *)tr);
+            else         UnPackSqToTr("L", nstates, (double *)sq, nstates, (float *)tr);
+        }
+    };
+    auto reduce_tr = [&](KpointType *tr) {
+        if(dbl_reduce) rmg::block_allreduce((double *)tr, tr_count, grid_comm);
+        else           rmg::block_allreduce((float *)tr, tr_count, grid_comm);
+    };
+#if HAVE_ASYNC_ALLREDUCE
+    auto ireduce_tr = [&](KpointType *tr, MPI_Request *req) {
+        MPI_Iallreduce(MPI_IN_PLACE, tr, (int)tr_count, dbl_reduce ? MPI_DOUBLE : MPI_FLOAT, MPI_SUM, grid_comm, req);
+    };
+#endif
+
     // Hij is symmetric or Hermetian so pack into triangular array for reduction call. Use Bij for scratch space
-    if(typeid(KpointType) == typeid(std::complex<double>))
-        PackSqToTr("L", nstates, (std::complex<double> *)Hij.data(), nstates, (std::complex<float> *)Bij.data());
-    else
-        PackSqToTr("L", nstates, (double *)Hij.data(), nstates, (float *)Bij.data());
+    pack_tr(Hij.data(), Bij.data());
 
     // Save diagonal elements
     for(int i=0;i < nstates;i++) D[i] = Hij[i*nstates + i];
@@ -159,11 +194,11 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     MPI_Request MPI_reqHij;
     MPI_Request MPI_reqSij;
     if(ct.use_async_allreduce)
-        MPI_Iallreduce(MPI_IN_PLACE, (float *)Bij.data(), (nstates+2) * nstates * factor / 2, MPI_FLOAT, MPI_SUM, grid_comm, &MPI_reqHij);
+        ireduce_tr(Bij.data(), &MPI_reqHij);
     else
-        rmg::block_allreduce((float *)Bij.data(), (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+        reduce_tr(Bij.data());
 #else
-    rmg::block_allreduce((float *)Bij.data(), (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+    reduce_tr(Bij.data());
 #endif
 
     // Compute S matrix
@@ -180,19 +215,16 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     for(int i=0;i < nstates;i++) D[i+nstates] = Sij[i*nstates + i];
 
     // Sij is symmetric or Hermetian so pack into triangular array for reduction call. Use gmatrix for scratch space
-    if(typeid(KpointType) == typeid(std::complex<double>))
-        PackSqToTr("L", nstates, (std::complex<double> *)Sij.data(), nstates, (std::complex<float> *)gmatrix.data());
-    else
-        PackSqToTr("L", nstates, (double *)Sij.data(), nstates, (float *)gmatrix.data());
+    pack_tr(Sij.data(), gmatrix.data());
 
 #if HAVE_ASYNC_ALLREDUCE
     // Asynchronously reduce Sij request
     if(ct.use_async_allreduce)
-        MPI_Iallreduce(MPI_IN_PLACE, (float *)gmatrix.data(), (nstates+2) * nstates * factor / 2, MPI_FLOAT, MPI_SUM, grid_comm, &MPI_reqSij);
+        ireduce_tr(gmatrix.data(), &MPI_reqSij);
     else
-        rmg::block_allreduce((float *)gmatrix.data(), (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+        reduce_tr(gmatrix.data());
 #else
-    rmg::block_allreduce((float *)gmatrix.data(), (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+    reduce_tr(gmatrix.data());
 #endif
 
 
@@ -202,16 +234,8 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     if(ct.use_async_allreduce) MPI_Wait(&MPI_reqSij, MPI_STATUS_IGNORE);
 #endif
 
-    if(typeid(KpointType) == typeid(std::complex<double>))
-    {
-        UnPackSqToTr("L", nstates, (std::complex<double> *)Hij.data(), nstates, (std::complex<float> *)Bij.data());
-        UnPackSqToTr("L", nstates, (std::complex<double> *)Sij.data(), nstates, (std::complex<float> *)gmatrix.data());
-    }
-    else
-    {
-        UnPackSqToTr("L", nstates, (double *)Hij.data(), nstates, (float *)Bij.data());
-        UnPackSqToTr("L", nstates, (double *)Sij.data(), nstates, (float *)gmatrix.data());
-    }
+    unpack_tr(Hij.data(), Bij.data());
+    unpack_tr(Sij.data(), gmatrix.data());
 
     // Reduce diagonal elements in double precision
     MPI_Allreduce(MPI_IN_PLACE, (double *)D, 2 * nstates * factor, MPI_DOUBLE, MPI_SUM, grid_comm);
@@ -257,6 +281,27 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
 
     } // end switch
     delete(RT1);
+
+    // The serial eigensolvers above run on one rank per host and only broadcast within that host
+    // (pct.local_comm), so with more than one host each host computes its own eigenvectors. Threaded
+    // LAPACK, GPU solvers and MPI reductions need not give bitwise identical results on different hosts,
+    // and within a degenerate group of states a tiny difference can select a completely different set
+    // of eigenvectors. Every host would then rotate its part of the grid differently. Broadcast the
+    // result of grid rank 0 to the whole grid communicator so every rank applies the same rotation.
+    // RMG_SUBDIAG_GRID_BCAST=0 turns this off and =1 forces it on a single host.
+    {
+        static const int grid_bcast_env = [](){ const char *e = std::getenv("RMG_SUBDIAG_GRID_BCAST");
+                                                return e ? std::atoi(e) : -1; }();
+        bool grid_bcast = (pct.total_hosts > 1);
+        if(grid_bcast_env == 0) grid_bcast = false;
+        if(grid_bcast_env > 0) grid_bcast = true;
+        if(grid_bcast)
+        {
+            RmgTimer RTB("4-Diagonalization: Eigensolver: grid bcast");
+            MPI_Bcast(gmatrix.data(), factor * nstates * nstates, MPI_DOUBLE, 0, grid_comm);
+            MPI_Bcast(eigs, nstates, MPI_DOUBLE, 0, grid_comm);
+        }
+    }
 
     // If subspace diagonalization is used every step, use eigenvalues obtained here 
     // as the correct eigenvalues

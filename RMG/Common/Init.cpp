@@ -487,6 +487,13 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
 #endif
     }
 
+    // Block diagonalization is only implemented through Subdiag_Scalapack (see CheckSetDefault).
+    if(ct.use_block_diag && (ct.subdiag_driver != SUBDIAG_SCALAPACK) && (ct.subdiag_driver != SUBDIAG_ELPA))
+    {
+        rmg::printlog("\nDisabling use_block_diag as it's only available for scalapack or elpa drivers.\n");
+        ct.use_block_diag = false;
+    }
+
 
     if(ct.BerryPhase)
     {

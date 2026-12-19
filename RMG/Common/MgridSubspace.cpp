@@ -93,7 +93,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
             MgridSubspaceBlockedGpu(nb*bs, irem, bs, vtot_psi, vxc_psi);
          else
 #endif
-             MgridSubspace (nb*bs, bs, irem, vtot_psi, vxc_psi);
+             MgridSubspace (nb*bs, irem, bs, vtot_psi, vxc_psi);
     }
 
 

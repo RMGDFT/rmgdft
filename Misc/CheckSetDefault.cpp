@@ -234,11 +234,15 @@ void CheckSetDefault(void)
         ct.scalapack_block_factor = 32;
     }
 
-    if((ct.subdiag_driver != SUBDIAG_SCALAPACK) && (ct.subdiag_driver != SUBDIAG_ELPA))
+    // Block diagonalization is only implemented through Subdiag_Scalapack. The automatic driver is
+    // resolved later in Init, which repeats this check once the driver is known.
+    if((ct.subdiag_driver != SUBDIAG_SCALAPACK) && (ct.subdiag_driver != SUBDIAG_ELPA) &&
+       (ct.subdiag_driver != SUBDIAG_AUTO))
     {
         if(ct.use_block_diag)
         {
             if(my_rank==0) printf("Disabling use_block_diag as it's only available for scalapack or elpa drivers.\n");
+            ct.use_block_diag = false;
         }
     }
 
