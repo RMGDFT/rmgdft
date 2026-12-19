@@ -44,22 +44,26 @@
 #include "rmg_reduce.h"
 #include "blas.h"
 
-template void AppNls<double>(Kpoint<double> *, double *, double *, double *, double *, int, int);
+template void AppNls<double>(Kpoint<double> *, double *, double *, double *, double *, int, int, int);
 template void AppNls<std::complex<double> >(Kpoint<std::complex<double>> *, std::complex<double> *, 
-        std::complex<double> *, std::complex<double> *, std::complex<double> *, int, int);
+        std::complex<double> *, std::complex<double> *, std::complex<double> *, int, int, int);
 
     template <typename KpointType>
 void AppNls(Kpoint<KpointType> *kpoint, KpointType *sintR, 
         KpointType *psi, KpointType *nv, KpointType *ns,
-        int first_state, int num_states)
+        int first_state, int num_states, int vexx_state)
 {
     AppNls_0xyz(kpoint, sintR, psi, nv, ns, first_state, num_states, 0);
 
+    // first_state indexes sintR, which callers often pass already offset to the start of their
+    // block, so it is not always the global index of the first state. vexx is indexed by the
+    // global state, given by vexx_state (by default the same as first_state).
+    if(vexx_state < 0) vexx_state = first_state;
     int P0_BASIS = kpoint->pbasis;
     size_t stop = (size_t)num_states * (size_t)P0_BASIS * (size_t) ct.noncoll_factor;
     if(ct.xc_is_hybrid && Functional::is_exx_active())
     {
-        for(size_t i = 0; i < stop; i++) nv[i] += ct.exx_fraction * kpoint->vexx[(size_t)first_state*(size_t)P0_BASIS + i];
+        for(size_t i = 0; i < stop; i++) nv[i] += ct.exx_fraction * kpoint->vexx[(size_t)vexx_state*(size_t)P0_BASIS*(size_t)ct.noncoll_factor + i];
         //AppExx(kpoint, psi, num_states, kpoint->vexx, &nv[(size_t)first_state*(size_t)P0_BASIS]);
     }
 
@@ -118,15 +122,8 @@ void AppNls_0xyz(Kpoint<KpointType> *kpoint, KpointType *sintR,
         bool need_ns = true;
         if(ct.norm_conserving_pp && ct.is_gamma) need_ns = false;
         if(need_ns) for(size_t idx = 0;idx < stop;idx++) ns[idx] = psi[idx];
-        if(ct.xc_is_hybrid && Functional::is_exx_active())
-        {
-            for(size_t i = 0; i < stop; i++) nv[i] = ct.exx_fraction * kpoint->vexx[(size_t)first_state*(size_t)P0_BASIS + i];
-            //AppExx(kpoint, psi, num_states, kpoint->vexx, &nv[(size_t)first_state*(size_t)P0_BASIS]);
-        }
-        else
-        {
-            for(size_t i = 0; i < stop; i++) nv[i] = ZERO_t;
-        }
+        // nv is already zero. The exchange term is added by AppNls only: adding it here as well
+        // counted it twice with no projectors, and put it into the x/y/z (ixyz > 0) operators.
         return;
     }
 

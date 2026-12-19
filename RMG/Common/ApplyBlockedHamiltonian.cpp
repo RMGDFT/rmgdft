@@ -120,7 +120,7 @@ void ApplyBlockedHamiltonian (Kpoint<KpointType> *kptr, int first, int N, int bs
 
             AppNls(kptr, newsint, kptr->Kstates[first + bofs].psi, kptr->nv, 
                    &kptr->ns[(first+bofs) * pbasis_noncoll],
-                   bofs, std::min(block_size, mstates - bofs));
+                   bofs, std::min(block_size, mstates - bofs), first + bofs);
             for(int st1=0;st1 < block_size;st1+=active_threads*cfac)
             {
                 SCF_THREAD_CONTROL thread_control;

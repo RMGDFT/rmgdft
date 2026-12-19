@@ -365,6 +365,19 @@ template <class T> void Exxbase<T>::UseBareCoulomb(void)
 }
 
 
+// Pair density psi_i * conj(psi_j) on n points, summed over the spinor components when there are
+// several (ct.noncoll_factor of them, stored one after the other, n points each).
+template <typename T, typename O> static inline void exx_pair_density(const T *psi_i, const T *psi_j, O *out, size_t n)
+{
+    const int ncomp = ct.noncoll_factor;
+    for(size_t idx=0;idx < n;idx++)
+    {
+        auto v = psi_i[idx] * std::conj(psi_j[idx]);
+        for(int ic = 1;ic < ncomp;ic++) v += psi_i[(size_t)ic*n + idx] * std::conj(psi_j[(size_t)ic*n + idx]);
+        out[idx] = O(v);
+    }
+}
+
 template void Exxbase<double>::fftpair(double *psi_i, double *psi_j, 
         std::complex<double> *p, double *coul_fac);
 template void Exxbase<std::complex<double>>::fftpair(std::complex<double> *psi_i, 
@@ -390,7 +403,7 @@ template <class T> void Exxbase<T>::fftpair(T *psi_i, T *psi_j, std::complex<dou
     }
     else
     {
-        for(size_t idx=0;idx < pwave->pbasis;idx++) p[idx] = psi_i[idx] * std::conj(psi_j[idx]);
+        exx_pair_density(psi_i, psi_j, p, pwave->pbasis);
         pwave->FftForward(p, p, true, false, true);
         GpuEleMul(gfac_dev, (std::complex<double> *)pwave->dev_bufs[tid], pwave->global_basis, pwave->streams[tid]);
         pwave->FftInverse(p, p, false, true, true);
@@ -408,9 +421,9 @@ template <class T> void Exxbase<T>::fftpair(T *psi_i, T *psi_j, std::complex<dou
     else
     {
 #if SYCL_ENABLED
-        if(sycl_fftpair(psi_i, psi_j, p, coul_fac, tid)) return;
+        if(ct.noncoll_factor == 1 && sycl_fftpair(psi_i, psi_j, p, coul_fac, tid)) return;
 #endif
-        for(size_t idx=0;idx < pwave->pbasis;idx++) p[idx] = psi_i[idx] * std::conj(psi_j[idx]);
+        exx_pair_density(psi_i, psi_j, p, pwave->pbasis);
         pwave->FftForward(p, p);
         for(size_t ig=0;ig < pwave->pbasis;ig++) p[ig] *= coul_fac[ig];
         pwave->FftInverse(p, p);
@@ -510,7 +523,7 @@ template <class T> void Exxbase<T>::fftpair(T *psi_i, T *psi_j, std::complex<dou
     }
     else
     {
-        for(size_t idx=0;idx < pwave->pbasis;idx++) workbuf[idx] = std::complex<float>(psi_i[idx] * std::conj(psi_j[idx]));
+        exx_pair_density(psi_i, psi_j, workbuf, pwave->pbasis);
         pwave->FftForward(workbuf, workbuf, true, false, true);
         GpuEleMul(gfac_dev, (std::complex<float> *)pwave->dev_bufs[tid], pwave->pbasis, pwave->streams[tid]);
         pwave->FftInverse(workbuf, workbuf, false, true, true);
@@ -528,9 +541,9 @@ template <class T> void Exxbase<T>::fftpair(T *psi_i, T *psi_j, std::complex<dou
     else
     {
 #if SYCL_ENABLED
-        if(sycl_fftpair(psi_i, psi_j, workbuf, coul_fac, tid)) return;
+        if(ct.noncoll_factor == 1 && sycl_fftpair(psi_i, psi_j, workbuf, coul_fac, tid)) return;
 #endif
-        for(size_t idx=0;idx < pwave->pbasis;idx++) workbuf[idx] = std::complex<float>(psi_i[idx] * std::conj(psi_j[idx]));
+        exx_pair_density(psi_i, psi_j, workbuf, pwave->pbasis);
         pwave->FftForward(workbuf, workbuf);
         for(size_t ig=0;ig < pwave->pbasis;ig++) workbuf[ig] *= coul_fac[ig];
         pwave->FftInverse(workbuf, workbuf);
@@ -1600,8 +1613,12 @@ template <> double Exxbase<std::complex<double>>::Exxenergy(std::complex<double>
         for(int st=0;st < nstates;st++)
         {
             double scale = 0.5 * occ_k[(size_t)ik_glob*nstates + st] * ct.kp[ik_glob].kweight;
-            for(int i=0;i < pbasis;i++) 
-                energy += scale*std::real(vexx[ik * ct.run_states * pbasis + st*pbasis + i]*std::conj(psi[ik * ct.max_states * pbasis + st*pbasis + i]));
+            // Both spinor components with spin-orbit (ct.noncoll_factor of them per state).
+            size_t len = (size_t)ct.noncoll_factor * (size_t)pbasis;
+            const std::complex<double> *vs = &vexx[((size_t)ik * (size_t)ct.run_states + (size_t)st) * len];
+            const std::complex<double> *ps = &psi[((size_t)ik * (size_t)ct.max_states + (size_t)st) * len];
+            for(size_t i=0;i < len;i++)
+                energy += scale*std::real(vs[i]*std::conj(ps[i]));
         }
     }
     energy = ct.exx_fraction*energy * this->L.get_omega() / (double)this->G.get_GLOBAL_BASIS(1);
@@ -2785,6 +2802,11 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     // Highest state occupied at any k-point. occ_k holds spin occupations in [0,1] for a
     // spin polarized run and [0,2] otherwise; occ_norm scales them to [0,1].
     double occ_norm = (ct.nspin == 1) ? 0.5 : 1.0;
+    // Spinor components per orbital (2 with spin-orbit / noncollinear spin). An orbital is stored as
+    // its spin up component followed by its spin down component, in memory (pbasis points each) and
+    // in the wavefunction file (the full grid each). The pair density sums over the components and
+    // the exchange potential of each component is built from the same component of psi_j.
+    const int ncomp = ct.noncoll_factor;
     int nstates_occ = 0;
     for(int kpt=0;kpt < ct.num_kpts;kpt++)
         for(int st=0;st < nstates;st++)
@@ -2815,10 +2837,10 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     int my_rank = G.get_rank();
     int npes = G.get_NPES();
 
-    size_t length = (size_t)nstates * (size_t)pwave->pbasis * sizeof(std::complex<double>);
+    size_t length = (size_t)nstates * (size_t)ncomp * (size_t)pwave->pbasis * sizeof(std::complex<double>);
     std::complex<double> *psi_q = (std::complex<double> *)RmgMallocHost(length);
     // One state of the q-point file, read with pread and then rotated into psi_q.
-    std::complex<double> *qraw = new std::complex<double>[pwave->pbasis];
+    std::complex<double> *qraw = new std::complex<double>[(size_t)ncomp * pwave->pbasis];
     double kq[3];
 
     // Send and receive buffers of the row exchange, two of each so a round's MPI_Ialltoallv overlaps the
@@ -2828,17 +2850,24 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     for(int b = 0;b < 2;b++)
     {
 #if HIP_ENABLED || CUDA_ENABLED
-        gpuMallocHost((void **)&sbuf[b], 2*(size_t)pwave->pbasis*sizeof(double));
-        gpuMallocHost((void **)&rbuf[b], 2*(size_t)npes*(size_t)pbasis*sizeof(double));
+        gpuMallocHost((void **)&sbuf[b], 2*(size_t)ncomp*(size_t)pwave->pbasis*sizeof(double));
+        gpuMallocHost((void **)&rbuf[b], 2*(size_t)ncomp*(size_t)npes*(size_t)pbasis*sizeof(double));
 #else
-        MPI_Alloc_mem(2*pwave->pbasis*sizeof(double), MPI_INFO_NULL, &sbuf[b]);
-        MPI_Alloc_mem(2*(size_t)npes*(size_t)pbasis*sizeof(double), MPI_INFO_NULL, &rbuf[b]);
+        MPI_Alloc_mem(2*(size_t)ncomp*pwave->pbasis*sizeof(double), MPI_INFO_NULL, &sbuf[b]);
+        MPI_Alloc_mem(2*(size_t)ncomp*(size_t)npes*(size_t)pbasis*sizeof(double), MPI_INFO_NULL, &rbuf[b]);
 #endif
     }
-    std::vector<int> rcounts(npes, pbasis), rdispls(npes);
-    for(int s = 0;s < npes;s++) rdispls[s] = s * pbasis;
+    std::vector<int> rcounts(npes, ncomp * pbasis), rdispls(npes);
+    for(int s = 0;s < npes;s++) rdispls[s] = s * ncomp * pbasis;
+    // Send side of the row exchange: every rank gets all components of its subdomain.
+    std::vector<int> scounts(npes), sdispls(npes);
+    for(int s = 0;s < npes;s++)
+    {
+        scounts[s] = ncomp * recvcounts[s];
+        sdispls[s] = ncomp * irecvoffsets[s];
+    }
 
-    std::complex<double> *vexx_global = new std::complex<double>[pwave->pbasis]();
+    std::complex<double> *vexx_global = new std::complex<double>[(size_t)ncomp * pwave->pbasis]();
 
     for(int ik = 0; ik < ct.num_kpts_pe; ik++)
     {
@@ -2855,12 +2884,12 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
         // Save a copy of vexx in the upper part of the orbital storage
         RT1 = new RmgTimer("5-Functional: Exx save vexx");
-        std::complex<double> *prev_vexx = &psi[(size_t)ik * (size_t)ct.max_states * (size_t)pbasis + (size_t)nstates * (size_t)pbasis];
-        size_t pstop = (size_t)nstates * (size_t)pbasis;
-        std::complex<double> *cur_vexx = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)pbasis];
+        std::complex<double> *prev_vexx = &psi[((size_t)ik * (size_t)ct.max_states + (size_t)nstates) * (size_t)ncomp * (size_t)pbasis];
+        size_t pstop = (size_t)nstates * (size_t)ncomp * (size_t)pbasis;
+        std::complex<double> *cur_vexx = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)ncomp * (size_t)pbasis];
         for(size_t idx=0;idx < pstop;idx++)
         {
-            prev_vexx[idx] = vexx[(size_t)ik * (size_t)ct.run_states * (size_t)pbasis + idx];
+            prev_vexx[idx] = cur_vexx[idx];
             cur_vexx[idx] = 0.0;
         }
         delete RT1;
@@ -2942,7 +2971,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             }
             for(int st = sdsp[my_rank]; st < sdsp[my_rank] + scnt[my_rank]; st++)
             {
-                size_t want = (size_t)nbasis * sizeof(std::complex<double>);
+                size_t want = (size_t)ncomp * (size_t)nbasis * sizeof(std::complex<double>);
                 off_t fofs = (off_t)st * (off_t)want;
                 char *rp = (char *)qraw;
                 while(want > 0)
@@ -2954,15 +2983,42 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                     fofs += got;
                     want -= (size_t)got;
                 }
-                std::complex<double> *dst = &psi_q[(size_t)st * (size_t)nbasis];
+                std::complex<double> *dst = &psi_q[(size_t)st * (size_t)ncomp * (size_t)nbasis];
 #pragma omp parallel for
                 for (int ix = 0; ix < nx_grid; ix++) {
                     int ixx, iyy, izz;
                     for (int iy = 0; iy < ny_grid; iy++) {
                         for (int iz = 0; iz < nz_grid; iz++) {
                             symm_ijk(&Rmg_Symm->sym_rotate[isyma *9], &Rmg_Symm->ftau_wave[isyma*3], ix, iy, iz, ixx, iyy, izz, nx_grid, ny_grid, nz_grid);
-                            std::complex<double> val = qraw[ixx * ny_grid * nz_grid + iyy * nz_grid + izz];
-                            dst[ix * ny_grid * nz_grid + iy * nz_grid + iz] = (isym >= 0) ? val : std::conj(val);
+                            size_t isrc = (size_t)ixx * ny_grid * nz_grid + (size_t)iyy * nz_grid + izz;
+                            size_t idst = (size_t)ix * ny_grid * nz_grid + (size_t)iy * nz_grid + iz;
+                            if(ncomp == 1)
+                            {
+                                std::complex<double> val = qraw[isrc];
+                                dst[idst] = (isym >= 0) ? val : std::conj(val);
+                            }
+                            else
+                            {
+                                // Spinor: the spin part is rotated too, with the same convention as the
+                                // Wannier90 interface (Interfaces/Wannier.cpp). With time reversal (isym < 0)
+                                // the rotated spinor (u, d) becomes (-conj(d), conj(u)).
+                                std::complex<double> up = qraw[isrc];
+                                std::complex<double> dn = qraw[(size_t)nbasis + isrc];
+                                if(isym < 0)
+                                {
+                                    std::complex<double> up_rot = std::conj(Rmg_Symm->rot_spin_wave[isyma][0][0]) * up +
+                                                                  std::conj(Rmg_Symm->rot_spin_wave[isyma][0][1]) * dn;
+                                    std::complex<double> dn_rot = std::conj(Rmg_Symm->rot_spin_wave[isyma][1][0]) * up +
+                                                                  std::conj(Rmg_Symm->rot_spin_wave[isyma][1][1]) * dn;
+                                    dst[idst] = -std::conj(dn_rot);
+                                    dst[(size_t)nbasis + idst] = std::conj(up_rot);
+                                }
+                                else
+                                {
+                                    dst[idst] = Rmg_Symm->rot_spin_wave[isyma][0][0] * up + Rmg_Symm->rot_spin_wave[isyma][0][1] * dn;
+                                    dst[(size_t)nbasis + idst] = Rmg_Symm->rot_spin_wave[isyma][1][0] * up + Rmg_Symm->rot_spin_wave[isyma][1][1] * dn;
+                                }
+                            }
                         }
                     }
                 }
@@ -2971,7 +3027,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
             RT1 = new RmgTimer("5-Functional: Exx share q states");
             MPI_Datatype statetype;
-            MPI_Type_contiguous(nbasis, MPI_DOUBLE_COMPLEX, &statetype);
+            MPI_Type_contiguous(ncomp * nbasis, MPI_DOUBLE_COMPLEX, &statetype);
             MPI_Type_commit(&statetype);
             rmg::sync_device();
             MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, psi_q, scnt.data(), sdsp.data(), statetype, G.comm);
@@ -2994,7 +3050,8 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             bool dev_rows = false;
 #if SYCL_ENABLED
             RT1 = new RmgTimer("5-Functional: Exx gpu upload q states");
-            dev_rows = sycl_vexx_upload(psi_q, allj);
+            // The device rows do not handle spinors yet.
+            if(ncomp == 1) dev_rows = sycl_vexx_upload(psi_q, allj);
             delete RT1;
 #endif
 
@@ -3002,7 +3059,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             // (sum over all occupied j), and one MPI_Ialltoallv gives every rank its block of the npes rows.
             // Each row is built once, instead of every rank adding its share of the j to every row and the
             // full rows being summed with a reduce-scatter.
-            size_t kofs = (size_t)ik * (size_t)ct.run_states * (size_t)pbasis;
+            size_t kofs = (size_t)ik * (size_t)ct.run_states * (size_t)ncomp * (size_t)pbasis;
             int nrounds = (nstates + npes - 1) / npes;
             auto add_round = [&](int rr) {
                 std::complex<double> *rb = rbuf[rr % 2];
@@ -3010,10 +3067,10 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                 {
                     int ir = rr * npes + s;
                     if(ir >= nstates) break;
-                    std::complex<double> *vr = &vexx[kofs + (size_t)ir * (size_t)pbasis];
-                    std::complex<double> *src = &rb[(size_t)s * (size_t)pbasis];
+                    std::complex<double> *vr = &vexx[kofs + (size_t)ir * (size_t)ncomp * (size_t)pbasis];
+                    std::complex<double> *src = &rb[(size_t)s * (size_t)ncomp * (size_t)pbasis];
 #pragma omp parallel for
-                    for(size_t idx = 0;idx < (size_t)pbasis;idx++) vr[idx] += src[idx];
+                    for(size_t idx = 0;idx < (size_t)ncomp * (size_t)pbasis;idx++) vr[idx] += src[idx];
                 }
             };
             for(int r = 0;r < nrounds;r++)
@@ -3022,13 +3079,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                 RmgTimer *RT1 = new RmgTimer("5-Functional: Exx potential fft");
                 if(i < nstates)
                 {
-                    std::complex<double> *psi_i = &psi_s[(size_t)i*pwave->pbasis];
+                    std::complex<double> *psi_i = &psi_s[(size_t)i*(size_t)ncomp*pwave->pbasis];
 #if SYCL_ENABLED
                     if(dev_rows) sycl_vexx_row(psi_i, allj, cj, use_float_fft, vexx_global, &req);
 #endif
                     // Host path: the pair FFTs of up to pvec.size() states at a time, then the accumulation in
                     // parallel over the grid in a fixed order (no critical section, reproducible sums).
-                    if(!dev_rows) std::fill(vexx_global, vexx_global + pwave->pbasis, 0.0);
+                    if(!dev_rows) std::fill(vexx_global, vexx_global + (size_t)ncomp * pwave->pbasis, 0.0);
                     size_t nslot = pvec.size();
                     for(size_t c0 = 0;!dev_rows && c0 < allj.size();c0 += nslot)
                     {
@@ -3042,7 +3099,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 #if HIP_ENABLED
                             gpuSetDevice(ct.hip_dev);
 #endif
-                            std::complex<double> *psi_j = &psi_q[(size_t)allj[c0+c]*pwave->pbasis];
+                            std::complex<double> *psi_j = &psi_q[(size_t)allj[c0+c]*(size_t)ncomp*pwave->pbasis];
                             if(use_float_fft)
                                 fftpair(psi_i, psi_j, pvec[c], wvec[c], gfac);
                             else
@@ -3052,29 +3109,33 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 #pragma omp parallel for
                         for(size_t idx = 0;idx < pwave->pbasis;idx++)
                         {
-                            std::complex<double> sum = 0.0;
-                            for(size_t c = 0;c < nc;c++)
+                            for(int ic = 0;ic < ncomp;ic++)
                             {
-                                std::complex<double> x = use_float_fft ? (std::complex<double>)wvec[c][idx] : pvec[c][idx];
-                                sum += cj[c0+c] * x * psi_q[(size_t)allj[c0+c]*pwave->pbasis + idx];
+                                size_t cofs = (size_t)ic * pwave->pbasis + idx;
+                                std::complex<double> sum = 0.0;
+                                for(size_t c = 0;c < nc;c++)
+                                {
+                                    std::complex<double> x = use_float_fft ? (std::complex<double>)wvec[c][idx] : pvec[c][idx];
+                                    sum += cj[c0+c] * x * psi_q[(size_t)allj[c0+c]*(size_t)ncomp*pwave->pbasis + cofs];
+                                }
+                                vexx_global[cofs] += sum;
                             }
-                            vexx_global[idx] += sum;
                         }
                     }
                 }
                 else
                 {
-                    std::fill(vexx_global, vexx_global + pwave->pbasis, 0.0);
+                    std::fill(vexx_global, vexx_global + (size_t)ncomp * pwave->pbasis, 0.0);
                 }
                 delete RT1;
 
                 RT1 = new RmgTimer("5-Functional: Exx remap and reduce");
-                Remap(vexx_global, sbuf[r % 2]);
+                Remap(vexx_global, sbuf[r % 2], ncomp);
                 // The previous round has to be in place before its buffers are reused.
                 MPI_Wait(&req, &mrstatus);
                 if(r) add_round(r - 1);
                 rmg::sync_device();
-                MPI_Ialltoallv(sbuf[r % 2], recvcounts.data(), irecvoffsets.data(), MPI_DOUBLE_COMPLEX,
+                MPI_Ialltoallv(sbuf[r % 2], scounts.data(), sdispls.data(), MPI_DOUBLE_COMPLEX,
                                rbuf[r % 2], rcounts.data(), rdispls.data(), MPI_DOUBLE_COMPLEX, G.comm, &req);
                 rmg::sync_device();
                 delete RT1;
@@ -3101,8 +3162,8 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         close(serial_fd);
 
         double tvexx_RMS = 0.0;
-        size_t length = (size_t)nstates_occ * (size_t)pbasis;
-        cur_vexx = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)pbasis];
+        size_t length = (size_t)nstates_occ * (size_t)ncomp * (size_t)pbasis;
+        cur_vexx = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)ncomp * (size_t)pbasis];
         for(size_t idx=0;idx < length;idx++) tvexx_RMS += std::real((prev_vexx[idx] - cur_vexx[idx])*std::conj(prev_vexx[idx] - cur_vexx[idx]));
         MPI_Allreduce(MPI_IN_PLACE, &tvexx_RMS, 1, MPI_DOUBLE, MPI_SUM, this->G.comm);
         double vscale = (double)nstates_occ*(double)G.get_GLOBAL_BASIS(1);
@@ -3114,7 +3175,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         if(ct.exx_steps > 0 && ct.exx_vexx_mixing < 1.0)
         {
             double a = ct.exx_vexx_mixing;
-            size_t pall = (size_t)nstates * (size_t)pbasis;
+            size_t pall = (size_t)nstates * (size_t)ncomp * (size_t)pbasis;
 #pragma omp parallel for
             for(size_t idx=0;idx < pall;idx++) cur_vexx[idx] = a * cur_vexx[idx] + (1.0 - a) * prev_vexx[idx];
         }
@@ -3297,14 +3358,17 @@ template <class T> void Exxbase<T>::filter_wfgrid(T *psi, double factor)
 
 }
 
-template void Exxbase<double>::Remap(double *, double *);
-template void Exxbase<std::complex<double>>::Remap(std::complex<double> *, std::complex<double> *);
-template <class T> void Exxbase<T>::Remap(T *inbuf, T *rbuf)
+template void Exxbase<double>::Remap(double *, double *, int);
+template void Exxbase<std::complex<double>>::Remap(std::complex<double> *, std::complex<double> *, int);
+template <class T> void Exxbase<T>::Remap(T *inbuf, T *rbuf, int ncomp)
 {
-    // Remaps so we can use MPI_Reduce_scatter rather than MPI_Allreduce
+    // Remaps so we can use MPI_Reduce_scatter rather than MPI_Allreduce. With several components
+    // (spinors) inbuf holds them one after the other on the full grid, and each rank's block in rbuf
+    // holds its subdomain of every component, one after the other.
     int npes = G.get_NPES();
     int gdimy = G.get_NY_GRID(1);
     int gdimz = G.get_NZ_GRID(1);
+    size_t ngrid = (size_t)G.get_NX_GRID(1) * (size_t)gdimy * (size_t)gdimz;
 
 #pragma omp parallel for
     for(size_t rank=0;rank < (size_t)npes;rank++)
@@ -3316,14 +3380,20 @@ template <class T> void Exxbase<T>::Remap(T *inbuf, T *rbuf)
         size_t xoffset_r = (size_t)xoffsets[rank];
         size_t yoffset_r = (size_t)yoffsets[rank];
         size_t zoffset_r = (size_t)zoffsets[rank];
-        for(size_t ix=0;ix < dimx_r;ix++)
+        size_t cnt_r = dimx_r * dimy_r * dimz_r;
+        for(int ic=0;ic < ncomp;ic++)
         {
-            for(size_t iy=0;iy < dimy_r;iy++)
+            T *out = &rbuf[(size_t)ncomp * offset_r + (size_t)ic * cnt_r];
+            const T *in = &inbuf[(size_t)ic * ngrid];
+            for(size_t ix=0;ix < dimx_r;ix++)
             {
-                for(size_t iz=0;iz < dimz_r;iz++)
+                for(size_t iy=0;iy < dimy_r;iy++)
                 {
-                    rbuf[offset_r + ix*dimy_r*dimz_r + iy*dimz_r + iz] = 
-                        inbuf[(ix+xoffset_r)*(size_t)gdimy*(size_t)gdimz + (iy+(size_t)yoffset_r)*(size_t)gdimz + iz + (size_t)zoffset_r];
+                    for(size_t iz=0;iz < dimz_r;iz++)
+                    {
+                        out[ix*dimy_r*dimz_r + iy*dimz_r + iz] = 
+                            in[(ix+xoffset_r)*(size_t)gdimy*(size_t)gdimz + (iy+(size_t)yoffset_r)*(size_t)gdimz + iz + (size_t)zoffset_r];
+                    }
                 }
             }
         }

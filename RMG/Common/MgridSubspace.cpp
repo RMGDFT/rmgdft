@@ -198,7 +198,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
             RT1 = new RmgTimer("3-MgridSubspace: AppNls");
             AppNls(this, newsint, this->Kstates[first + bofs].psi, this->nv, 
                    &this->ns[(first+bofs) * pbasis_noncoll],
-                   bofs, std::min(block_size, mstates - bofs));
+                   bofs, std::min(block_size, mstates - bofs), first + bofs);
             delete(RT1);
             for(int st1=0;st1 < block_size;st1+=active_threads*cfac)
             {
@@ -477,7 +477,7 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
             RT1 = new RmgTimer("3-MgridSubspace: AppNls");
             AppNls(this, newsint, this->Kstates[first].psi, this->nv, 
                    &this->ns[first * pbasis_noncoll],
-                   0, std::min(block_size, N));
+                   0, std::min(block_size, N), first);
             delete(RT1);
 
         }
