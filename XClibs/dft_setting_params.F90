@@ -78,6 +78,12 @@ MODULE dft_setting_params
     REAL(DP) :: rho_threshold_lda = 1.E-10_DP
     !! Threshold value for the density in LDA
     REAL(DP) :: rmg_epsg_guard = 1.0e-7_DP
+    ! Guard for the spin-polarized gradient exchange (gcx_spin), on the same scale as rmg_epsg_guard
+    ! (a quarter of it is added to each spin's |grad rho|^2, which the spin scaling multiplies by 4).
+    ! The default of 4e-7 keeps the long-standing spin behavior, which is more stable for strongly
+    ! polarized systems with vacuum (e.g. isolated atoms). Set it equal to rmg_epsg_guard to make
+    ! spin-polarized and unpolarized exchange identical at zero polarization.
+    REAL(DP) :: rmg_epsg_guard_spin = 4.0e-7_DP
     !
     INTEGER  :: igcx = notset
     !! GGA exchange index

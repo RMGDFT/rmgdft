@@ -870,6 +870,7 @@ void InitIo (int argc, char **argv, std::unordered_map<std::string, InputKey *>&
 #endif
 
     F.set_epsg_guard(ct.epsg_guard);
+    F.set_epsg_guard_spin(ct.epsg_guard_spin);
     ct.xc_is_hybrid = F.dft_is_hybrid_rmg();
     ct.xc_is_meta = F.dft_is_meta_rmg();
     ct.xc_is_gradient = F.dft_is_gradient_rmg();

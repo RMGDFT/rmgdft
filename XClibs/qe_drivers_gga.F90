@@ -476,7 +476,7 @@ SUBROUTINE gcx_spin( length, rho_in, grho2_in, sx_tot, v1x_out, v2x_out, err_out
   !
   USE dft_setting_params,   ONLY: igcx, igcc, exx_started,   &
                                   exx_fraction, screening_parameter, &
-                                  gau_parameter, rmg_epsg_guard
+                                  gau_parameter, rmg_epsg_guard_spin
   USE exch_gga
   USE beef_interface, ONLY: beefx
   !
@@ -535,7 +535,7 @@ SUBROUTINE gcx_spin( length, rho_in, grho2_in, sx_tot, v1x_out, v2x_out, err_out
 !$omp          iflag, in_err ) &
 !$omp  shared( rho_in, length, grho2_in, sx_tot, v1x_out, v2x_out,  &
 !$omp          igcx, exx_started, exx_fraction, screening_parameter,&
-!$omp          gau_parameter, err_out, rmg_epsg_guard )
+!$omp          gau_parameter, err_out, rmg_epsg_guard_spin )
 !$omp do
 #endif
   DO ir = 1, length  
@@ -562,14 +562,20 @@ SUBROUTINE gcx_spin( length, rho_in, grho2_in, sx_tot, v1x_out, v2x_out, err_out
           grho2_up = grho2_trash
           rnull_up = 0.0_DP
         ELSE
-          grho2_up = grho2_up + rmg_epsg_guard
+          ! The exchange below uses spin scaling, rho -> 2*rho_up and grho2 -> 4*grho2_up, so a
+          ! quarter of the guard here is a guard of rmg_epsg_guard_spin on |grad rho|^2, on the
+          ! same scale as rmg_epsg_guard in gcxc. The two are equal only if epsg_guard_spin is set
+          ! to epsg_guard; the larger default (4e-7, the old behavior) keeps strongly polarized
+          ! vacuum regions stable, at the cost of a small (~1e-4 Ha) difference from unpolarized
+          ! runs at zero polarization.
+          grho2_up = grho2_up + 0.25_DP*rmg_epsg_guard_spin
         ENDIF
         IF ( rho_dw<=small .OR. SQRT(ABS(grho2_dw))<=small ) THEN
           rho_dw = rho_trash
           grho2_dw = grho2_trash
           rnull_dw = 0.0_DP
         ELSE
-          grho2_dw = grho2_dw + rmg_epsg_guard
+          grho2_dw = grho2_dw + 0.25_DP*rmg_epsg_guard_spin
         ENDIF
      ENDIF
      !

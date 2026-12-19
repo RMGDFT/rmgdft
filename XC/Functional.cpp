@@ -55,6 +55,7 @@
 #define get_exx_fraction        RMG_FC_MODULE(dft_setting_routines,xclib_get_exx_fraction,mod_FUNCT,GET_EXX_FRACTION)
 #define set_exx_fraction        RMG_FC_MODULE(dft_setting_routines,xclib_set_exx_fraction,mod_FUNCT,SET_EXX_FRACTION)
 #define set_rmg_epsg_guard      RMG_FC_MODULE(dft_setting_routines,set_rmg_epsg_guard,mod_FUNCT,SET_RMG_EPSG_GUARD)
+#define set_rmg_epsg_guard_spin RMG_FC_MODULE(dft_setting_routines,set_rmg_epsg_guard_spin,mod_FUNCT,SET_RMG_EPSG_GUARD_SPIN)
 #define igcc_is_lyp             RMG_FC_MODULE(dft_setting_routines,igcc_is_lyp,mod_FUNCT,IGCC_IS_LYP)
 #define dft_has_finite_size_correction RMG_FC_MODULE(dft_setting_routines,dft_has_finite_size_correction,mod_FUNCT,DFT_HAS_FINITE_SIZE_CORRECTION)
 #define dft_is_nonlocc          RMG_FC_MODULE(funct,dft_is_nonlocc,mod_FUNCT,DFT_IS_NONLOCC)
@@ -86,6 +87,7 @@ extern "C" bool dft_is_hybrid(void);
 extern "C" double get_exx_fraction(void);
 extern "C" void set_exx_fraction(double *frac);
 extern "C" void set_rmg_epsg_guard(double *epsg_guard);
+extern "C" void set_rmg_epsg_guard_spin(double *epsg_guard_spin);
 extern "C" bool igcc_is_lyp(void);
 extern "C" bool dft_has_finite_size_correction(void);
 extern "C" bool dft_is_nonlocc(void);
@@ -280,6 +282,11 @@ void Functional::set_epsg_guard(double epsg_guard)
 {
     set_rmg_epsg_guard(&epsg_guard);
 }
+
+void Functional::set_epsg_guard_spin(double epsg_guard_spin)
+{
+    set_rmg_epsg_guard_spin(&epsg_guard_spin);
+}
 double Functional::get_gau_parameter_rmg(void)
 {
     return get_gau_parameter();
@@ -472,18 +479,59 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
         spinobj<double> trho, rho(rho_in), v(v_out), vtmp;
         double mrho;
         vtmp.set(0.0);
+
+        // The gradient correction works on rho_up/dw = (rho +- mu)/2. With mu = |m| the up and down
+        // labels swap wherever the magnetization reverses, and |m| has a kink there, so the finite
+        // difference gradients and the divergence of the gradient term are wrong in those regions
+        // (in Fe for example, where the absolute magnetization exceeds the total). As in QE
+        // (compute_ux / compute_rho with segni) a signed magnitude mu = s|m|, s = sign(m.ux), is used
+        // when the starting moments of all atoms lie along one axis ux. It is smooth through the nodes
+        // and gives exactly the collinear result for a moment along ux. Otherwise s = 1 (|m|).
+        double ux[3] = {0.0, 0.0, 0.0};
+        bool lsign = false;
+        {
+            const double *ref = NULL;
+            double refnorm = 0.0;
+            bool collinear = true;
+            for(auto &Atom : Atoms)
+            {
+                double a[3] = {Atom.init_spin_x, Atom.init_spin_y, Atom.init_spin_z};
+                double an = std::sqrt(a[0]*a[0] + a[1]*a[1] + a[2]*a[2]);
+                if(an < 1.0e-8) continue;
+                if(!ref)
+                {
+                    ref = &Atom.init_spin_x;
+                    refnorm = an;
+                    for(int i = 0;i < 3;i++) ux[i] = a[i] / an;
+                    continue;
+                }
+                double cx = a[1]*ux[2] - a[2]*ux[1];
+                double cy = a[2]*ux[0] - a[0]*ux[2];
+                double cz = a[0]*ux[1] - a[1]*ux[0];
+                if(std::sqrt(cx*cx + cy*cy + cz*cz) > 1.0e-6 * an) collinear = false;
+            }
+            lsign = (ref != NULL) && collinear && (refnorm > 0.0);
+        }
+
+        std::vector<double> segni(this->pbasis, 1.0);
         for(int ix = 0; ix < this->pbasis; ix++)
         {
             mrho = rho.cx[ix]*rho.cx[ix] + rho.cy[ix]*rho.cy[ix] + rho.cz[ix]*rho.cz[ix];
             mrho = std::sqrt(mrho);
-            trho.up[ix] = 0.5*(rho.c0[ix] + mrho);
-            trho.dw[ix] = 0.5*(rho.c0[ix] - mrho);
+            if(lsign)
+            {
+                double proj = rho.cx[ix]*ux[0] + rho.cy[ix]*ux[1] + rho.cz[ix]*ux[2];
+                segni[ix] = (proj < 0.0) ? -1.0 : 1.0;
+            }
+            trho.up[ix] = 0.5*(rho.c0[ix] + segni[ix]*mrho);
+            trho.dw[ix] = 0.5*(rho.c0[ix] - segni[ix]*mrho);
         }
         this->gradcorr_spin(trho.up.data(), trho.dw.data(), rho_core, etxc, vtxc, vtmp.up.data(), vtmp.dw.data());
         for(int ix = 0; ix < this->pbasis; ix++)
         {
             double vt = 0.5 * (vtmp.up[ix] + vtmp.dw[ix]);
-            double vd = 0.5 * (vtmp.up[ix] - vtmp.dw[ix]);
+            // d(E)/d(mu); with mu = s|m|, d(mu)/d(m) = s m/|m|.
+            double vd = 0.5 * (vtmp.up[ix] - vtmp.dw[ix]) * segni[ix];
 
             mrho = rho.cx[ix]*rho.cx[ix] + rho.cy[ix]*rho.cy[ix] + rho.cz[ix]*rho.cz[ix];
             mrho = std::sqrt(mrho);

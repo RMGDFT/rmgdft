@@ -1182,6 +1182,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "GGA guard value for low density regions. ",
             "epsg_guard must lie in the range (0.0,1.0e-5). Ignoring. ", CONTROL_OPTIONS);
 
+    If.RegisterInputKey("epsg_guard_spin", &lc.epsg_guard_spin, 0.0, 1.0e-5, 4.0e-7,
+            CHECK_AND_FIX, OPTIONAL,
+            "GGA guard value for low density regions used by the spin-polarized (and noncollinear) "
+            "gradient exchange, on the same scale as epsg_guard. The default keeps strongly polarized "
+            "systems with vacuum stable. Set it equal to epsg_guard to make spin-polarized and unpolarized "
+            "results identical at zero polarization. ",
+            "epsg_guard_spin must lie in the range (0.0,1.0e-5). Ignoring. ", CONTROL_OPTIONS);
+
 
     // Booleans next. Booleans are never required.
 

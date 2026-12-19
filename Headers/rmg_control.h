@@ -377,6 +377,8 @@ public:
 
     /** GGA guard value for low density regions */
     double epsg_guard;
+    /** GGA guard for the spin-polarized gradient exchange (same scale as epsg_guard) */
+    double epsg_guard_spin;
 
     /** Total charge in supercell */
     double tcharge;
