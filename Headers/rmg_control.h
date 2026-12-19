@@ -187,6 +187,15 @@ public:
 
     /* Exx computation mode */
     int exx_mode;
+
+    /* Noncollinear magnetization mode (NONCOLL_MAG_*) and the resolved setting.
+       When noncoll_nonmagnetic is true the magnetization components of the density are held
+       at zero and only the charge density enters exchange-correlation. */
+    int noncoll_magnetization;
+    bool noncoll_nonmagnetic = false;
+    /* Collinear mode: the magnetization is held along noncoll_axis (a unit vector). */
+    bool noncoll_fixed_axis = false;
+    double noncoll_axis[3] = {0.0, 0.0, 1.0};
     int exxchol_max=8;
     bool ExxIntChol;
     int exxdiv_treatment;

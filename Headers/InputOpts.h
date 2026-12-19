@@ -44,5 +44,6 @@ extern std::unordered_map<std::string, int> orbital_layout;
 extern std::unordered_map<std::string, int> energy_point_insert_mode;
 extern std::unordered_map<std::string, int> exx_mode;
 extern std::unordered_map<std::string, int> exxdiv_treatment;
+extern std::unordered_map<std::string, int> noncoll_magnetization;
 
 #endif

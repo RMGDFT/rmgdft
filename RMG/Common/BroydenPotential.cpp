@@ -123,7 +123,11 @@ BroydenRestart:
        // each dot product keeps the serial order over the grid, so the result does not depend on the
        // thread count and is identical to the serial loop.
        {
-           const int nf = ct.noncoll_factor * ct.noncoll_factor;
+           // Only the charge enters the metric. For a collinear spin run each spin group holds its own
+           // density and the sum over spin_comm gives the total charge. For a noncollinear run the first
+           // component (c0) is the total charge; the magnetization components (mx, my, mz) do not produce a
+           // Hartree potential and must not be dotted with dvh. Including them gave a wrong Broyden matrix
+           // whenever the magnetization changed, which made the size of the moment oscillate.
            const int npair = iter_used * iter_used;
 #pragma omp parallel for schedule(dynamic)
            for(int ij = 0;ij < npair;ij++)
@@ -131,8 +135,7 @@ BroydenRestart:
                const int i = ij / iter_used, j = ij % iter_used;
                const double *x = dr_out[i].data(), *y = dvh[j].data();
                double t = 0.0;
-               for(int is = 0;is < nf;is++)
-                   for(int k = 0;k < pbasis;k++) t += x[k + is * pbasis] * y[k];
+               for(int k = 0;k < pbasis;k++) t += x[k] * y[k];
                betamix[j][i] = t;
            }
        }
@@ -192,8 +195,8 @@ BroydenRestart:
        for(int i = 0;i < iter_used;i++) {
            const double *v = dvh[i].data();
            double t = 0.0;
-           for(int is = 0; is < ct.noncoll_factor * ct.noncoll_factor; is++)
-               for(int k = 0;k < pbasis;k++) t += v[k] * rhout[k + is * pbasis];
+           // Charge component only, as for betamix above.
+           for(int k = 0;k < pbasis;k++) t += v[k] * rhout[k];
            work[i] = t;
        }
        for(int i = 0;i < iter_used;i++) {

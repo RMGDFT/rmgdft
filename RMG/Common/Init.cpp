@@ -356,6 +356,58 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
          throw RmgFatalException() << "LDA+U: no U assigned" << " in " << __FILE__ << " at line " << __LINE__ << "\n";
 
 
+    // Decide whether the noncollinear magnetization density is held at zero.
+    ct.noncoll_nonmagnetic = false;
+    ct.noncoll_fixed_axis = false;
+    if(ct.noncoll)
+    {
+        if(ct.noncoll_magnetization == NONCOLL_MAG_ZERO)
+        {
+            ct.noncoll_nonmagnetic = true;
+        }
+        else if(ct.noncoll_magnetization == NONCOLL_MAG_COLLINEAR)
+        {
+            // The axis of the initial atomic moments, which must all lie along one line.
+            bool have_axis = false;
+            for(auto &Atom : Atoms)
+            {
+                double a[3] = {Atom.init_spin_x, Atom.init_spin_y, Atom.init_spin_z};
+                double an = std::sqrt(a[0]*a[0] + a[1]*a[1] + a[2]*a[2]);
+                if(an < 1.0e-8) continue;
+                if(!have_axis)
+                {
+                    for(int i = 0;i < 3;i++) ct.noncoll_axis[i] = a[i] / an;
+                    have_axis = true;
+                    continue;
+                }
+                double cx = a[1]*ct.noncoll_axis[2] - a[2]*ct.noncoll_axis[1];
+                double cy = a[2]*ct.noncoll_axis[0] - a[0]*ct.noncoll_axis[2];
+                double cz = a[0]*ct.noncoll_axis[1] - a[1]*ct.noncoll_axis[0];
+                if(std::sqrt(cx*cx + cy*cy + cz*cz) > 1.0e-6 * an)
+                    rmg::error("noncollinear_magnetization = Collinear needs the initial moments of all atoms to be "
+                               "parallel or antiparallel. Terminating.\n");
+            }
+            if(!have_axis)
+                rmg::error("noncollinear_magnetization = Collinear needs at least one atom with an initial moment. "
+                           "Terminating.\n");
+            ct.noncoll_fixed_axis = true;
+        }
+        else if(ct.noncoll_magnetization == NONCOLL_MAG_AUTOMATIC)
+        {
+            bool any_moment = false;
+            for(auto &Atom : Atoms) if(fabs(Atom.init_spin_rho) > 1.0e-12) any_moment = true;
+            ct.noncoll_nonmagnetic = !any_moment;
+        }
+        if(ct.noncoll_fixed_axis)
+            rmg::printlog("\nNoncollinear magnetization: held along (%8.5f, %8.5f, %8.5f)\n",
+                ct.noncoll_axis[0], ct.noncoll_axis[1], ct.noncoll_axis[2]);
+        else
+            rmg::printlog("\nNoncollinear magnetization: %s\n",
+                ct.noncoll_nonmagnetic ? "held at zero (nonmagnetic)" : "free");
+        if(!ct.time_reversal)
+            rmg::printlog("Time reversal symmetry is not used for k-points.\n");
+    }
+
     /* Set initial ionic coordinates to the current ones. */
     for (size_t ion = 0, i_end = Atoms.size(); ion < i_end; ++ion)
     {

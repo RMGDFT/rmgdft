@@ -201,6 +201,11 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
                 /* two block example  3 1.0  4 0.0*/
                 occ[nocc[idx] + MAX_NOCC * idx].n = n;
                 occ[nocc[idx] + MAX_NOCC * idx].occ = strtod (tbuf[idx], &tbuf[idx]);
+                // A noncollinear state is a spinor that holds at most one electron.
+                if(ct.noncoll && (occ[nocc[idx] + MAX_NOCC * idx].occ > 1.0 + 1.0e-10))
+                    rmg::error("Noncollinear and spin-orbit states are spinors with occupations of at most 1.0 "
+                               "but states_count_and_occupation contains a larger value. Double the state counts and "
+                               "halve the occupations used for the equivalent collinear calculation. Terminating.\n");
                 ct.nel += n * occ[nocc[idx] + MAX_NOCC * idx].occ;
                 if(idx == 0)ct.nel_up += n * occ[nocc[idx] + MAX_NOCC * idx].occ;
                 if(idx == 1)ct.nel_down += n * occ[nocc[idx] + MAX_NOCC * idx].occ;
@@ -217,7 +222,7 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
             rmg::error("num_of_states_spin_up not equal to num_states_spin_down, you are wasting memory address for extra STATE structures !");
         }
 
-        double divisor = 2.0;
+        double divisor = 2.0 / ct.noncoll_factor;
         int total_occ_states = std::round(ct.nel / divisor);
         if(num_states_spf[0] < (total_occ_states + P.rec_unoccupied))
         {

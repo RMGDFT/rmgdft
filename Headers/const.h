@@ -269,6 +269,12 @@
 #define LOCALIZED 0
 #define DELOCALIZED 1
 
+// Noncollinear magnetization modes
+#define NONCOLL_MAG_AUTOMATIC 0
+#define NONCOLL_MAG_FREE 1
+#define NONCOLL_MAG_ZERO 2
+#define NONCOLL_MAG_COLLINEAR 3
+
 // EXX modes
 #define EXX_DIST_FFT 0
 #define EXX_LOCAL_FFT 1

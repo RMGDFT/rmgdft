@@ -333,6 +333,20 @@ template <typename OrbitalType> bool Scf (
         if(ct.flush_output) fflush(NULL);
     }
     GetNewRho(Kptr, new_rho.data());
+    // Nonmagnetic noncollinear run: drop the magnetization noise from the output density.
+    if(ct.nspin == 4 && ct.noncoll_nonmagnetic)
+        for(size_t ix = (size_t)new_rho.pbasis;ix < 4*(size_t)new_rho.pbasis;ix++) new_rho.data()[ix] = 0.0;
+    else if(ct.nspin == 4 && ct.noncoll_fixed_axis)
+    {
+        // Collinear mode: keep only the component of m along the axis.
+        double *mx = new_rho.data() + new_rho.pbasis, *my = new_rho.data() + 2*new_rho.pbasis, *mz = new_rho.data() + 3*new_rho.pbasis;
+        const double *u = ct.noncoll_axis;
+        for(size_t ix = 0;ix < (size_t)new_rho.pbasis;ix++)
+        {
+            double mp = mx[ix]*u[0] + my[ix]*u[1] + mz[ix]*u[2];
+            mx[ix] = mp*u[0]; my[ix] = mp*u[1]; mz[ix] = mp*u[2];
+        }
+    }
     if(ct.verbose) {
         printf("PE: %d  done GetNewRho \n", pct.gridpe);
         if(ct.flush_output) fflush(NULL);
@@ -389,6 +403,23 @@ template <typename OrbitalType> bool Scf (
         MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
         ct.scf_accuracy_mag = msum;
     }
+    else if(ct.nspin == 4)
+    {
+        // Noncollinear: the magnetization is the vector (cx, cy, cz). Without this term the inner
+        // loop stopped as soon as the charge was converged, with the magnetization still relaxing.
+        double msum = 0.0;
+        for(int i = 0;i < rho.pbasis;i++)
+        {
+            double dmx = new_rho.cx[i] - rho.cx[i];
+            double dmy = new_rho.cy[i] - rho.cy[i];
+            double dmz = new_rho.cz[i] - rho.cz[i];
+            msum += dmx*dmx + dmy*dmy + dmz*dmz;
+        }
+        msum = rho.vel() * msum / (2.0 * PI);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
+        ct.scf_accuracy_mag = msum;
+    }
 
     // Compute variational energy correction term if any
     ct.scf_correction = EnergyCorrection(Kptr, rho.data(), new_rho.data(), vh.data(), vh_out.data());
@@ -404,7 +435,7 @@ template <typename OrbitalType> bool Scf (
         // the loop above is not variational but the following block of code
         // will give us a variational energy.
         if ( (ct.kohn_sham_solver == MULTIGRID_SOLVER
-                    && (!ct.noncoll && ct.potential_acceleration_constant_step > 1.0e-5)) ||
+                    && (ct.potential_acceleration_constant_step > 1.0e-5)) ||
                 (ct.kohn_sham_solver == DAVIDSON_SOLVER) )
 
         {
@@ -507,6 +538,19 @@ template <typename OrbitalType> bool Scf (
     /*Takes care of mixing and checks whether the charge density is negative*/
     RT1 = new RmgTimer("2-Scf steps: MixRho");
     MixRho(new_rho.data(), rho.data(), rhocore.data(), vh.data(), vh_out.data(), rhoc.data(), Kptr[0]->ControlMap, false);
+    if(ct.nspin == 4 && ct.noncoll_nonmagnetic)
+        for(size_t ix = (size_t)rho.pbasis;ix < 4*(size_t)rho.pbasis;ix++) rho.data()[ix] = 0.0;
+    else if(ct.nspin == 4 && ct.noncoll_fixed_axis)
+    {
+        // Collinear mode: keep only the component of m along the axis.
+        double *mx = rho.data() + rho.pbasis, *my = rho.data() + 2*rho.pbasis, *mz = rho.data() + 3*rho.pbasis;
+        const double *u = ct.noncoll_axis;
+        for(size_t ix = 0;ix < (size_t)rho.pbasis;ix++)
+        {
+            double mp = mx[ix]*u[0] + my[ix]*u[1] + mz[ix]*u[2];
+            mx[ix] = mp*u[0]; my[ix] = mp*u[1]; mz[ix] = mp*u[2];
+        }
+    }
 
     delete RT1;
 

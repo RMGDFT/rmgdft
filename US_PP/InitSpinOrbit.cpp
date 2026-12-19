@@ -29,6 +29,10 @@ void SPECIES::Init_ddd0_so(void)
 {
 
     //implement eq. 8 in Corso and Conte, PRB 71 115106(2005)
+    // Both branches fill ddd0_so, so size it first. A scalar-relativistic pseudopotential
+    // used in a noncollinear run takes the first branch and previously wrote to an
+    // unsized array.
+    ddd0_so.resize(boost::extents[nh][nh][4]);
     if(!is_spinorb)
     {
         for(int ih = 0; ih < nh; ih++)
@@ -42,7 +46,6 @@ void SPECIES::Init_ddd0_so(void)
     }
     else
     {
-        ddd0_so.resize(boost::extents[nh][nh][4]);
         for(int ih = 0; ih < nh; ih++)
             for(int jh = 0; jh < nh; jh++)
             {

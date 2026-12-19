@@ -59,6 +59,21 @@ void compute_vxc(double *rho, double *rhocore, double &XC, double &vtxc, double 
     //if(F == NULL) F = new Functional ( *Rmg_G, Rmg_L, *Rmg_T, nspin);
     F = new Functional ( *Rmg_G, Rmg_L, *Rmg_T, nspin);
     int N = Rmg_G->get_P0_BASIS(Rmg_G->default_FG_RATIO);
+    // Nonmagnetic noncollinear run: the magnetization density is zero by construction, so clear
+    // any numerical noise in the caller's density before it reaches exchange-correlation.
+    if(nspin == 4 && ct.noncoll_nonmagnetic)
+        for(size_t ix = (size_t)N;ix < 4*(size_t)N;ix++) rho[ix] = 0.0;
+    else if(nspin == 4 && ct.noncoll_fixed_axis)
+    {
+        // Collinear mode: keep only the component of m along the axis.
+        double *mx = rho + N, *my = rho + 2*N, *mz = rho + 3*N;
+        const double *u = ct.noncoll_axis;
+        for(size_t ix = 0;ix < (size_t)N;ix++)
+        {
+            double mp = mx[ix]*u[0] + my[ix]*u[1] + mz[ix]*u[2];
+            mx[ix] = mp*u[0]; my[ix] = mp*u[1]; mz[ix] = mp*u[2];
+        }
+    }
     if(F->dft_is_meta_rmg())
     {
         for(int ix = 0;ix < nspin*N;ix++) v_xc[ix] = 0.0;

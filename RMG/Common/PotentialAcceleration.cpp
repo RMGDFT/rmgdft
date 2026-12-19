@@ -106,11 +106,16 @@ void PotentialAcceleration(Kpoint<OrbitalType> *kptr, State<OrbitalType> *sp, do
 
     double t1 = 2.0 * PI * ct.potential_acceleration_constant_step;
     // We turn off potential acceleration for states at the top of the valence band.
-    double d1=0.9*ct.nel / 2.0;
+    // Accelerate the lowest 90% of the occupied states. A noncollinear state is a spinor holding
+    // one electron, so there are nel occupied states rather than nel/2.
+    double d1=0.9*ct.nel * (double)ct.noncoll_factor / 2.0;
     if(sp->istate > std::floor(d1)) t1 = 0.0;
-    if(sp->occupation[0] < 0.5) t1 = 0.0;
+    // Skip states that are less than a quarter full (occupations run to 2 collinear, 1 noncollinear).
+    if(sp->occupation[0] < 0.5 / (double)ct.noncoll_factor) t1 = 0.0;
     vtot_sync_mutex.lock();
-    double scale = kptr->kp.kweight / (double)ct.noncoll_factor;
+    // The occupation already carries the electron count of the state (2 collinear, 1 for a spinor),
+    // and both spinor components are summed below, so no extra noncollinear factor is needed.
+    double scale = kptr->kp.kweight;
     for(int idx = 0;idx <pbasis;idx++) {
        kptr->dvh[idx + offset] += scale * t1 * sp->occupation[0] * 
            std::real(tmp_psi_t[idx] * std::conj((tmp_psi_t[idx] - (CalcType)saved_psi[idx])));

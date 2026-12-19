@@ -223,6 +223,32 @@ void CheckSetDefault(void)
         }
     }
     if(ct.checkpoint <= 0) ct.checkpoint = 5;
+    // Time reversal flips the magnetization, so it is not a symmetry of a magnetic noncollinear (or
+    // spin-orbit) run. With it on, k-points were folded with k -> -k and the orbitals at -k were built
+    // as time reversed spinors, (u, d) -> (-conj(d), conj(u)), which turns a majority spinor of a
+    // ferromagnet into a minority one (exact exchange then mixed the two spin channels). As in QE
+    // (time_reversal = .NOT. (noncolin .AND. domag)) it is turned off. Operations that combine a
+    // rotation with time reversal (Symmetry time_rev) are still used.
+    if(ct.noncoll && ct.time_reversal)
+    {
+        bool magnetic = (ct.noncoll_magnetization == NONCOLL_MAG_FREE) ||
+                        (ct.noncoll_magnetization == NONCOLL_MAG_COLLINEAR);
+        if(ct.noncoll_magnetization == NONCOLL_MAG_AUTOMATIC)
+        {
+            for(auto &Atom : Atoms)
+            {
+                double m2 = Atom.init_spin_x*Atom.init_spin_x + Atom.init_spin_y*Atom.init_spin_y +
+                            Atom.init_spin_z*Atom.init_spin_z;
+                if(m2 > 1.0e-24) magnetic = true;
+            }
+        }
+        if(magnetic)
+        {
+            ct.time_reversal = false;
+            if(my_rank == 0) printf("\nTime reversal symmetry is not used for a magnetic noncollinear calculation.\n");
+        }
+    }
+
     if(ct.wannier90) {
         ct.frac_symm = false;
         ct.time_reversal = false;

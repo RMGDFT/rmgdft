@@ -206,6 +206,7 @@ void GetTe (spinobj<double> &rho, fgobj<double> &rhocore, fgobj<double> &rhoc, f
 
     double mag = 0.0;    
     double absmag = 0.0;
+    double mvec[3] = {0.0, 0.0, 0.0};   // noncollinear total magnetization vector
     double xcstate = 0.0;
 
     if (ct.nspin == 2)
@@ -224,6 +225,21 @@ void GetTe (spinobj<double> &rho, fgobj<double> &rhocore, fgobj<double> &rhoc, f
         for(int is = 0; is < 4; is++)
             for (idx = 0; idx < fpbasis; idx++)
                 xcstate += rho[idx + is* fpbasis] * vxc_in[idx + is*fpbasis];
+
+        // Total magnetization vector and absolute magnetization |m| integrated over the cell.
+        for (idx = 0; idx < fpbasis; idx++)
+        {
+            double mx = rho[idx + fpbasis];
+            double my = rho[idx + 2*fpbasis];
+            double mz = rho[idx + 3*fpbasis];
+            mvec[0] += mx;
+            mvec[1] += my;
+            mvec[2] += mz;
+            absmag += std::sqrt(mx*mx + my*my + mz*mz);
+        }
+        for(int i = 0; i < 3; i++) mvec[i] = vel * rmg::sum_all(mvec[i], pct.grid_comm);
+        mag = std::sqrt(mvec[0]*mvec[0] + mvec[1]*mvec[1] + mvec[2]*mvec[2]);
+        absmag = vel * rmg::sum_all(absmag, pct.grid_comm);
     }
     else
     {
@@ -326,7 +342,13 @@ void GetTe (spinobj<double> &rho, fgobj<double> &rhocore, fgobj<double> &rhoc, f
         rmg::printlog ("@@ estimated error    =   ****************\n");
     }
 
-    if (ct.spin_flag)
+    if (ct.nspin == 4)
+    {
+        rmg::printlog ("@@ TOTAL MAGNETIZATION    = %12.8f %12.8f %12.8f Bohr mag/cell\n",
+                       mvec[0], mvec[1], mvec[2]);
+        rmg::printlog ("@@ ABSOLUTE MAGNETIZATION = %12.8f Bohr mag/cell\n", absmag );
+    }
+    else if (ct.spin_flag)
     {
         /* Print the total magetization and absolute magnetization into output file */
         rmg::printlog ("@@ TOTAL MAGNETIZATION    = %12.8f Bohr mag/cell\n", mag );

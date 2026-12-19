@@ -553,6 +553,18 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("exx_int_flag", &lc.exx_int_flag, false, 
             "If set true, calculate the exact exchange integrals. ");
 
+    If.RegisterInputKey("noncollinear_magnetization", NULL, &lc.noncoll_magnetization, "Automatic",
+            CHECK_AND_TERMINATE, OPTIONAL, noncoll_magnetization,
+            "Treatment of the magnetization density in noncollinear and spin-orbit calculations. "
+            "Free lets the magnetization vary. Zero holds it at zero everywhere so that only the charge "
+            "density enters exchange-correlation, which is the correct and much faster converging choice "
+            "for nonmagnetic systems (QE domag=.false.). Collinear keeps the magnetization along the axis of "
+            "the initial atomic moments (which must all be parallel or antiparallel), projecting out any "
+            "transverse part at every step; without spin-orbit coupling this is the collinear spin polarized "
+            "problem solved with spinors, and it stops the free rotation of the moment. Automatic selects Zero "
+            "when every atom has a zero initial spin polarization and Free otherwise.",
+            "noncollinear_magnetization must be Automatic, Free, Zero or Collinear. Terminating. ", CONTROL_OPTIONS);
+
     If.RegisterInputKey("noncollinear", &lc.noncoll, false, 
             "If set true, noncollinear calculation. ", CONTROL_OPTIONS);
 
@@ -1616,6 +1628,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     }
 
     if(lc.spinorbit) ct.noncoll = true;
+    // A noncollinear (or spin-orbit) run carries its spin in the spinors and the four component
+    // density, so it cannot also be a collinear spin polarized run. With both set, nspin ended up 2
+    // while noncoll_factor was 2, and the four component grid objects had no magnetization parts.
+    if(lc.noncoll && lc.spin_flag)
+        rmg::error("noncollinear (or spinorbit) and spin_polarization cannot both be true. Remove "
+                   "spin_polarization from a noncollinear input: the magnetization is set with the atomic "
+                   "spin inputs and noncollinear_magnetization. Terminating.\n");
     lc.nspin = 1;
     lc.noncoll_factor = 1;
     if(lc.noncoll) 

@@ -326,6 +326,13 @@
         {"Local fft", EXX_LOCAL_FFT},
         };
 
+ std::unordered_map<std::string, int> noncoll_magnetization = {
+        {"Automatic", NONCOLL_MAG_AUTOMATIC},
+        {"Free", NONCOLL_MAG_FREE},
+        {"Zero", NONCOLL_MAG_ZERO},
+        {"Collinear", NONCOLL_MAG_COLLINEAR},
+        };
+
  std::unordered_map<std::string, int> exxdiv_treatment = {
         {"gygi-baldereschi", EXX_DIV_GYGI_BALDERESCHI},
         {"none", EXX_DIV_NONE},
