@@ -1425,12 +1425,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "previous and current orbitals (the quantity Quantum ESPRESSO calls dexx). 0 disables it. ",
             "exx_energy_convergence_criterion must lie in the range (0,1.0e-2). Resetting to default value of 0. ", XC_OPTIONS);
 
-    If.RegisterInputKey("exx_vexx_mixing", &lc.exx_vexx_mixing, 0.01, 1.0, 1.0,
+    If.RegisterInputKey("exx_vexx_mixing", &lc.exx_vexx_mixing, 0.01, 2.0, 1.0,
             CHECK_AND_FIX, OPTIONAL,
-            "Fraction of the new exchange potential used at each EXX outer step with k-points: vexx = a*vexx_new "
-            "+ (1-a)*vexx_old. 1 replaces it (no damping). Smaller values damp the outer loop, which can otherwise "
-            "cycle for spin-polarized systems with states at the Fermi level (e.g. 0.5). ",
-            "exx_vexx_mixing must lie in the range (0.01,1.0). Resetting to default value of 1.0. ", XC_OPTIONS);
+            "Mixing of the exchange potential at each EXX outer step: vexx = a*vexx_new + (1-a)*vexx_old, where "
+            "vexx_old is the previous exchange applied to the current orbitals. 1 replaces it. Values below 1 damp "
+            "the outer loop, which can otherwise cycle for spin-polarized systems with states at the Fermi level "
+            "(e.g. 0.5). Values above 1 over-relax it, which speeds up an outer loop that converges monotonically "
+            "but slowly: for an error that shrinks by a factor r per EXX step, a = 1/(1-r) removes it to first order. ",
+            "exx_vexx_mixing must lie in the range (0.01,2.0). Resetting to default value of 1.0. ", XC_OPTIONS);
 
     If.RegisterInputKey("vexx_fft_threshold", &lc.vexx_fft_threshold, 1.0e-14, 1.0e-1, 1.0e-14,
             CHECK_AND_FIX, OPTIONAL,

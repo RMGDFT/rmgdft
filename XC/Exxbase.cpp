@@ -929,7 +929,8 @@ static void exx_update_row(double *vrow, const double *nrow, int pbasis, int r, 
         rms += t1;
     }
     double cm = ct.exx_vexx_mixing;
-    if(ct.exx_steps > 0 && cm < 1.0)
+    // cm < 1 damps the outer loop, cm > 1 extrapolates (over-relaxes) it.
+    if(ct.exx_steps > 0 && cm != 1.0)
     {
         for(int idx=0;idx < pbasis;idx++) vrow[idx] = cm*nrow[idx] + (1.0 - cm)*vrow[idx];
     }
@@ -3533,9 +3534,9 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
         vexx_RMS[ct.exx_steps] += sqrt(tvexx_RMS / vscale) * ct.kp[ik_glob].kweight;
 
-        // Damp the outer EXX loop: keep only a fraction of the change of the exchange potential. Not at the
-        // first EXX step, where prev_vexx does not hold an exchange potential yet.
-        if(ct.exx_steps > 0 && ct.exx_vexx_mixing < 1.0)
+        // Damp (a < 1) or over-relax (a > 1) the outer EXX loop: use a times the change of the exchange
+        // potential. Not at the first EXX step, where prev_vexx does not hold an exchange potential yet.
+        if(ct.exx_steps > 0 && ct.exx_vexx_mixing != 1.0)
         {
             double a = ct.exx_vexx_mixing;
             size_t pall = (size_t)nstates * (size_t)ncomp * (size_t)pbasis;
