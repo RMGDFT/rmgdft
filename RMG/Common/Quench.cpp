@@ -79,6 +79,35 @@ template <typename OrbitalType> static void SetExxOccupations(Kpoint<OrbitalType
 
 
 // Instantiate gamma and non-gamma versions
+// Mixing factor of the outer EXX loop (exx_vexx_mixing). A value set in the input is used as it is.
+// Default (0): over-relax with a = 1.2 from the second outer step on. For NiO64 and CdTe the outer-loop
+// error shrinks monotonically by a factor of about 0.25 and 0.15 per step, and a fixed 1.2 converged both
+// in the fewest steps (NiO64 13 -> 10 outer steps; an adaptive choice from the residual ratios started
+// too late and overshot in the tail). If the exchange residual vexx_RMS grows by more than 2x in one
+// step, or on two consecutive steps, a goes back to 1 for the rest of the run; a single small increase is
+// tail noise (inner loops alternating between 3 and 6 steps). vexx_RMS is reduced over all ranks, so
+// every rank uses the same a.
+static double ExxMixingFactor(const std::vector<double> &rms, int k)
+{
+    if(ct.exx_vexx_mixing > 0.0) return ct.exx_vexx_mixing;
+    const double a_default = 1.2;
+    static double a = a_default;
+    static bool gave_up = false;
+    if(k == 0) { a = a_default; gave_up = false; return a; }
+    if(!gave_up && k >= 3)
+    {
+        bool grew1 = rms[k-1] > rms[k-2];
+        bool grew2 = (k >= 4) && (rms[k-2] > rms[k-3]);
+        if((grew1 && rms[k-1] > 2.0 * rms[k-2]) || (grew1 && grew2))
+        {
+            a = 1.0;
+            gave_up = true;
+            rmg::printlog(" EXX outer loop: exchange residual grew, exx_vexx_mixing back to 1\n");
+        }
+    }
+    return a;
+}
+
 template bool Quench<double> (Kpoint<double> **Kptr, bool);
 template bool Quench<std::complex<double> > (Kpoint<std::complex<double>> **Kptr, bool);
 
@@ -284,6 +313,7 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             SetExxOccupations(Kptr, Exx_scf);
             // f1 is fock energy calculated using vexx from previous orbitals and the current orbitals
             f1 = Exx_scf->Exxenergy(Kptr[0]->vexx);
+            ct.exx_vexx_mixing_used = ExxMixingFactor(Exx_scf->vexx_RMS, ct.exx_steps);
             Exx_scf->Vexx(Kptr[0]->vexx, (fabs(ct.exx_delta) > ct.vexx_fft_threshold));
             // f2 is fock energy calculated using vexx from current orbitals and the current orbitals
             f2 = Exx_scf->Exxenergy(Kptr[0]->vexx);
@@ -324,6 +354,8 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
 
     }
     /* ---------- end exx loop ---------- */
+    // Later Vexx calls (exchange integrals for QMC output) replace the exchange.
+    ct.exx_vexx_mixing_used = 1.0;
 
 
     if(ct.scf_converged)

@@ -920,6 +920,13 @@ template <class T> void Exxbase<T>::setup_gfac(double *kq)
 // (r < nocc) enters the RMS sum, then the new row is mixed into vexx (or copied in on the first
 // exchange step and when no mixing is requested). Every row, the last one included, is treated
 // the same way.
+// Mixing factor of the outer EXX loop for this Vexx call (see exx_vexx_mixing).
+static double exx_mixing_factor(void)
+{
+    if(ct.exx_vexx_mixing_used > 0.0) return ct.exx_vexx_mixing_used;
+    return (ct.exx_vexx_mixing > 0.0) ? ct.exx_vexx_mixing : 1.0;
+}
+
 static void exx_update_row(double *vrow, const double *nrow, int pbasis, int r, int nocc, double &rms)
 {
     if(r < nocc)
@@ -928,7 +935,7 @@ static void exx_update_row(double *vrow, const double *nrow, int pbasis, int r, 
         for(int idx=0;idx < pbasis;idx++) t1 += (nrow[idx] - vrow[idx])*(nrow[idx] - vrow[idx]);
         rms += t1;
     }
-    double cm = ct.exx_vexx_mixing;
+    double cm = exx_mixing_factor();
     // cm < 1 damps the outer loop, cm > 1 extrapolates (over-relaxes) it.
     if(ct.exx_steps > 0 && cm != 1.0)
     {
@@ -3536,9 +3543,9 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
         // Damp (a < 1) or over-relax (a > 1) the outer EXX loop: use a times the change of the exchange
         // potential. Not at the first EXX step, where prev_vexx does not hold an exchange potential yet.
-        if(ct.exx_steps > 0 && ct.exx_vexx_mixing != 1.0)
+        if(ct.exx_steps > 0 && exx_mixing_factor() != 1.0)
         {
-            double a = ct.exx_vexx_mixing;
+            double a = exx_mixing_factor();
             size_t pall = (size_t)nstates * (size_t)ncomp * (size_t)pbasis;
 #pragma omp parallel for
             for(size_t idx=0;idx < pall;idx++) cur_vexx[idx] = a * cur_vexx[idx] + (1.0 - a) * prev_vexx[idx];

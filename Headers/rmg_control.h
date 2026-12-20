@@ -671,6 +671,9 @@ public:
 
     // Fraction of the new exchange potential kept at each EXX step (k-points): 1 replaces it, less damps the outer loop.
     double exx_vexx_mixing;
+    // Mixing factor used by the current Vexx call: exx_vexx_mixing if set (> 0), otherwise the automatic
+    // over-relaxation factor chosen in Quench. 0 (unset) means exx_vexx_mixing or 1.
+    double exx_vexx_mixing_used;
 
     // Davidson multigrid preconditioner and density accumulation for all states at once
     bool batch_preconditioner;
