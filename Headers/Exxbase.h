@@ -254,6 +254,9 @@ public:
     double *gfac;
     double *gfac_packed;
     double *gfac_dev;
+    // True while k-point rows run asynchronously on the GPU (ExxGpuKpoint keeps its own copy of the
+    // kernel): setup_gfac then skips the device-wide synchronisation that would wait for them.
+    bool gfac_async_rows = false;
     double *gfac_dev_packed;
 
     std::vector<double> vexx_RMS;

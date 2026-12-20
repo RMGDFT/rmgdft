@@ -912,7 +912,7 @@ template <class T> void Exxbase<T>::setup_gfac(double *kq)
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     gpuMemcpy(gfac_dev, gfac, pwave->pbasis*sizeof(double),  gpuMemcpyHostToDevice);
     gpuMemcpy(gfac_dev_packed, gfac_packed, pwave->global_basis_packed*sizeof(double), gpuMemcpyHostToDevice);
-    rmg::sync_device();
+    if(!gfac_async_rows) rmg::sync_device();
 #endif
 }
 
@@ -2872,16 +2872,20 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     }
 
     std::complex<double> *vexx_global = new std::complex<double>[(size_t)ncomp * pwave->pbasis]();
+    bool kgpu_overlap = false;   // RMG_EXX_GPU_OVERLAP with the GPU rows (ExxGpuKpoint::Overlap)
 
 #if HIP_ENABLED || CUDA_ENABLED
-    // Rows on the GPU (ExxGpuKpoint): the q orbitals are loaded once per q-point and every row is built
-    // with batched pair transforms on the device. All ranks of the k-point group must take the same path
-    // (the rows are exchanged with MPI_Ialltoallv), so the memory check is agreed over G.comm.
+    // Rows on the GPU (ExxGpuKpoint): this rank's rows of a k-point stay on the device while every q-point
+    // adds its contribution (the q orbitals are loaded once per q-point), and the finished rows are
+    // exchanged once per k-point. All ranks of the k-point group must take the same path (the rows are
+    // exchanged with MPI_Ialltoallv), so the memory check is agreed over G.comm.
     // RMG_EXX_KPOINT_GPU=0 keeps the host path.
     ExxGpuKpoint *kgpu = nullptr;
     {
+        int max_rows = (nstates + npes - 1) / npes;
         int use = (ExxGpuKpoint::Enabled() && nstates_occ > 0 &&
-                   ExxGpuKpoint::Fits(G.get_NX_GRID(1), G.get_NY_GRID(1), G.get_NZ_GRID(1), ncomp, nstates_occ, use_float_fft)) ? 1 : 0;
+                   ExxGpuKpoint::Fits(G.get_NX_GRID(1), G.get_NY_GRID(1), G.get_NZ_GRID(1), ncomp, nstates_occ, max_rows,
+                                      use_float_fft)) ? 1 : 0;
         MPI_Allreduce(MPI_IN_PLACE, &use, 1, MPI_INT, MPI_MIN, G.comm);
         if(use)
         {
@@ -2889,7 +2893,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             try
             {
                 kgpu = new ExxGpuKpoint(G.get_NX_GRID(1), G.get_NY_GRID(1), G.get_NZ_GRID(1), ncomp, nstates_occ,
-                                        use_float_fft, ExxGpuKpoint::DefaultMaxBatch());
+                                        max_rows, use_float_fft, ExxGpuKpoint::DefaultMaxBatch());
             }
             catch(const std::exception &e)
             {
@@ -2899,11 +2903,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             }
             MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, G.comm);
             if(!ok && kgpu) { delete kgpu; kgpu = nullptr; }
+            if(kgpu) kgpu_overlap = ExxGpuKpoint::Overlap();
         }
         static bool reported = false;
         if(!reported && pct.gridpe == 0)
         {
-            if(kgpu) rmg::printlog("Exact exchange k-point rows on the GPU, batch %d\n", kgpu->BatchSize());
+            if(kgpu) rmg::printlog("Exact exchange k-point rows on the GPU, batch %d, %s FFT plans%s\n", kgpu->BatchSize(),
+                                   kgpu->BatchedFft() ? "batched" : "single-transform", kgpu_overlap ? ", overlapped" : "");
             else     rmg::printlog("Exact exchange k-point rows on the host\n");
             reported = true;
         }
@@ -2935,6 +2941,43 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         }
         delete RT1;
 
+
+        // The rows are distributed over the ranks: in round r rank s builds the whole row i = r*npes + s
+        // (sum over all occupied j), and one MPI_Ialltoallv gives every rank its block of the npes rows.
+        // Each row is built once, instead of every rank adding its share of the j to every row and the
+        // full rows being summed with a reduce-scatter.
+        size_t kofs = (size_t)ik * (size_t)ct.run_states * (size_t)ncomp * (size_t)pbasis;
+        int nrounds = (nstates + npes - 1) / npes;
+        auto add_round = [&](int rr) {
+            std::complex<double> *rb = rbuf[rr % 2];
+            for(int s = 0;s < npes;s++)
+            {
+                int ir = rr * npes + s;
+                if(ir >= nstates) break;
+                std::complex<double> *vr = &vexx[kofs + (size_t)ir * (size_t)ncomp * (size_t)pbasis];
+                std::complex<double> *src = &rb[(size_t)s * (size_t)ncomp * (size_t)pbasis];
+#pragma omp parallel for
+                for(size_t idx = 0;idx < (size_t)ncomp * (size_t)pbasis;idx++) vr[idx] += src[idx];
+            }
+        };
+
+        // With the GPU rows, this rank's outer orbitals go to the device once for the k-point and the rows
+        // are summed over q there; they are exchanged once, after the last q-point.
+        bool gpu_rows = false;
+#if HIP_ENABLED || CUDA_ENABLED
+        if(kgpu)
+        {
+            RT1 = new RmgTimer("5-Functional: Exx gpu upload rows");
+            int nmine = 0;
+            for(int r = 0;r < nrounds;r++) if(r * npes + my_rank < nstates) nmine = r + 1;
+            kgpu->BeginK(nmine);
+            for(int r = 0;r < nmine;r++)
+                kgpu->LoadRow(r, &psi_s[(size_t)(r * npes + my_rank) * (size_t)ncomp * pwave->pbasis]);
+            gpu_rows = true;
+            gfac_async_rows = kgpu_overlap;
+            delete RT1;
+        }
+#endif
 
         RT1 = new RmgTimer("5-Functional: Exx barriers");
         MPI_Barrier(G.comm);
@@ -3070,9 +3113,11 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             MPI_Datatype statetype;
             MPI_Type_contiguous(ncomp * nbasis, MPI_DOUBLE_COMPLEX, &statetype);
             MPI_Type_commit(&statetype);
-            rmg::sync_device();
+            // psi_q is host memory; with overlapped GPU rows the device may still be busy with the previous
+            // q-point, which a device-wide synchronisation here would wait for.
+            if(!(gpu_rows && kgpu_overlap)) rmg::sync_device();
             MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, psi_q, scnt.data(), sdsp.data(), statetype, G.comm);
-            rmg::sync_device();
+            if(!(gpu_rows && kgpu_overlap)) rmg::sync_device();
             MPI_Type_free(&statetype);
             delete RT1;
 
@@ -3090,10 +3135,19 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             }
             bool dev_rows = false;
 #if HIP_ENABLED || CUDA_ENABLED
-            if(kgpu)
+            if(gpu_rows)
             {
+                // With RMG_EXX_GPU_OVERLAP=1 the rows of the previous q-point may still be running: time
+                // spent here is GPU work the host did not hide behind reading and sharing this q-point.
+                RT1 = new RmgTimer("5-Functional: Exx gpu wait rows");
+                kgpu->Wait();
+                delete RT1;
                 RT1 = new RmgTimer("5-Functional: Exx gpu upload q states");
                 kgpu->SetQ(psi_q, nstates_occ, cj.data(), gfac_dev);
+                delete RT1;
+                RT1 = new RmgTimer("5-Functional: Exx potential fft");
+                kgpu->AccumulateRows();
+                if(!kgpu_overlap) kgpu->Wait();
                 delete RT1;
             }
 #endif
@@ -3104,25 +3158,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             delete RT1;
 #endif
 
-            // The rows are distributed over the ranks: in round r rank s builds the whole row i = r*npes + s
-            // (sum over all occupied j), and one MPI_Ialltoallv gives every rank its block of the npes rows.
-            // Each row is built once, instead of every rank adding its share of the j to every row and the
-            // full rows being summed with a reduce-scatter.
-            size_t kofs = (size_t)ik * (size_t)ct.run_states * (size_t)ncomp * (size_t)pbasis;
-            int nrounds = (nstates + npes - 1) / npes;
-            auto add_round = [&](int rr) {
-                std::complex<double> *rb = rbuf[rr % 2];
-                for(int s = 0;s < npes;s++)
-                {
-                    int ir = rr * npes + s;
-                    if(ir >= nstates) break;
-                    std::complex<double> *vr = &vexx[kofs + (size_t)ir * (size_t)ncomp * (size_t)pbasis];
-                    std::complex<double> *src = &rb[(size_t)s * (size_t)ncomp * (size_t)pbasis];
-#pragma omp parallel for
-                    for(size_t idx = 0;idx < (size_t)ncomp * (size_t)pbasis;idx++) vr[idx] += src[idx];
-                }
-            };
-            for(int r = 0;r < nrounds;r++)
+            for(int r = 0;!gpu_rows && r < nrounds;r++)
             {
                 int i = r * npes + my_rank;
                 RmgTimer *RT1 = new RmgTimer("5-Functional: Exx potential fft");
@@ -3131,13 +3167,6 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                     std::complex<double> *psi_i = &psi_s[(size_t)i*(size_t)ncomp*pwave->pbasis];
 #if SYCL_ENABLED
                     if(dev_rows) sycl_vexx_row(psi_i, allj, cj, use_float_fft, vexx_global, &req);
-#endif
-#if HIP_ENABLED || CUDA_ENABLED
-                    if(kgpu)
-                    {
-                        kgpu->Row(psi_i, vexx_global);
-                        dev_rows = true;
-                    }
 #endif
                     // Host path: the pair FFTs of up to pvec.size() states at a time, then the accumulation in
                     // parallel over the grid in a fixed order (no critical section, reproducible sums).
@@ -3198,8 +3227,11 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             }
 
             // Wait for the last round and copy it into place
-            MPI_Wait(&req, &mrstatus);
-            add_round(nrounds - 1);
+            if(!gpu_rows)
+            {
+                MPI_Wait(&req, &mrstatus);
+                add_round(nrounds - 1);
+            }
 
 
             close(serial_fd_q);
@@ -3208,6 +3240,38 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         if(nq_used != num_q)
             throw RmgFatalException() << "Exx found " << nq_used << " q-points for k-point " << ik_glob
                 << " but expected " << num_q << ". Check kpoint_mesh, kpoint_is_shift and exx_qpoint_mesh.\n";
+
+#if HIP_ENABLED || CUDA_ENABLED
+        // GPU rows: all q-points are in; exchange the finished rows, the same rounds as the host path.
+        if(gpu_rows)
+        {
+            RT1 = new RmgTimer("5-Functional: Exx gpu wait rows");
+            kgpu->Wait();
+            delete RT1;
+            gfac_async_rows = false;
+            MPI_Request req = MPI_REQUEST_NULL;
+            MPI_Status mrstatus;
+            for(int r = 0;r < nrounds;r++)
+            {
+                int i = r * npes + my_rank;
+                RT1 = new RmgTimer("5-Functional: Exx remap and reduce");
+                if(i < nstates)
+                    kgpu->GetRow(r, vexx_global);
+                else
+                    std::fill(vexx_global, vexx_global + (size_t)ncomp * pwave->pbasis, 0.0);
+                Remap(vexx_global, sbuf[r % 2], ncomp);
+                MPI_Wait(&req, &mrstatus);
+                if(r) add_round(r - 1);
+                rmg::sync_device();
+                MPI_Ialltoallv(sbuf[r % 2], scounts.data(), sdispls.data(), MPI_DOUBLE_COMPLEX,
+                               rbuf[r % 2], rcounts.data(), rdispls.data(), MPI_DOUBLE_COMPLEX, G.comm, &req);
+                rmg::sync_device();
+                delete RT1;
+            }
+            MPI_Wait(&req, &mrstatus);
+            add_round(nrounds - 1);
+        }
+#endif
 
         RT1 = new RmgTimer("5-Functional: Exx barriers");
         MPI_Barrier(G.comm);

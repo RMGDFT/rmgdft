@@ -40,24 +40,34 @@
 // k-point exact exchange rows on the GPU (used by Exxbase<std::complex<double>>::Vexx).
 // The same source builds with HIP/rocFFT and with CUDA/cuFFT.
 //
-// For one q-point the occupied orbitals psi_j (j < nocc, ncomp spinor components each, full
-// nx*ny*nz grid) and their weights w_j are loaded once with SetQ. Row then computes, for one outer
-// orbital psi_i, the whole row of the exchange operator
+// Vexx distributes the rows of the exchange operator over the ranks of a k-point group: rank s owns
+// rows i = r*npes + s, r = 0, 1, ... For one k-point, BeginK and LoadRow put this rank's outer
+// orbitals psi_i on the device and clear one accumulator per row. For every q-point, SetQ loads the
+// occupied orbitals psi_j (j < nocc, ncomp spinor components each, full nx*ny*nz grid) and their
+// weights w_j, and AccumulateRows adds that q-point's contribution to every row
 //
-//     v_i[c][r] = sum_j w_j * IFFT( gfac * FFT( sum_c' psi_i[c'] conj(psi_j[c']) ) )[r] * psi_j[c][r]
+//     v_i[c][r] += sum_j w_j * IFFT( gfac * FFT( sum_c' psi_i[c'] conj(psi_j[c']) ) )[r] * psi_j[c][r]
 //
-// with batched in-place complex transforms (unnormalised, as in Pw), the pair densities, the kernel
-// multiply and the accumulation all on the device; only psi_i goes up and the row comes back.
+// with in-place complex transforms (unnormalised, as in Pw), the pair densities, the kernel multiply
+// and the accumulation all on the device. After the last q-point GetRow copies the finished rows back,
+// so the rows cross the PCIe bus and the network once per k-point instead of once per (k, q).
 // The weights carry the -1/N normalisation and the occupation factors (cj in Vexx), and gfac is the
 // device copy of the Coulomb kernel for this k-q (Exxbase::gfac_dev, refreshed by setup_gfac).
 //
+// Transforms run in batches of up to BatchSize. With rocFFT, batched plans are used only for grids
+// whose dimensions factor into 2, 3, 5 and 7: for other sizes (a 92 = 4*23 grid, say) batched plan
+// setup can stall, so one-transform plans (the plan Pw uses) are executed batch-size times instead.
+// RMG_EXX_GPU_FFT_BATCHED=1 or 0 forces either choice.
+//
 // Single precision applies to the transforms only: orbitals and accumulators stay in double.
+// RMG_EXX_GPU_DEBUG=1 prints plan setup and per-q timings on every rank.
 class ExxGpuKpoint
 {
 public:
-    // max_occ: largest number of occupied orbitals loaded by SetQ. max_batch: largest number of
-    // transforms per batch (RMG_EXX_GPU_BATCH or 32 by default; reduced to fit device memory).
-    ExxGpuKpoint(int nx, int ny, int nz, int ncomp, int max_occ, bool single_precision, int max_batch);
+    // max_occ: largest number of occupied orbitals loaded by SetQ. max_rows: largest number of rows
+    // held at once (this rank's rows of a k-point). max_batch: largest number of transforms per batch
+    // (RMG_EXX_GPU_BATCH or 32 by default; reduced to fit device memory).
+    ExxGpuKpoint(int nx, int ny, int nz, int ncomp, int max_occ, int max_rows, bool single_precision, int max_batch);
     ~ExxGpuKpoint(void);
 
     ExxGpuKpoint(const ExxGpuKpoint &) = delete;
@@ -67,30 +77,44 @@ public:
     static bool Enabled(void);
     // RMG_EXX_GPU_BATCH if set, otherwise 32.
     static int DefaultMaxBatch(void);
-    // Whether the q orbitals, one row, its accumulator and at least one transform fit in about 3/4 of
-    // the free device memory. Local decision: callers must agree over ranks.
-    static bool Fits(int nx, int ny, int nz, int ncomp, int max_occ, bool single_precision);
+    // RMG_EXX_GPU_OVERLAP=1: let the rows of one q-point run while the host prepares the next. Off by
+    // default: on Frontier (Cray MPICH with GPU support) the overlapped run hung at the start, and the
+    // GPU time it should hide reappeared in the next MPI_Barrier.
+    static bool Overlap(void);
+    // Whether the q orbitals, the rows with their accumulators and at least one transform fit in about
+    // 3/4 of the free device memory. Local decision: callers must agree over ranks.
+    static bool Fits(int nx, int ny, int nz, int ncomp, int max_occ, int max_rows, bool single_precision);
+
+    // Starts a k-point with nrows rows (<= max_rows): clears their accumulators.
+    void BeginK(int nrows);
+    // Loads the outer orbital of row slot (ncomp * nx*ny*nz complex values, component major).
+    void LoadRow(int slot, const std::complex<double> *psi_i_host);
 
     // Loads the occupied orbitals of one q-point (nocc * ncomp * nx*ny*nz complex values, component
     // major per orbital as in Vexx's psi_q), their weights, and the device kernel pointer.
     void SetQ(const std::complex<double> *psi_q_host, int nocc, const double *w_host, const double *gfac_dev);
+    // Queues the current q-point's contribution to every row of the k-point and returns: the caller
+    // either waits (default) or, with Overlap(), prepares the next q-point meanwhile. SetQ keeps its own device copy of gfac, so setup_gfac may
+    // overwrite gfac_dev while the rows run; SetQ, GetRow and Wait synchronise.
+    void AccumulateRows(void);
+    void Wait(void);
 
-    // Computes row v_i for psi_i (ncomp * nx*ny*nz complex values) into row_host (same size,
-    // overwritten).
-    void Row(const std::complex<double> *psi_i_host, std::complex<double> *row_host);
+    // Copies the accumulated row slot (ncomp * nx*ny*nz complex values) into row_host.
+    void GetRow(int slot, std::complex<double> *row_host);
 
     int BatchSize(void) const { return batch; }
+    bool BatchedFft(void) const { return batched; }
 
 private:
-    int nx, ny, nz, ncomp, maxocc, nocc = 0, batch = 1;
+    int nx, ny, nz, ncomp, maxocc, maxrows, nocc = 0, nrows = 0, batch = 1;
     size_t npts;
-    bool single;
+    bool single, batched = true;
 
     exxk_stream_t stream = nullptr;
-    const double *d_gfac = nullptr;
+    double *d_gfac = nullptr;      // npts, copy of the kernel of the current q-point
     double *d_psiq = nullptr;      // maxocc * ncomp * npts complex (interleaved re, im)
-    double *d_psii = nullptr;      // ncomp * npts complex
-    double *d_acc = nullptr;       // ncomp * npts complex
+    double *d_psii = nullptr;      // maxrows * ncomp * npts complex
+    double *d_acc = nullptr;       // maxrows * ncomp * npts complex
     double *d_w = nullptr;         // maxocc
     void *d_work = nullptr;        // batch * npts complex, float or double
     void *d_fftwork = nullptr;
@@ -112,8 +136,9 @@ private:
 #endif
 
     Plans &get_plans(int nb);
-    void fft_forward(Plans &pl);
-    void fft_inverse(Plans &pl);
+    void fft_forward(Plans &pl, int nb);
+    void fft_inverse(Plans &pl, int nb);
+    void row_q(int slot);
     void release(void);
 };
 
