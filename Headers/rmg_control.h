@@ -3,6 +3,7 @@
 #define RMG_control_H 1
 #include <vector>
 #include <complex>
+#include <cmath>
 
 #if CUDA_ENABLED
     #include <cusolverDn.h>
@@ -1146,4 +1147,18 @@ extern CONTROL ct;
 extern std::vector<ION> Atoms;
 extern rmg::ions allatoms;
 extern std::vector<SPECIES> Species;
+
+// Precision switch for the multigrid eigensolver (CPU MgEigState and GPU solver bridge): single
+// precision until the SCF is close to convergence, then double. "Close" is taken from whichever
+// measure falls below preconditioner_threshold first: the potential RMS (ct.rms, computed before
+// the eigensolver in each SCF step) or, from the second step of an SCF loop on, the energy change
+// estimate of the previous step (|scf_accuracy| + scf_accuracy_mag), which usually leads ct.rms.
+// The CPU used only ct.rms and the GPU only scf_accuracy, so the two switched at different points.
+inline bool MgUseDoublePrecision(void)
+{
+    if(ct.BerryPhase) return true;
+    if(ct.rms < ct.preconditioner_thr) return true;
+    if(ct.scf_steps > 0 && (std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < ct.preconditioner_thr) return true;
+    return false;
+}
 #endif

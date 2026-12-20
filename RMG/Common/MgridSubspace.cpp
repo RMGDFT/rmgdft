@@ -326,8 +326,7 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
     double hz = Rmg_L.get_zside() * Rmg_G->get_hzgrid(1);
     double tpiba = 2.0 * PI / L->celldm[0];
     double tpiba2 = tpiba * tpiba;
-    bool use_32=true;
-    if(ct.scf_accuracy < ct.preconditioner_thr) use_32 = false;
+    bool use_32 = !MgUseDoublePrecision();
 
     GpuSubBox3D my_box = { Rmg_G->get_PX_OFFSET(1), Rmg_G->get_PY_OFFSET(1), Rmg_G->get_PZ_OFFSET(1),
                            Rmg_G->get_PX0_GRID(1), Rmg_G->get_PY0_GRID(1), Rmg_G->get_PZ0_GRID(1) };

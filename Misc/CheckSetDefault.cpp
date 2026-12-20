@@ -136,6 +136,15 @@ void CheckSetDefault(void)
         ct.preconditioner_thr = 1.0e-1;
     }
 
+    // Noncollinear (and especially spin-orbit) runs need the multigrid eigensolver in double precision
+    // much earlier than collinear ones: with the default threshold spin-orbit CdTe took 26 (CPU) and
+    // 40 (GPU) SCF steps, and 14 on both with the switch at 1e-7.
+    if(ct.noncoll && ct.preconditioner_thr < 1.0e-7)
+    {
+        ct.preconditioner_thr = 1.0e-7;
+        if(my_rank == 0) printf("Noncollinear calculation: preconditioner_threshold raised to 1.0e-7.\n");
+    }
+
     // For USPP force a minimum of 2
     if(!ct.norm_conserving_pp) ct.FG_RATIO = std::max(2, ct.FG_RATIO);
 
