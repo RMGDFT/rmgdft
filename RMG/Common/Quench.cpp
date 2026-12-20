@@ -90,6 +90,9 @@ template <typename OrbitalType> static void SetExxOccupations(Kpoint<OrbitalType
 static double ExxMixingFactor(const std::vector<double> &rms, int k)
 {
     if(ct.exx_vexx_mixing > 0.0) return ct.exx_vexx_mixing;
+    // Over-relaxation turns vexx_rms into an extrapolation error, so the outer loop then needs exx_delta
+    // (exx_energy_convergence_criterion) to stop: without that criterion the default is plain replacement.
+    if(ct.exx_energy_convergence_criterion <= 0.0) return 1.0;
     const double a_default = 1.2;
     static double a = a_default;
     static bool gave_up = false;
@@ -356,8 +359,19 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
                     rmg::printlog(" EXX outer loop: total energy converged (changes %.2e, %.2e Ha); exx_energy_stop=\"false\" "
                                   "continues until exx_delta is below its criterion\n", d1, d2);
             }
-            if(Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion || deltaE < 1.0e-7 || exx_energy_converged || energy_stop)
+            // vexx_rms is the change of the exchange relative to the previous, mixed one. With a mixing factor
+            // other than 1 that is the error of the extrapolation, which can be tiny while the exchange is
+            // still changing (Diamond64 with 1.2 stopped 3e-5 Ha short): only exx_delta and the energy tests
+            // decide then.
+            bool rms_test = (ct.exx_steps == 0) || (ct.exx_vexx_mixing_used == 1.0);
+            bool rms_below = rms_test && (Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion);
+            if(rms_below || deltaE < 1.0e-7 || exx_energy_converged || energy_stop)
             {
+                const char *why = exx_energy_converged ? "exx_delta below exx_energy_convergence_criterion on two steps" :
+                                  rms_below ? "vexx_rms below exx_convergence_criterion" :
+                                  energy_stop ? "total energy converged (exx_energy_stop)" :
+                                  "total energy change below 1e-7 Ha";
+                rmg::printlog(" EXX outer loop converged: %s\n", why);
                 rmg::printlog(" Finished EXX outer loop in %3d exx steps, elapsed time = %6.2f, vexx_rms = %8.2e, exx_delta = %8.2e, total energy = %.*f Ha\n",
                         ct.exx_steps, exx_elapsed_time, Exx_scf->vexx_RMS[ct.exx_steps], ct.exx_delta, 6, ct.TOTAL);
                 ct.FOCK = f2;
