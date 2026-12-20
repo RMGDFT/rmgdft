@@ -2781,8 +2781,11 @@ template <class T> void Exxbase<T>::WriteWfsToSingleFile()
         // Copy original orbitals back
         if(ct.exx_filter_fraction < 1.0)
         {
-            std::memcpy(&psi[(ik * ct.max_states * G.get_P0_BASIS(1)) * ct.noncoll_factor], 
-                    &psi[(size_t)nstates * (size_t)ct.noncoll_factor * (size_t)G.get_P0_BASIS(1)],
+            // filter_wfgrid kept the originals just above this k-point's orbitals (wfptr + nstates states),
+            // not above the first k-point's.
+            T *kptr0 = &psi[(ik * ct.max_states * G.get_P0_BASIS(1)) * ct.noncoll_factor];
+            std::memcpy(kptr0, 
+                    &kptr0[(size_t)nstates * (size_t)ct.noncoll_factor * (size_t)G.get_P0_BASIS(1)],
                     (size_t)nstates * (size_t)G.get_P0_BASIS(1)*sizeof(T)*(size_t)ct.noncoll_factor);
         }
 
@@ -3064,7 +3067,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             StatesToFull(wfptr, qs, qc, qmine.data() + (size_t)ik * (size_t)qcnt_m[my_rank] * orb_full);
             if(ct.exx_filter_fraction < 1.0)
             {
-                std::memcpy(wfptr, &psi[(size_t)nstates * (size_t)ncomp * (size_t)G.get_P0_BASIS(1)],
+                std::memcpy(wfptr, &wfptr[(size_t)nstates * (size_t)ncomp * (size_t)G.get_P0_BASIS(1)],
                         (size_t)nstates * (size_t)G.get_P0_BASIS(1) * sizeof(std::complex<double>) * (size_t)ncomp);
             }
         }
