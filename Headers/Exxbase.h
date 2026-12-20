@@ -243,7 +243,9 @@ public:
     void WriteWfsToSingleFile(void);
     void ReadWfsFromSingleFile(void);
     void kpoints_setup();
-    void Remap(T *inbuf, T *rbuf, int ncomp = 1);
+    // row/nrows: inbuf is row "row" of nrows remapped together; rank r's block then holds all nrows rows
+    // (one after the other, each with its ncomp components), for one MPI_Reduce_scatter over the rows.
+    void Remap(T *inbuf, T *rbuf, int ncomp = 1, int row = 0, int nrows = 1);
 
     // Plane wave object for local grids
     Pw *pwave;

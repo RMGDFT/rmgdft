@@ -40,11 +40,13 @@
 // k-point exact exchange rows on the GPU (used by Exxbase<std::complex<double>>::Vexx).
 // The same source builds with HIP/rocFFT and with CUDA/cuFFT.
 //
-// Vexx distributes the rows of the exchange operator over the ranks of a k-point group: rank s owns
-// rows i = r*npes + s, r = 0, 1, ... For one k-point, BeginK and LoadRow put this rank's outer
-// orbitals psi_i on the device and clear one accumulator per row. For every q-point, SetQ loads the
-// occupied orbitals psi_j (j < nocc, ncomp spinor components each, full nx*ny*nz grid) and their
-// weights w_j, and AccumulateRows adds that q-point's contribution to every row
+// For one k-point, BeginK and LoadRow put the outer orbitals psi_i of the rows this rank works on
+// on the device and clear one accumulator per row. For every q-point, SetQ loads occupied orbitals
+// psi_j (j < nocc, ncomp spinor components each, full nx*ny*nz grid) and their weights w_j, and
+// AccumulateRows adds their contribution to every row. Vexx uses this in two layouts: distributed rows
+// (rank s holds rows i = r*npes + s and all occupied q orbitals) and distributed q blocks (every rank
+// holds all rows and its own block of the q orbitals; the partial rows are summed across ranks).
+// Row contribution
 //
 //     v_i[c][r] += sum_j w_j * IFFT( gfac * FFT( sum_c' psi_i[c'] conj(psi_j[c']) ) )[r] * psi_j[c][r]
 //
@@ -54,7 +56,8 @@
 // The weights carry the -1/N normalisation and the occupation factors (cj in Vexx), and gfac is the
 // device copy of the Coulomb kernel for this k-q (Exxbase::gfac_dev, refreshed by setup_gfac).
 //
-// Transforms run in batches of up to BatchSize. With rocFFT, batched plans are used only for grids
+// Transforms run in batches of up to BatchSize, of one row's pairs or, when nocc is at most half the
+// batch, of the pairs of several rows. With rocFFT, batched plans are used only for grids
 // whose dimensions factor into 2, 3, 5 and 7: for other sizes (a 92 = 4*23 grid, say) batched plan
 // setup can stall, so one-transform plans (the plan Pw uses) are executed batch-size times instead.
 // RMG_EXX_GPU_FFT_BATCHED=1 or 0 forces either choice.
@@ -139,6 +142,7 @@ private:
     void fft_forward(Plans &pl, int nb);
     void fft_inverse(Plans &pl, int nb);
     void row_q(int slot);
+    void rows_grouped(int rows_per_batch);
     void release(void);
 };
 

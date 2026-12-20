@@ -133,6 +133,65 @@ __global__ void kp_accumulate(const R *__restrict__ data, const double *__restri
     }
 }
 
+// Row-group variants, used when the q block is smaller than the batch (distributed q blocks: every rank
+// holds a few q orbitals and works on all rows). Transform b of the batch is pair (row r0 + b / nj,
+// orbital j = b % nj); psii_all holds every row's outer orbital.
+template <typename R>
+__global__ void kp_pair_rows(const double *__restrict__ psii_all, const double *__restrict__ psiq,
+                             R *__restrict__ out, int r0, int nj, int ncomp, size_t npts)
+{
+    const int b = blockIdx.y;
+    const int row = r0 + b / nj;
+    const int j = b % nj;
+    const double *pi = psii_all + 2 * (size_t)row * (size_t)ncomp * npts;
+    const double *pj = psiq + 2 * (size_t)j * (size_t)ncomp * npts;
+    R *o = out + 2 * (size_t)b * npts;
+    for(size_t r = (size_t)blockIdx.x * blockDim.x + threadIdx.x; r < npts; r += (size_t)gridDim.x * blockDim.x)
+    {
+        double sr = 0.0, si = 0.0;
+        for(int c = 0; c < ncomp; c++)
+        {
+            size_t p = 2 * ((size_t)c * npts + r);
+            double ar = pi[p], ai = pi[p+1];
+            double br = pj[p], bi = pj[p+1];
+            sr += ar * br + ai * bi;
+            si += ai * br - ar * bi;
+        }
+        o[2*r]   = (R)sr;
+        o[2*r+1] = (R)si;
+    }
+}
+
+// acc[r0 + y][c][r] += sum_j w[j] * v_(y*nj + j)[r] * psi_j[c][r] for the rows of the group (blockIdx.y = y).
+template <typename R>
+__global__ void kp_accumulate_rows(const R *__restrict__ data, const double *__restrict__ psiq,
+                                   const double *__restrict__ w, double *__restrict__ acc_all,
+                                   int r0, int nj, int ncomp, size_t npts)
+{
+    const int y = blockIdx.y;
+    double *acc = acc_all + 2 * (size_t)(r0 + y) * (size_t)ncomp * npts;
+    for(size_t r = (size_t)blockIdx.x * blockDim.x + threadIdx.x; r < npts; r += (size_t)gridDim.x * blockDim.x)
+    {
+        for(int c = 0; c < ncomp; c++)
+        {
+            double sr = 0.0, si = 0.0;
+            for(int j = 0; j < nj; j++)
+            {
+                size_t d = 2 * ((size_t)(y * nj + j) * npts + r);
+                double vr = (double)data[d], vi = (double)data[d+1];
+                size_t p = 2 * (((size_t)j * (size_t)ncomp + (size_t)c) * npts + r);
+                double pr = psiq[p], pi = psiq[p+1];
+                double wj = w[j];
+                sr += wj * (vr * pr - vi * pi);
+                si += wj * (vr * pi + vi * pr);
+            }
+            size_t q = 2 * ((size_t)c * npts + r);
+            acc[q]   += sr;
+            acc[q+1] += si;
+        }
+    }
+}
+
 #if HIP_ENABLED
 // Batched in-place complex transforms on an nx*ny*nz grid (z fastest, as the orbitals).
 void create_c2c_plans(int nx, int ny, int nz, bool single, int nb,
@@ -260,7 +319,8 @@ ExxGpuKpoint::ExxGpuKpoint(int nx_in, int ny_in, int nz_in, int ncomp_in, int ma
         size_t freeb = 0, totalb = 0;
         rmg::error(gpuMemGetInfo(&freeb, &totalb));
         size_t by_mem = (freeb / 2) / (2 * slot);
-        batch = (int)std::min<size_t>({(size_t)std::max(max_batch, 1), (size_t)maxocc, by_mem});
+        // A batch holds pairs of one row or, for small q blocks, of several rows (rows_grouped).
+        batch = (int)std::min<size_t>({(size_t)std::max(max_batch, 1), (size_t)maxocc * (size_t)maxrows, by_mem});
         if(batch < 1) throw std::runtime_error("ExxGpuKpoint: not enough device memory for one transform");
         rmg::error(gpuMalloc(&d_work, (size_t)batch * slot));
 #if HIP_ENABLED
@@ -465,13 +525,45 @@ void ExxGpuKpoint::row_q(int slot)
     }
 }
 
+// Several rows at once: groups of rpb rows, every pair of a group (rpb * nocc <= batch) in one batch.
+void ExxGpuKpoint::rows_grouped(int rpb)
+{
+    for(int r0 = 0; r0 < nrows; r0 += rpb)
+    {
+        int nr = std::min(rpb, nrows - r0);
+        int nb = nr * nocc;
+        Plans &pl = get_plans(nb);
+        dim3 grid(kgrid_blocks(npts), nb);
+        dim3 agrid(kgrid_blocks(npts), nr);
+
+        if(single) kp_pair_rows<float><<<grid, KTHREADS, 0, stream>>>(d_psii, d_psiq, (float *)d_work, r0, nocc, ncomp, npts);
+        else       kp_pair_rows<double><<<grid, KTHREADS, 0, stream>>>(d_psii, d_psiq, (double *)d_work, r0, nocc, ncomp, npts);
+
+        fft_forward(pl, nb);
+
+        if(single) kp_gfac<float><<<grid, KTHREADS, 0, stream>>>((float *)d_work, d_gfac, npts);
+        else       kp_gfac<double><<<grid, KTHREADS, 0, stream>>>((double *)d_work, d_gfac, npts);
+
+        fft_inverse(pl, nb);
+
+        if(single) kp_accumulate_rows<float><<<agrid, KTHREADS, 0, stream>>>((const float *)d_work, d_psiq, d_w, d_acc, r0, nocc, ncomp, npts);
+        else       kp_accumulate_rows<double><<<agrid, KTHREADS, 0, stream>>>((const double *)d_work, d_psiq, d_w, d_acc, r0, nocc, ncomp, npts);
+    }
+}
+
 void ExxGpuKpoint::AccumulateRows(void)
 {
     if(nocc == 0 || nrows == 0) return;
     static int nq_dbg = 0;
     bool dbg = kp_debug() && nq_dbg < 4;
     double t0 = dbg ? kp_now() : 0.0;
-    for(int slot = 0; slot < nrows; slot++) row_q(slot);
+    // A q block smaller than half the batch (distributed q blocks) is batched over several rows, so the
+    // transforms stay in full batches; otherwise one row at a time, batched over its pairs.
+    int rpb = batch / nocc;
+    if(rpb >= 2)
+        rows_grouped(rpb);
+    else
+        for(int slot = 0; slot < nrows; slot++) row_q(slot);
     rmg::error(gpuGetLastError());
     if(dbg)
     {
