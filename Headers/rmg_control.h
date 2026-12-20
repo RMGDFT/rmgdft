@@ -252,6 +252,7 @@ public:
     /* estimated total energy  convergence criterion */
     double thr_energy;  // input value
     double adaptive_thr_energy;  // value checked against in Scf.cpp
+    int energy_convergence_count; // consecutive SCF steps below the energy threshold needed to converge
 
     double thr_stress; 
     /* preconditioner single/double precision switch threshold */

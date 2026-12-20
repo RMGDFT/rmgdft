@@ -426,7 +426,15 @@ template <typename OrbitalType> bool Scf (
 
     // Check if this convergence threshold has been reached
     if(!Verify ("freeze_occupied", true, Kptr[0]->ControlMap)) {
-        if (ct.scf_steps && fabs(ct.scf_accuracy) + ct.scf_accuracy_mag < ct.adaptive_thr_energy) CONVERGED = true;
+        // The energy change estimate fluctuates from step to step, and a single value that happens to
+        // land close to zero used to end the loop early. Require energy_convergence_count consecutive
+        // steps below the threshold (1 restores the old single-step test). The count restarts with each
+        // SCF loop (scf_steps == 0), which includes every EXX inner loop.
+        static int energy_below_count = 0;
+        if (ct.scf_steps == 0) energy_below_count = 0;
+        bool energy_below = ct.scf_steps && (fabs(ct.scf_accuracy) + ct.scf_accuracy_mag < ct.adaptive_thr_energy);
+        energy_below_count = energy_below ? energy_below_count + 1 : 0;
+        if (energy_below_count >= std::max(1, ct.energy_convergence_count)) CONVERGED = true;
     }
 
     if( (CONVERGED || (ct.scf_steps == (ct.max_scf_steps-1))) )

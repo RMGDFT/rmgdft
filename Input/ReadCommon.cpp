@@ -1398,6 +1398,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "consistency has been achieved. ",
             "rms_convergence_criterion must lie in the range (1.0e-07,1.0e-20). Resetting to default value of 1.0e-10. ", CONTROL_OPTIONS);
 
+    If.RegisterInputKey("energy_convergence_count", &lc.energy_convergence_count, 1, 10, 2,
+            CHECK_AND_FIX, OPTIONAL,
+            "Number of consecutive SCF steps for which the estimated energy change must stay below "
+            "energy_convergence_criterion (or the EXX inner loop threshold) before the SCF is considered "
+            "converged. The estimate fluctuates from step to step, so a single small value can end a run "
+            "early. 1 gives the old behavior. ",
+            "energy_convergence_count must lie in the range (1,10). Resetting to the default value of 2. ", CONTROL_OPTIONS);
+
     If.RegisterInputKey("exx_convergence_criterion", &lc.exx_convergence_criterion, 1.0e-12, 1.0e-6, 1.0e-9,
             CHECK_AND_FIX, OPTIONAL,
             "Convergence criterion for the EXX delta from step to step where we assume EXX "
