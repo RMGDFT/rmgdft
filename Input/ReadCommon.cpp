@@ -1425,6 +1425,15 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "previous and current orbitals (the quantity Quantum ESPRESSO calls dexx). 0 disables it. ",
             "exx_energy_convergence_criterion must lie in the range (0,1.0e-2). Resetting to default value of 0. ", XC_OPTIONS);
 
+    If.RegisterInputKey("exx_energy_stop", &lc.exx_energy_stop, true,
+            "Let the EXX outer loop also stop once the total energy has converged: two consecutive changes of the "
+            "total energy between outer steps below 10 times exx_energy_convergence_criterion, with exx_delta "
+            "within 10 times that criterion. Near convergence exx_delta can decrease slowly while the energy no "
+            "longer changes. Set it to false for the tightest consistency between the orbitals and their exchange, "
+            "e.g. for QMCPACK: the outer loop then runs until exx_delta (twice in a row) or vexx_rms is below its "
+            "criterion, and the single-step energy test used without exx_energy_convergence_criterion is off too.",
+            XC_OPTIONS);
+
     If.RegisterInputKey("exx_vexx_mixing", &lc.exx_vexx_mixing, 0.0, 2.0, 0.0,
             CHECK_AND_FIX, OPTIONAL,
             "Mixing of the exchange potential at each EXX outer step: vexx = a*vexx_new + (1-a)*vexx_old, where "

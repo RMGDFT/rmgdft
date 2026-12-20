@@ -674,6 +674,8 @@ public:
     // Mixing factor used by the current Vexx call: exx_vexx_mixing if set (> 0), otherwise the automatic
     // over-relaxation factor chosen in Quench. 0 (unset) means exx_vexx_mixing or 1.
     double exx_vexx_mixing_used;
+    // The EXX outer loop may also stop once the total energy has converged (input exx_energy_stop).
+    bool exx_energy_stop;
 
     // Davidson multigrid preconditioner and density accumulation for all states at once
     bool batch_preconditioner;

@@ -192,6 +192,9 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
 
     ct.exx_delta = DBL_MAX;
     ct.vexx_rms = DBL_MAX;
+    // etot is indexed by ct.exx_steps: start empty in every Quench (it is static, and in a relaxation it
+    // used to keep the energies of earlier ionic steps).
+    etot.clear();
     for(ct.exx_steps = 0;ct.exx_steps < outer_steps;ct.exx_steps++)
     { 
         exx_step_time = my_crtc ();
@@ -327,18 +330,33 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             exx_step_time = my_crtc () - exx_step_time;
             exx_elapsed_time = my_crtc() - exx_start_time;
 
+            const double dexx_crit = ct.exx_energy_convergence_criterion;
             double deltaE = 1.0;
             if(ct.exx_steps > 0) deltaE = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
             // With an explicit exx_energy_convergence_criterion that test decides: a small change of the total
             // energy between two EXX steps also happens where an oscillating outer loop crosses itself.
-            if(ct.exx_energy_convergence_criterion > 0.0) deltaE = 1.0;
+            // exx_energy_stop = false turns the energy tests off altogether.
+            if(dexx_crit > 0.0 || !ct.exx_energy_stop) deltaE = 1.0;
             // dexx has to stay below the criterion on two consecutive EXX steps: a loop that is still oscillating
             // can pass through a single small dexx.
-            bool dexx_below = (ct.exx_energy_convergence_criterion > 0.0) && exx_delta_valid &&
-                              (std::abs(ct.exx_delta) < ct.exx_energy_convergence_criterion);
+            bool dexx_below = (dexx_crit > 0.0) && exx_delta_valid && (std::abs(ct.exx_delta) < dexx_crit);
             bool exx_energy_converged = dexx_below && dexx_below_prev;
             dexx_below_prev = dexx_below;
-            if(Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion || deltaE < 1.0e-7 || exx_energy_converged)
+            // exx_energy_stop: the total energy has converged even if dexx is still above its criterion (the
+            // short inner loops near the end relax the orbitals only slowly for their exchange). Two consecutive
+            // changes of the total energy below 10x the criterion, with dexx itself within 10x of it, so that
+            // an outer loop that is still far off or oscillating does not stop on a crossing.
+            bool energy_stop = false;
+            if(ct.exx_energy_stop && dexx_crit > 0.0 && exx_delta_valid && ct.exx_steps >= 2)
+            {
+                double d1 = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
+                double d2 = std::abs(etot[ct.exx_steps-1] - etot[ct.exx_steps-2]);
+                energy_stop = (d1 < 10.0 * dexx_crit) && (d2 < 10.0 * dexx_crit) && (std::abs(ct.exx_delta) < 10.0 * dexx_crit);
+                if(energy_stop && !exx_energy_converged)
+                    rmg::printlog(" EXX outer loop: total energy converged (changes %.2e, %.2e Ha); exx_energy_stop=\"false\" "
+                                  "continues until exx_delta is below its criterion\n", d1, d2);
+            }
+            if(Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion || deltaE < 1.0e-7 || exx_energy_converged || energy_stop)
             {
                 rmg::printlog(" Finished EXX outer loop in %3d exx steps, elapsed time = %6.2f, vexx_rms = %8.2e, exx_delta = %8.2e, total energy = %.*f Ha\n",
                         ct.exx_steps, exx_elapsed_time, Exx_scf->vexx_RMS[ct.exx_steps], ct.exx_delta, 6, ct.TOTAL);
