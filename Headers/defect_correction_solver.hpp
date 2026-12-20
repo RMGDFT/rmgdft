@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdlib>
 #include "xplatform.h"
 #include "chebyshev_rmmdiis.hpp"
 #include "custom_stencils.hpp"
@@ -380,9 +381,16 @@ void run_single_defect_correction_gpu(
                 d_p_wave, d_r_wave, d_vloc_wave, d_eig_wave, d_r_wave, d_e_32,
                 my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream, nspin);
 #else
-// This block includes the V_nl
+            // r_pr0 = eig*p - H_loc*p for the preconditioned residual p (d_p_wave). The nonlocal
+            // term is left out, as in the collinear case: the only nonlocal vector available here,
+            // d_vnl_band, is V_nl applied to psi, not to p. Using it for noncollinear spinors put
+            // V_nl*psi into r_pr0 and gave every band an inconsistent line-search step (clamped to
+            // [0.25, 2.5]*fg_step), which slows convergence when the nonlocal term is large.
+            // RMG_GPU_MG_NONCOLL_RPR0_VNL=1 restores the old noncollinear behavior for comparison.
+            static const bool rpr0_vnl_old = [](){ const char *e = std::getenv("RMG_GPU_MG_NONCOLL_RPR0_VNL");
+                                                   return e && std::atoi(e) != 0; }();
             const WaveT *d_vnl_for_rpr0 = d_r_wave;
-            if (nspin == 2) {
+            if (nspin == 2 && rpr0_vnl_old) {
                 d_vnl_for_rpr0 = d_vnl_band;
             } else {
                 size_t band_bytes = static_cast<size_t>(total_spin_grids) *
