@@ -170,14 +170,21 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
         dStress.clear();
 
         ct.total_scf_steps = 0;
-        // Adjust exx convergence threshold
+        // Adjust exx convergence threshold. The inner loop is converged to vexx_rms/1000, but never more
+        // loosely than thr_early (1e-5; RMG_EXX_INNER_THR_EARLY overrides it): while vexx_rms is large the
+        // next exact exchange step changes the operator by far more than a tight threshold. For NiO64 1e-5
+        // instead of the old fixed 1e-8 cut the first three inner loops from 73 to 43 steps with the same
+        // outer convergence. The first EXX step uses thr_early.
         if(ct.xc_is_hybrid)
         {
+            static const double thr_early = [](){ const char *e = std::getenv("RMG_EXX_INNER_THR_EARLY");
+                                                  double v = e ? std::atof(e) : 1.0e-5;
+                                                  return (v > 0.0) ? std::min(v, 1.0e-3) : 1.0e-5; }();
             Exx_scf->vexx_RMS[ct.exx_steps] = 0.0;
             if(ct.exx_steps)
-                ct.adaptive_thr_energy = std::max(1.0e-15,std::min(1.0e-8, ct.vexx_rms / 1000.0));
+                ct.adaptive_thr_energy = std::max(1.0e-15,std::min(thr_early, ct.vexx_rms / 1000.0));
             else
-                ct.adaptive_thr_energy = 1.0e-8;
+                ct.adaptive_thr_energy = thr_early;
         }
 
         for (ct.scf_steps = 0, ct.scf_converged = false;
