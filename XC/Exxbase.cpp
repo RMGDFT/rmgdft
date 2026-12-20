@@ -2832,10 +2832,9 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 #endif
     }
 
-    // Write serial wavefunction files. May need to do some numa optimization here at some point
-    RmgTimer *RT1 = new RmgTimer("5-Functional: Exx writewfs");
-    WriteWfsToSingleFile();
-    delete RT1;
+    // The serial wavefunction files are written below, after the GPU setup, unless the orbitals are
+    // transposed in memory instead.
+    RmgTimer *RT1 = nullptr;
 
     // Loop over blocks and process fft pairs I am responsible for
     int my_rank = G.get_rank();
@@ -3011,18 +3010,89 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         rs_send = new std::complex<double>[(size_t)rs_rows * (size_t)ncomp * nbasis_full];
     }
 
+    // Orbitals in memory instead of the serial files. Distributed q blocks need, for every k-point, this
+    // rank's block of all its states (to gather the rows) and its block of the occupied states (its q
+    // block, rotated for every q that maps onto the k-point). When this k-point group holds every
+    // irreducible k-point (one k-point group), both come from the domain-decomposed orbitals with one
+    // transpose each (StatesToFull, a few tens of MB per rank) instead of writing every orbital to a file
+    // with MPI_File_write_all and reading blocks back. Each spinor component of a state is a separate
+    // piece of the transpose, which gives the file's layout (a state's components one after the other).
+    // The orbitals are filtered for the transposes exactly as for the files. RMG_EXX_INMEM=0 keeps the
+    // files; RMG_EXX_INMEM_MAX_GB (default 4) bounds the memory per rank. Decided collectively over the
+    // k-point group and across groups, since the file writer synchronises all groups.
+    bool inmem = false;
+    const int kblk_m = (nstates + npes - 1) / npes;
+    const int qblk_m = (nstates_occ + npes - 1) / npes;
+    std::vector<int> kcnt_m(npes), kdsp_m(npes), qcnt_m(npes), qdsp_m(npes);
+    for(int r = 0;r < npes;r++)
+    {
+        kdsp_m[r] = std::min(r * kblk_m, nstates);
+        kcnt_m[r] = std::min((r + 1) * kblk_m, nstates) - kdsp_m[r];
+        qdsp_m[r] = std::min(r * qblk_m, nstates_occ);
+        qcnt_m[r] = std::min((r + 1) * qblk_m, nstates_occ) - qdsp_m[r];
+    }
+    const size_t orb_full = (size_t)ncomp * nbasis_full;
+    std::vector<std::complex<double>> kmine, qmine;
+    {
+        static const int inmem_env = [](){ const char *e = std::getenv("RMG_EXX_INMEM"); return e ? std::atoi(e) : 1; }();
+        static const double inmem_max = [](){ const char *e = std::getenv("RMG_EXX_INMEM_MAX_GB");
+                                              return e ? std::atof(e) : 4.0; }();
+        double bytes = (double)ct.num_kpts_pe * (double)(kcnt_m[my_rank] + qcnt_m[my_rank]) * (double)orb_full * 16.0;
+        int ok = (kgpu_dist && inmem_env != 0 && ct.num_kpts_pe == ct.num_kpts && bytes <= inmem_max * 1.0e9) ? 1 : 0;
+        MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, G.comm);
+        MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, pct.kpsub_comm);
+        inmem = (ok != 0);
+    }
+    if(inmem)
+    {
+        RT1 = new RmgTimer("5-Functional: Exx transpose");
+        kmine.resize((size_t)ct.num_kpts_pe * (size_t)kcnt_m[my_rank] * orb_full);
+        qmine.resize((size_t)ct.num_kpts_pe * (size_t)qcnt_m[my_rank] * orb_full);
+        std::vector<int> ks(npes), kc(npes), qs(npes), qc(npes);
+        for(int r = 0;r < npes;r++)
+        {
+            ks[r] = ncomp * kdsp_m[r]; kc[r] = ncomp * kcnt_m[r];
+            qs[r] = ncomp * qdsp_m[r]; qc[r] = ncomp * qcnt_m[r];
+        }
+        for(int ik = 0; ik < ct.num_kpts_pe; ik++)
+        {
+            std::complex<double> *wfptr = &psi[((size_t)ik * (size_t)ct.max_states * (size_t)G.get_P0_BASIS(1)) * (size_t)ncomp];
+            // As in WriteWfsToSingleFile: filter (keeping the originals in the upper half of the orbital
+            // storage), use, then copy the originals back.
+            filter_wfgrid(wfptr, ct.exx_filter_fraction);
+            StatesToFull(wfptr, ks, kc, kmine.data() + (size_t)ik * (size_t)kcnt_m[my_rank] * orb_full);
+            StatesToFull(wfptr, qs, qc, qmine.data() + (size_t)ik * (size_t)qcnt_m[my_rank] * orb_full);
+            if(ct.exx_filter_fraction < 1.0)
+            {
+                std::memcpy(wfptr, &psi[(size_t)nstates * (size_t)ncomp * (size_t)G.get_P0_BASIS(1)],
+                        (size_t)nstates * (size_t)G.get_P0_BASIS(1) * sizeof(std::complex<double>) * (size_t)ncomp);
+            }
+        }
+        delete RT1;
+    }
+    else
+    {
+        // Write serial wavefunction files. May need to do some numa optimization here at some point
+        RT1 = new RmgTimer("5-Functional: Exx writewfs");
+        WriteWfsToSingleFile();
+        delete RT1;
+    }
+
     for(int ik = 0; ik < ct.num_kpts_pe; ik++)
     {
         int ik_glob = ik + pct.kstart;
         // Mmap wavefunction array
         std::string filename = wavefile + "_spin"+std::to_string(pct.spinpe) + "_kpt" + std::to_string(ik_glob);
-        RT1 = new RmgTimer("5-Functional: mmap");
-        serial_fd = open(filename.c_str(), O_RDONLY, (mode_t)0600);
-        if(serial_fd < 0)
-            throw RmgFatalException() << "Error! Could not open " << filename << " . Terminating.\n";
-        delete RT1;
+        if(!inmem)
+        {
+            RT1 = new RmgTimer("5-Functional: mmap");
+            serial_fd = open(filename.c_str(), O_RDONLY, (mode_t)0600);
+            if(serial_fd < 0)
+                throw RmgFatalException() << "Error! Could not open " << filename << " . Terminating.\n";
+            delete RT1;
 
-        psi_s = (std::complex<double> *)mmap(NULL, length, PROT_READ, MAP_PRIVATE, serial_fd, 0);
+            psi_s = (std::complex<double> *)mmap(NULL, length, PROT_READ, MAP_PRIVATE, serial_fd, 0);
+        }
 
         // Save a copy of vexx in the upper part of the orbital storage
         RT1 = new RmgTimer("5-Functional: Exx save vexx");
@@ -3071,7 +3141,11 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                 kdsp[r] = std::min(r * kblk, nstates);
                 kcnt[r] = std::min((r + 1) * kblk, nstates) - kdsp[r];
             }
-            read_states(serial_fd, filename, krows, kdsp[my_rank], kcnt[my_rank]);
+            if(inmem)
+                std::memcpy(&krows[(size_t)kdsp[my_rank] * orb_full], kmine.data() + (size_t)ik * (size_t)kcnt_m[my_rank] * orb_full,
+                            (size_t)kcnt[my_rank] * orb_full * sizeof(std::complex<double>));
+            else
+                read_states(serial_fd, filename, krows, kdsp[my_rank], kcnt[my_rank]);
             rmg::sync_device();
             gather_states(krows, kcnt, kdsp, kblk);
             delete RT1;
@@ -3140,11 +3214,15 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             delete RT1;
 
             std::string filename_q = wavefile + "_spin"+std::to_string(pct.spinpe) + "_kpt" + std::to_string(ikindex);
-            RT1 = new RmgTimer("5-Functional: mmap");
-            int serial_fd_q = open(filename_q.c_str(), O_RDONLY, (mode_t)0600);
-            if(serial_fd_q < 0)
-                throw RmgFatalException() << "Error! Could not open " << filename << " . Terminating.\n";
-            delete RT1;
+            int serial_fd_q = -1;
+            if(!inmem)
+            {
+                RT1 = new RmgTimer("5-Functional: mmap");
+                serial_fd_q = open(filename_q.c_str(), O_RDONLY, (mode_t)0600);
+                if(serial_fd_q < 0)
+                    throw RmgFatalException() << "Error! Could not open " << filename_q << " . Terminating.\n";
+                delete RT1;
+            }
 
             RT1 = new RmgTimer("5-Functional: Exx barriers");
             MPI_Barrier(G.comm);
@@ -3172,7 +3250,11 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             }
             for(int st = sdsp[my_rank]; st < sdsp[my_rank] + scnt[my_rank]; st++)
             {
-                size_t want = (size_t)ncomp * (size_t)nbasis * sizeof(std::complex<double>);
+                // Source state: from this rank's in-memory q block of the irreducible k-point, or read.
+                const std::complex<double> *qsrc = qraw;
+                if(inmem)
+                    qsrc = qmine.data() + ((size_t)ikindex * (size_t)qcnt_m[my_rank] + (size_t)(st - qdsp_m[my_rank])) * orb_full;
+                size_t want = inmem ? 0 : (size_t)ncomp * (size_t)nbasis * sizeof(std::complex<double>);
                 off_t fofs = (off_t)st * (off_t)want;
                 char *rp = (char *)qraw;
                 while(want > 0)
@@ -3195,7 +3277,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                             size_t idst = (size_t)ix * ny_grid * nz_grid + (size_t)iy * nz_grid + iz;
                             if(ncomp == 1)
                             {
-                                std::complex<double> val = qraw[isrc];
+                                std::complex<double> val = qsrc[isrc];
                                 dst[idst] = (isym >= 0) ? val : std::conj(val);
                             }
                             else
@@ -3203,8 +3285,8 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                                 // Spinor: the spin part is rotated too, with the same convention as the
                                 // Wannier90 interface (Interfaces/Wannier.cpp). With time reversal (isym < 0)
                                 // the rotated spinor (u, d) becomes (-conj(d), conj(u)).
-                                std::complex<double> up = qraw[isrc];
-                                std::complex<double> dn = qraw[(size_t)nbasis + isrc];
+                                std::complex<double> up = qsrc[isrc];
+                                std::complex<double> dn = qsrc[(size_t)nbasis + isrc];
                                 if(isym < 0)
                                 {
                                     std::complex<double> up_rot = std::conj(Rmg_Symm->rot_spin_wave[isyma][0][0]) * up +
@@ -3355,7 +3437,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             }
 
 
-            close(serial_fd_q);
+            if(serial_fd_q >= 0) close(serial_fd_q);
         }
 
         if(nq_used != num_q)
@@ -3433,8 +3515,11 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         delete RT1;
 
         // munmap wavefunction array
-        munmap(psi_s, length);
-        close(serial_fd);
+        if(!inmem)
+        {
+            munmap(psi_s, length);
+            close(serial_fd);
+        }
 
         double tvexx_RMS = 0.0;
         size_t length = (size_t)nstates_occ * (size_t)ncomp * (size_t)pbasis;
