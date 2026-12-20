@@ -40,6 +40,8 @@
 #include "RmgParallelFft.h"
 #include "LdaU.h"
 #include <mpi.h>
+#include <utility>
+#include <vector>
 #include <boost/pool/pool.hpp>
 #include "GridObject.h"
 #if (HIP_ENABLED ||CUDA_ENABLED)
@@ -110,6 +112,8 @@ public:
     void Davidson(double *vtot, double *vxc_psi, int &notconv);
     void BlockDiag(double *vtot, double *vxc_psi);
     void BlockDiagInternal(double *vtot, double *vxc_psi, int first, int N, KpointType *hr, KpointType *sr, KpointType *vr);
+    // Blocks found by the previous BlockDiag call (start, size); empty before the first call.
+    std::vector<std::pair<int, int>> blockdiag_last;
     void GetLocalizedWeight (void);
     void GetLocalizedWeight_xyz (void);
     void GetDelocalizedWeight (void);

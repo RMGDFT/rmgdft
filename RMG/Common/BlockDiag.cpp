@@ -71,7 +71,13 @@ template <class KpointType> void Kpoint<KpointType>::BlockDiag(double *vtot, dou
     int count_thr = std::floor(0.05*(double)this->nstates);
     count_thr = std::max(count_thr, 20);
 
-    // Identify the start and size of each block
+    // Identify the start and size of each block from oldeig, the eigenvalues of the last diagonalization
+    // (set by Subdiag, Subdiag_Scalapack and BlockDiagInternal; zero before the first one). Those are
+    // sorted and stable; the eigenvalues of the multigrid sweep (eig[0] at this point) are not, and
+    // after a large perturbation such as switching on exact exchange they move states across a gap.
+    // Every rank of the k-point group must use the same blocks: each block goes through
+    // ApplyHamiltonianBlock, whose halo exchanges pair up ranks, and ranks that disagree wait for each
+    // other forever. So the blocks are found on rank 0 of the grid communicator and broadcast.
     std::vector<std::pair<int, int>> gaps;
     double last_eig = 1.0e20;
     int count = 0, Nmax = 0, start = 0;
@@ -102,6 +108,31 @@ template <class KpointType> void Kpoint<KpointType>::BlockDiag(double *vtot, dou
             gaps.back().second += this->nstates - start;
         }
     }
+    {
+        int ngaps = (int)gaps.size();
+        MPI_Bcast(&ngaps, 1, MPI_INT, 0, pct.grid_comm);
+        std::vector<int> gbuf(2 * ngaps);
+        if(pct.gridpe == 0)
+            for(int i = 0;i < ngaps;i++) { gbuf[2*i] = gaps[i].first; gbuf[2*i+1] = gaps[i].second; }
+        MPI_Bcast(gbuf.data(), 2 * ngaps, MPI_INT, 0, pct.grid_comm);
+        gaps.resize(ngaps);
+        for(int i = 0;i < ngaps;i++) gaps[i] = std::make_pair(gbuf[2*i], gbuf[2*i+1]);
+    }
+    // States never move between blocks, so the split is used only when it is the same as last time.
+    // The first call, or a call where the split has changed, diagonalises all states as one block,
+    // which lets them re-sort; the next call then uses the new split.
+    if(gaps != this->blockdiag_last)
+    {
+        this->blockdiag_last = gaps;
+        gaps.assign(1, std::make_pair(0, this->nstates));
+    }
+    // With exact exchange active, diagonalise all states as one block. In the inner SCF the exchange is
+    // a stored vector vexx_i per orbital, and the subspace Hamiltonian couples every pair of orbitals
+    // through <psi_i|vexx_j>; splitting drops the coupling between blocks every step and the AlN inner
+    // SCF drifted away in the second EXX step (semicore/valence split). One block is what BlockDiag
+    // effectively did before the blocks were computed from real eigenvalues.
+    if(ct.xc_is_hybrid && Functional::is_exx_active())
+        gaps.assign(1, std::make_pair(0, this->nstates));
     for(auto &gap: gaps) Nmax = std::max(Nmax, gap.second);
 
     // Loop over blocks.
@@ -240,6 +271,7 @@ template <class KpointType> void Kpoint<KpointType>::BlockDiagInternal(double *v
 
     // Copy eigs from compact array back into state structure
     for(int st = first;st < N+first;st++) this->Kstates[st].eig[0] = eigs[st-first];
+    for(int st = first;st < N+first;st++) this->Kstates[st].oldeig[0] = eigs[st-first];
 
 
     delete [] eigs;

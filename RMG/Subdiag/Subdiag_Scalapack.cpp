@@ -178,6 +178,8 @@ char * Subdiag_Scalapack (Kpoint<KpointType> *kptr, KpointType *hpsi, int first_
             kptr->Kstates[st1+first_state].eig[0] = eigs[st1];
         }
     }
+    // Eigenvalues of the last diagonalization (sorted, the same on every rank): BlockDiag splits on these.
+    for (int st1 = 0; st1 < num_states; st1++) kptr->Kstates[st1+first_state].oldeig[0] = eigs[st1];
 
     // Begin rotation
     RT1 = new RmgTimer("4-Diagonalization: Update orbitals");

@@ -310,6 +310,8 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
             Kstates[st1].eig[0] = eigs[st1];
         }
     }
+    // Eigenvalues of the last diagonalization (sorted, the same on every rank): BlockDiag splits on these.
+    for (int st1 = 0; st1 < nstates; st1++) Kstates[st1].oldeig[0] = eigs[st1];
 
     // Update the orbitals
     RT1 = new RmgTimer("4-Diagonalization: Update orbitals");

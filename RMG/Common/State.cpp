@@ -57,6 +57,9 @@ template <class StateType> State<StateType>::State(void)
 {
     this->occupation[0] = 0.0;
     this->occupation[1] = 0.0;
+    // Eigenvalue history is read before the first update in places (BlockDiag used to read oldeig):
+    // start from zero instead of whatever the allocation held.
+    for(int i = 0;i < 2;i++) eig[i] = oldeig[i] = feig[i] = 0.0;
 
 }
 
