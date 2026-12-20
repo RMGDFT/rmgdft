@@ -49,6 +49,7 @@
 #include "rmg_reduce.h"
 #include "rmg_ortho.h"
 #include "ExxGpuGamma.h"
+#include "ExxGpuKpoint.h"
 
 using namespace hdfHelper;
 // This class implements exact exchange for delocalized orbitals.
@@ -2872,6 +2873,43 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
     std::complex<double> *vexx_global = new std::complex<double>[(size_t)ncomp * pwave->pbasis]();
 
+#if HIP_ENABLED || CUDA_ENABLED
+    // Rows on the GPU (ExxGpuKpoint): the q orbitals are loaded once per q-point and every row is built
+    // with batched pair transforms on the device. All ranks of the k-point group must take the same path
+    // (the rows are exchanged with MPI_Ialltoallv), so the memory check is agreed over G.comm.
+    // RMG_EXX_KPOINT_GPU=0 keeps the host path.
+    ExxGpuKpoint *kgpu = nullptr;
+    {
+        int use = (ExxGpuKpoint::Enabled() && nstates_occ > 0 &&
+                   ExxGpuKpoint::Fits(G.get_NX_GRID(1), G.get_NY_GRID(1), G.get_NZ_GRID(1), ncomp, nstates_occ, use_float_fft)) ? 1 : 0;
+        MPI_Allreduce(MPI_IN_PLACE, &use, 1, MPI_INT, MPI_MIN, G.comm);
+        if(use)
+        {
+            int ok = 1;
+            try
+            {
+                kgpu = new ExxGpuKpoint(G.get_NX_GRID(1), G.get_NY_GRID(1), G.get_NZ_GRID(1), ncomp, nstates_occ,
+                                        use_float_fft, ExxGpuKpoint::DefaultMaxBatch());
+            }
+            catch(const std::exception &e)
+            {
+                rmg::printlog("ExxGpuKpoint not used: %s\n", e.what());
+                kgpu = nullptr;
+                ok = 0;
+            }
+            MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, G.comm);
+            if(!ok && kgpu) { delete kgpu; kgpu = nullptr; }
+        }
+        static bool reported = false;
+        if(!reported && pct.gridpe == 0)
+        {
+            if(kgpu) rmg::printlog("Exact exchange k-point rows on the GPU, batch %d\n", kgpu->BatchSize());
+            else     rmg::printlog("Exact exchange k-point rows on the host\n");
+            reported = true;
+        }
+    }
+#endif
+
     for(int ik = 0; ik < ct.num_kpts_pe; ik++)
     {
         int ik_glob = ik + pct.kstart;
@@ -3051,6 +3089,14 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                 cj.push_back(scale * occ_norm * occ_k[(size_t)ikindex*nstates + j] / (double)num_q);
             }
             bool dev_rows = false;
+#if HIP_ENABLED || CUDA_ENABLED
+            if(kgpu)
+            {
+                RT1 = new RmgTimer("5-Functional: Exx gpu upload q states");
+                kgpu->SetQ(psi_q, nstates_occ, cj.data(), gfac_dev);
+                delete RT1;
+            }
+#endif
 #if SYCL_ENABLED
             RT1 = new RmgTimer("5-Functional: Exx gpu upload q states");
             // The device rows do not handle spinors yet.
@@ -3085,6 +3131,13 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                     std::complex<double> *psi_i = &psi_s[(size_t)i*(size_t)ncomp*pwave->pbasis];
 #if SYCL_ENABLED
                     if(dev_rows) sycl_vexx_row(psi_i, allj, cj, use_float_fft, vexx_global, &req);
+#endif
+#if HIP_ENABLED || CUDA_ENABLED
+                    if(kgpu)
+                    {
+                        kgpu->Row(psi_i, vexx_global);
+                        dev_rows = true;
+                    }
 #endif
                     // Host path: the pair FFTs of up to pvec.size() states at a time, then the accumulation in
                     // parallel over the grid in a fixed order (no critical section, reproducible sums).
@@ -3193,6 +3246,9 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     vexx_RMS[ct.exx_steps] = t1;
     ct.vexx_rms = t1;
 
+#if HIP_ENABLED || CUDA_ENABLED
+    delete kgpu;
+#endif
     delete [] vexx_global;
     delete [] qraw;
 
