@@ -390,7 +390,10 @@ template <class T> void Exxbase<T>::fftpair(T *psi_i, T *psi_j, std::complex<dou
     if(tid < 0) tid = 0;
     if(tid == 0) tid = omp_get_thread_num();
 
-#if CUDA_ENABLED
+    // HIP builds used to take the host branch below: each pair FFT went to the device and back twice,
+    // with the kernel multiply on the host in between. Pw, GpuEleMul and gfac_dev all support HIP, so
+    // HIP now keeps the transform on the device between the forward FFT, the multiply and the inverse.
+#if CUDA_ENABLED || HIP_ENABLED
     if(ct.is_gamma)
     {
         double *pp = (double *)pwave->host_bufs[tid];
@@ -510,7 +513,7 @@ template <class T> void Exxbase<T>::fftpair(T *psi_i, T *psi_j, std::complex<dou
     if(tid == 0) tid = omp_get_thread_num();
 
 
-#if CUDA_ENABLED
+#if CUDA_ENABLED || HIP_ENABLED
     if(ct.is_gamma)
     {
         float *pp = (float *)pwave->host_bufs[tid];
