@@ -80,16 +80,23 @@ again:
     num_blocks = N / this->NB;
     if(N % this->NB) num_blocks++;
 
-    if (num_blocks < this->group_cols )
+    if ((num_blocks < this->group_cols) || (num_blocks < this->group_rows))
     {
         rmg::printlog("WARNING:  scalapack npcol %d is too large for matrix size of %d with block_factor of %d\n", this->group_cols, this->N, this->NB);
-        // With Elpa blacs grid must span so reduce block size
-        if(this->driver == SUBDIAG_ELPA)
+        // The blacs grid must be spanned by the matrix blocks, so reduce the block size. Required by Elpa,
+        // and by ScaLAPACK too: with fewer blocks than process rows or columns the generalized eigensolver
+        // (pzpotrf/pzhegst/pzheevd/pztrsm, used whenever exact exchange is active) returned wrong eigenpairs
+        // for small BlockDiag blocks (64, 88 and 26 states on a 4x8 grid) and the AlN EXX inner SCF drifted
+        // away. Small matrices only, so the smaller block size costs little.
+        if(this->NB > 1)
         {
-            this->NB /= 2;
+            this->NB = std::max(this->NB / 2, 1);
             goto again;
         }
     }
+    if(this->NB != NB_in)
+        rmg::printlog("Scalapack: block factor reduced from %d to %d for matrix size %d on a %d x %d process grid\n",
+                      NB_in, this->NB, this->N, this->group_rows, this->group_cols);
 
     if(this->NB < 8)
     {
