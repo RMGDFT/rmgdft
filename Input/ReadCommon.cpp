@@ -1230,6 +1230,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "on the host threads otherwise. In SYCL builds the halo exchange passes device buffers to MPI, which "
             "needs a GPU-aware MPI (the default on Aurora). Default true for SYCL builds and false otherwise. ", PERF_OPTIONS);
 
+    If.RegisterInputKey("exx_ace", &lc.exx_ace, false,
+            "Use the adaptively compressed exchange operator (ACE) in the inner SCF loop of hybrid functional "
+            "calculations with the davidson kohn_sham_solver. After every exact exchange step the exchange vectors "
+            "V_x psi_i are compressed into a Hermitian operator -xi xi^H that acts on any vector, so the Davidson "
+            "solver can be used while exact exchange is active (without it the multigrid solver is used for those "
+            "steps). Pulay or Broyden charge mixing is used in the inner loop. Ignored with the multigrid solver. ",
+            XC_OPTIONS|EXPERIMENTAL_OPTION);
+
     If.RegisterInputKey("use_block_diag", &lc.use_block_diag, true,
             "Flag indicating whether or not to use block diagonalization.", KS_SOLVER_OPTIONS|EXPERIMENTAL_OPTION);
 
@@ -2006,6 +2014,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     {
         for(size_t st = 0; st < ct.cube_states_list.size(); st++)
             printf("\n state list %d", ct.cube_states_list[st]);
+    }
+
+    if(lc.exx_ace && (lc.kohn_sham_solver != DAVIDSON_SOLVER))
+    {
+        if(pct.imgpe == 0) printf("\nexx_ace is only used with the davidson kohn_sham_solver; ignoring it.\n");
+        lc.exx_ace = false;
     }
 
     if((ct.kohn_sham_solver == DAVIDSON_SOLVER) && Verify("charge_mixing_type","Linear", InputMap))

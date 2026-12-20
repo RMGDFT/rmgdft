@@ -235,6 +235,12 @@ public:
     std::vector<T> Hcore, Hcore_kin;
     void Vexx(T *vexx, bool use_float_fft);
     double Exxenergy(T *vexx);
+    // Adaptively compressed exchange. AceBuild turns the exchange vectors W = V_x Psi in vexx into the
+    // projectors xi with V_x = -xi xi^H, exact on the current orbitals (ct.exx_ace_active = true).
+    // AceExpand turns them back into slot vectors for the current orbitals, vexx_i = -xi xi^H psi_i
+    // (ct.exx_ace_active = false); Vexx and Exxenergy call it first, so they always see slot vectors.
+    void AceBuild(T *vexx);
+    void AceExpand(T *vexx);
     void SetHcore(T *Hij, T *Hij_kin, int lda);
     void SetOccupations(double *occ_all);
     void UseBareCoulomb(void);

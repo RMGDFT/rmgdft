@@ -61,7 +61,24 @@ void AppNls(Kpoint<KpointType> *kpoint, KpointType *sintR,
     if(vexx_state < 0) vexx_state = first_state;
     int P0_BASIS = kpoint->pbasis;
     size_t stop = (size_t)num_states * (size_t)P0_BASIS * (size_t) ct.noncoll_factor;
-    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && ct.exx_ace_active)
+    {
+        // ACE: vexx holds the projectors xi and V_x psi = -xi (xi^H psi) for any psi of the block.
+        int n = kpoint->nstates;
+        int len = P0_BASIS * ct.noncoll_factor;
+        bool is_cmplx = (typeid(KpointType) == typeid(std::complex<double>));
+        int factor = is_cmplx ? 2 : 1;
+        char *trans_a = is_cmplx ? (char *)"c" : (char *)"t";
+        char *trans_n = (char *)"n";
+        double vel = kpoint->L->get_omega() /
+                     ((double)((size_t)kpoint->G->get_NX_GRID(1) * (size_t)kpoint->G->get_NY_GRID(1) * (size_t)kpoint->G->get_NZ_GRID(1)));
+        KpointType tvel(vel), zero(0.0), one(1.0), mfrac(-ct.exx_fraction);
+        rmg::hvector<KpointType> ov((size_t)n * (size_t)num_states);
+        rmg::gemm(trans_a, trans_n, n, num_states, len, tvel, kpoint->vexx, len, psi, len, zero, ov.data(), n);
+        rmg::block_allreduce((double *)ov.data(), (size_t)n * (size_t)num_states * (size_t)factor, kpoint->grid_comm);
+        rmg::gemm(trans_n, trans_n, len, num_states, n, mfrac, kpoint->vexx, len, ov.data(), n, one, nv, len);
+    }
+    else if(ct.xc_is_hybrid && Functional::is_exx_active())
     {
         for(size_t i = 0; i < stop; i++) nv[i] += ct.exx_fraction * kpoint->vexx[(size_t)vexx_state*(size_t)P0_BASIS*(size_t)ct.noncoll_factor + i];
         //AppExx(kpoint, psi, num_states, kpoint->vexx, &nv[(size_t)first_state*(size_t)P0_BASIS]);

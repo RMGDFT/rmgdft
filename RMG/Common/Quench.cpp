@@ -190,6 +190,7 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             SetExxOccupations(Kptr, Exx_scf);
             Exx_scf->Vexx(Kptr[0]->vexx, false);
             ct.FOCK = Exx_scf->Exxenergy(Kptr[0]->vexx);
+            if(ct.exx_ace) { Exx_scf->AceBuild(Kptr[0]->vexx); ct.exx_ace_mix_reset = true; }
             exxen = ct.FOCK;
             f0 = ct.FOCK;
             f0_valid = true;
@@ -326,6 +327,8 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             Exx_scf->Vexx(Kptr[0]->vexx, (fabs(ct.exx_delta) > ct.vexx_fft_threshold));
             // f2 is fock energy calculated using vexx from current orbitals and the current orbitals
             f2 = Exx_scf->Exxenergy(Kptr[0]->vexx);
+            // ACE: compress the new exchange vectors into an operator for the inner loop.
+            if(ct.exx_ace) { Exx_scf->AceBuild(Kptr[0]->vexx); ct.exx_ace_mix_reset = true; }
             ct.exx_delta = f1 - 0.5*(f2 + f0);
             bool exx_delta_valid = f0_valid;
             f0 = f2;
@@ -348,6 +351,21 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             bool dexx_below = (dexx_crit > 0.0) && exx_delta_valid && (std::abs(ct.exx_delta) < dexx_crit);
             bool exx_energy_converged = dexx_below && dexx_below_prev;
             dexx_below_prev = dexx_below;
+            // With the ACE operator f1 is evaluated with an operator that already follows the orbitals to first
+            // order, and without over-relaxation dexx can be orders of magnitude below the energy error (CdTe:
+            // dexx 1.7e-9 with the total energy still 6.4e-5 Ha off). Require the total energy to have settled
+            // to the criterion on the same two steps as well.
+            if(exx_energy_converged && ct.exx_ace)
+            {
+                bool e_ok = (ct.exx_steps >= 2);
+                if(e_ok)
+                {
+                    double d1 = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
+                    double d2 = std::abs(etot[ct.exx_steps-1] - etot[ct.exx_steps-2]);
+                    e_ok = (d1 < dexx_crit) && (d2 < dexx_crit);
+                }
+                exx_energy_converged = e_ok;
+            }
             // exx_energy_stop: the total energy has converged even if dexx is still above its criterion (the
             // short inner loops near the end relax the orbitals only slowly for their exchange). Two consecutive
             // changes of the total energy below 10x the criterion, with dexx itself within 10x of it, so that

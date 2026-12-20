@@ -56,6 +56,12 @@ void mix_johnson(double *xm, double *fm, int NDIM, int ittot);
 void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, double *vh_out, double *rhoc, std::unordered_map<std::string, InputKey *>& ControlMap, bool reset)
 {
     RmgTimer RT0("Mix rho");
+    // A new ACE operator starts a new inner SCF problem: clear the Pulay/Broyden history first.
+    if(ct.exx_ace_mix_reset && !reset)
+    {
+        ct.exx_ace_mix_reset = false;
+        MixRho(new_rho, rho, rhocore, vh_in, vh_out, rhoc, ControlMap, true);
+    }
     double t1, nspin = (ct.spin_flag + 1.0);
     int pbasis = Rmg_G->get_P0_BASIS(Rmg_G->default_FG_RATIO);
 
@@ -64,7 +70,7 @@ void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, dou
     if(Verify ("freeze_occupied", true, ControlMap)) return;
 
     /*Linear Mixing*/
-    if (Verify("charge_mixing_type","Linear", ControlMap) || ct.charge_pulay_order == 1 || ((ct.scf_steps < ct.davidson_premg) && (ct.md_steps == 0) && (ct.runflag != RESTART )) || (ct.xc_is_hybrid && Functional::is_exx_active()))
+    if (Verify("charge_mixing_type","Linear", ControlMap) || ct.charge_pulay_order == 1 || ((ct.scf_steps < ct.davidson_premg) && (ct.md_steps == 0) && (ct.runflag != RESTART )) || (ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active))
     {
         if(reset) return;
         RmgTimer RT1("Mix rho: Linear");

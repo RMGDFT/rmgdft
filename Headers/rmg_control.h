@@ -579,6 +579,14 @@ public:
     /* Use blocked diagonalization */
     bool use_block_diag;
 
+    // Adaptively compressed exchange (ACE, Lin Lin 2016) in the EXX inner loop (input exx_ace).
+    bool exx_ace;
+    // True while Kpoint::vexx holds the ACE projectors xi (V_x = -xi xi^H) instead of the slot vectors
+    // vexx_i = V_x psi_i; set by Exxbase::AceBuild, cleared by Exxbase::AceExpand.
+    bool exx_ace_active;
+    // Set when a new ACE operator is built: the next charge mixing step starts a fresh history.
+    bool exx_ace_mix_reset;
+
     /*Charge Mixing type*/
     int charge_mixing_type;
 

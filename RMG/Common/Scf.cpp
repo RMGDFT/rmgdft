@@ -187,9 +187,12 @@ template <typename OrbitalType> bool Scf (
         // Loop over k-points
         for(int kpt = 0;kpt < ct.num_kpts_pe;kpt++) {
 
+            // Exact exchange with slot vectors (vexx_i added to orbital slot i) needs the multigrid solver:
+            // Davidson expansion vectors have no slot. The ACE operator acts on any vector, so with it
+            // the Davidson solver can be used.
             if (ct.kohn_sham_solver == MULTIGRID_SOLVER || 
                     ((ct.scf_steps < ct.davidson_premg) && (ct.md_steps == 0) && (ct.runflag != RESTART )) ||
-                    (ct.xc_is_hybrid && Functional::is_exx_active())) {
+                    (ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)) {
                 rmg::sync_device();
                 RmgTimer *RT1 = new RmgTimer("2-Scf steps: MgridSubspace");
                 Kptr[kpt]->MgridSubspaceBlocked(vtot_psi.data(), vxc_psi);

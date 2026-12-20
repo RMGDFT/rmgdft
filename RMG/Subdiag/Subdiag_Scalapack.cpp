@@ -69,7 +69,8 @@ char * Subdiag_Scalapack (Kpoint<KpointType> *kptr, KpointType *hpsi, int first_
     int my_rank;
     MPI_Comm_rank(pct.grid_comm, &my_rank);
 
-    if(ct.xc_is_hybrid && Functional::is_exx_active()) use_symmetric = false;
+    // The slot vectors make H non-Hermitian; the ACE operator is Hermitian.
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active) use_symmetric = false;
 
     if (SP.GetN() != num_states)
     {
@@ -194,7 +195,7 @@ char * Subdiag_Scalapack (Kpoint<KpointType> *kptr, KpointType *hpsi, int first_
 
     // And finally make sure they follow the same sign convention when using hybrid XC
     // Optimize this for GPUs!
-    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)
     {
         tlen = (size_t)num_states * (size_t)pbasis_noncoll * sizeof(KpointType);
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED

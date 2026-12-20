@@ -1390,6 +1390,8 @@ template <> bool Exxbase<double>::VexxGammaRing(double *vexx, bool use_float_fft
 // and writes the result into vfile.
 template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 {
+    // Slot vectors of the previous operator for the current orbitals (prev_vexx, mixing, vexx_RMS).
+    AceExpand(vexx);
     RmgTimer RT0("5-Functional: Exx potential");
 #if HIP_ENABLED || CUDA_ENABLED
     if(VexxGammaRing(vexx, use_float_fft)) return;
@@ -1600,8 +1602,162 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 }
 
 
+
+// ---------------------------------------------------------------------------------------------------
+// Adaptively compressed exchange (ACE; L. Lin, J. Chem. Theory Comput. 12, 2242 (2016)).
+//
+// After Vexx, W = V_x Psi holds the exchange vectors of the current orbitals (one per state). With the
+// grid inner product <a|b> = vel sum conj(a) b, M = Psi^H W is Hermitian and negative definite, and
+//     V_ACE = W M^-1 W^H = -xi xi^H,   xi = W C,   C = U Lambda^-1/2,   -M = U Lambda U^H
+// reproduces V_ACE psi_i = W_i on every current orbital and is a Hermitian operator on everything else.
+// The eigendecomposition (instead of a Cholesky factor) turns the transform into one GEMM and lets
+// near-singular directions be dropped. C is computed on grid rank 0 and broadcast, so every rank of
+// the grid applies exactly the same operator.
+
+namespace {
+// Eigenvectors (in place, column major) and ascending eigenvalues of a Hermitian n x n matrix.
+int ace_eig(int n, double *a, double *ev)
+{
+    int info = 0, lwork = -1;
+    double wq = 0.0;
+    dsyev((char *)"V", (char *)"L", &n, a, &n, ev, &wq, &lwork, &info);
+    lwork = std::max(1, (int)wq);
+    std::vector<double> work(lwork);
+    dsyev((char *)"V", (char *)"L", &n, a, &n, ev, work.data(), &lwork, &info);
+    return info;
+}
+int ace_eig(int n, std::complex<double> *a, double *ev)
+{
+    int info = 0, lwork = -1;
+    std::complex<double> wq = 0.0;
+    std::vector<double> rwork(std::max(1, 3 * n - 2));
+    zheev((char *)"V", (char *)"L", &n, a, &n, ev, &wq, &lwork, rwork.data(), &info);
+    lwork = std::max(1, (int)std::real(wq));
+    std::vector<std::complex<double>> work(lwork);
+    zheev((char *)"V", (char *)"L", &n, a, &n, ev, work.data(), &lwork, rwork.data(), &info);
+    return info;
+}
+inline double ace_conj(double x) { return x; }
+inline std::complex<double> ace_conj(const std::complex<double> &x) { return std::conj(x); }
+}
+
+template void Exxbase<double>::AceBuild(double *);
+template void Exxbase<std::complex<double>>::AceBuild(std::complex<double> *);
+template <class T> void Exxbase<T>::AceBuild(T *vexx)
+{
+    if(ct.exx_ace_active) return;
+    RmgTimer RT0("5-Functional: Exx ACE");
+    const bool is_cmplx = (typeid(T) == typeid(std::complex<double>));
+    const int factor = is_cmplx ? 2 : 1;
+    const int nk = is_cmplx ? ct.num_kpts_pe : 1;
+    const int n = nstates;
+    const int len = ct.noncoll_factor * pbasis;
+    const double vel = this->L.get_omega() / (double)this->G.get_GLOBAL_BASIS(1);
+    char *trans_a = is_cmplx ? (char *)"c" : (char *)"t";
+    char *trans_n = (char *)"n";
+    T one(1.0), zero(0.0), tvel(vel);
+
+    // Coefficients of every k-point first, so that a failure leaves all of vexx untouched.
+    std::vector<T> Call((size_t)nk * (size_t)n * (size_t)n);
+    std::vector<T> M((size_t)n * (size_t)n);
+    std::vector<double> ev(n);
+    int ok = 1, ndrop_max = 0;
+    for(int ik = 0;ik < nk && ok;ik++)
+    {
+        T *psik = &psi[(size_t)ik * (size_t)ct.max_states * (size_t)len];
+        T *W = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)len];
+        // M(i,j) = <psi_i|W_j>
+        rmg::gemm(trans_a, trans_n, n, n, len, tvel, psik, len, W, len, zero, M.data(), n);
+        rmg::block_allreduce((double *)M.data(), (size_t)n * (size_t)n * (size_t)factor, this->G.comm);
+        T *C = &Call[(size_t)ik * (size_t)n * (size_t)n];
+        int info[2] = {0, 0};
+        if(this->G.get_rank() == 0)
+        {
+            // A = -(M + M^H)/2, positive definite in exact arithmetic.
+            for(int j = 0;j < n;j++)
+                for(int i = 0;i < n;i++)
+                    C[i + (size_t)j * n] = -0.5 * (M[i + (size_t)j * n] + ace_conj(M[j + (size_t)i * n]));
+            info[0] = ace_eig(n, C, ev.data());
+            double evmax = ev[n - 1];
+            if(info[0] == 0 && evmax > 0.0)
+            {
+                // Directions with relative weight below 1e-12 carry no exchange worth keeping and would
+                // only amplify noise: drop them (their columns of C are zero).
+                for(int j = 0;j < n;j++)
+                {
+                    double s = (ev[j] > 1.0e-12 * evmax) ? 1.0 / std::sqrt(ev[j]) : 0.0;
+                    if(s == 0.0) info[1]++;
+                    for(int i = 0;i < n;i++) C[i + (size_t)j * n] *= s;
+                }
+            }
+            else
+            {
+                if(info[0] == 0) info[0] = -1;
+            }
+        }
+        MPI_Bcast(info, 2, MPI_INT, 0, this->G.comm);
+        if(info[0] != 0) { ok = 0; break; }
+        ndrop_max = std::max(ndrop_max, info[1]);
+        MPI_Bcast((double *)C, n * n * factor, MPI_DOUBLE, 0, this->G.comm);
+    }
+
+    // ct.exx_ace_active selects the charge mixing (Broyden reduces over pct.spin_comm) and must be the
+    // same in every spin channel and k-point group: one that fell back to linear mixing while another
+    // ran Broyden would leave the other waiting in Broyden's spin reduction.
+    MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, pct.spin_comm);
+    MPI_Allreduce(MPI_IN_PLACE, &ok, 1, MPI_INT, MPI_MIN, pct.kpsub_comm);
+    if(!ok)
+    {
+        rmg::printlog("Exx ACE: exchange matrix is not negative definite here or in another spin channel or k-point group; "
+                      "keeping the exchange vectors for this step.\n");
+        return;
+    }
+
+    // xi = W C, k-point by k-point.
+    std::vector<T> tmp((size_t)len * (size_t)n);
+    for(int ik = 0;ik < nk;ik++)
+    {
+        T *W = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)len];
+        rmg::gemm(trans_n, trans_n, len, n, n, one, W, len, &Call[(size_t)ik * (size_t)n * (size_t)n], n, zero, tmp.data(), len);
+        std::memcpy(W, tmp.data(), (size_t)len * (size_t)n * sizeof(T));
+    }
+    if(ndrop_max) rmg::printlog("Exx ACE: dropped %d near-singular directions.\n", ndrop_max);
+    ct.exx_ace_active = true;
+}
+
+template void Exxbase<double>::AceExpand(double *);
+template void Exxbase<std::complex<double>>::AceExpand(std::complex<double> *);
+template <class T> void Exxbase<T>::AceExpand(T *vexx)
+{
+    if(!ct.exx_ace_active) return;
+    RmgTimer RT0("5-Functional: Exx ACE");
+    const bool is_cmplx = (typeid(T) == typeid(std::complex<double>));
+    const int factor = is_cmplx ? 2 : 1;
+    const int nk = is_cmplx ? ct.num_kpts_pe : 1;
+    const int n = nstates;
+    const int len = ct.noncoll_factor * pbasis;
+    const double vel = this->L.get_omega() / (double)this->G.get_GLOBAL_BASIS(1);
+    char *trans_a = is_cmplx ? (char *)"c" : (char *)"t";
+    char *trans_n = (char *)"n";
+    T zero(0.0), tvel(vel), mone(-1.0);
+
+    std::vector<T> O((size_t)n * (size_t)n), tmp((size_t)len * (size_t)n);
+    for(int ik = 0;ik < nk;ik++)
+    {
+        T *psik = &psi[(size_t)ik * (size_t)ct.max_states * (size_t)len];
+        T *xi = &vexx[(size_t)ik * (size_t)ct.run_states * (size_t)len];
+        // O(k,j) = <xi_k|psi_j>, then vexx_j = -sum_k xi_k O(k,j)
+        rmg::gemm(trans_a, trans_n, n, n, len, tvel, xi, len, psik, len, zero, O.data(), n);
+        rmg::block_allreduce((double *)O.data(), (size_t)n * (size_t)n * (size_t)factor, this->G.comm);
+        rmg::gemm(trans_n, trans_n, len, n, n, mone, xi, len, O.data(), n, zero, tmp.data(), len);
+        std::memcpy(xi, tmp.data(), (size_t)len * (size_t)n * sizeof(T));
+    }
+    ct.exx_ace_active = false;
+}
+
 template <> double Exxbase<double>::Exxenergy(double *vexx)
 {
+    AceExpand(vexx);
     double energy = 0.0;
     for(int st=0;st < nstates;st++)
     {
@@ -1618,6 +1774,7 @@ template <> double Exxbase<double>::Exxenergy(double *vexx)
 
 template <> double Exxbase<std::complex<double>>::Exxenergy(std::complex<double> *vexx)
 {
+    AceExpand(vexx);
     double energy = 0.0;
     for(int ik = 0; ik < ct.num_kpts_pe; ik++)
     {
@@ -2808,6 +2965,8 @@ template <class T> void Exxbase<T>::WriteWfsToSingleFile()
 
 template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx, bool use_float_fft)
 {
+    // Slot vectors of the previous operator for the current orbitals (prev_vexx, mixing, vexx_RMS).
+    AceExpand(vexx);
     RmgTimer RT0("5-Functional: Exx potential");
     double scale = - 1.0 / (double)pwave->global_basis;
 

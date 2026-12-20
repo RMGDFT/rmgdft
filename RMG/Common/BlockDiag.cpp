@@ -131,7 +131,8 @@ template <class KpointType> void Kpoint<KpointType>::BlockDiag(double *vtot, dou
     // through <psi_i|vexx_j>; splitting drops the coupling between blocks every step and the AlN inner
     // SCF drifted away in the second EXX step (semicore/valence split). One block is what BlockDiag
     // effectively did before the blocks were computed from real eigenvalues.
-    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    // With ACE the exchange is an operator like any other term, so the blocks are allowed.
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)
         gaps.assign(1, std::make_pair(0, this->nstates));
     for(auto &gap: gaps) Nmax = std::max(Nmax, gap.second);
 
@@ -260,7 +261,7 @@ template <class KpointType> void Kpoint<KpointType>::BlockDiagInternal(double *v
     // vectors must follow the orbitals through the rotation (Subdiag and Subdiag_Scalapack
     // already do this). Without it the hybrid Hamiltonian pairs each rotated orbital with
     // another orbital's exchange vector and the inner SCF runs away by several Ha.
-    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)
     {
         KpointType *vexx_blk = &this->vexx[(size_t)first*(size_t)pbasis_noncoll];
         rmg::gemm(trans_n, trans_n, pbasis_noncoll, N, N, alpha, vexx_blk, pbasis_noncoll, vr, N, beta, h_psi, pbasis_noncoll);

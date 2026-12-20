@@ -347,8 +347,8 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
 
     memcpy(&orbital_storage[istart], &tmp_arrayT[istart], tlen);
 
-    // Rotate EXX
-    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    // Rotate EXX (slot vectors only: the ACE operator does not follow the orbitals)
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)
     {
         tlen = nstates * pbasis_noncoll * sizeof(KpointType);
         rmg::gemm(trans_n, trans_b, pbasis_noncoll, nstates, nstates, alpha, 
