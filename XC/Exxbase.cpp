@@ -3116,7 +3116,36 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             // psi_q is host memory; with overlapped GPU rows the device may still be busy with the previous
             // q-point, which a device-wide synchronisation here would wait for.
             if(!(gpu_rows && kgpu_overlap)) rmg::sync_device();
-            MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, psi_q, scnt.data(), sdsp.data(), statetype, G.comm);
+            {
+                // A single Allgatherv of all occupied states can be very large (all of them on every rank,
+                // ~450 MB for 128 spin-unpolarised states on a 48x48x96 grid), and large collectives can
+                // hang on Frontier well below the 32 bit limits (the reason for rmg::block_allreduce).
+                // Gather in rounds of at most share_blk states per rank instead. RMG_EXX_SHARE_STATES sets
+                // share_blk (default 1); 0 restores the single call.
+                static int share_blk = -1;
+                if(share_blk < 0)
+                {
+                    const char *e = std::getenv("RMG_EXX_SHARE_STATES");
+                    share_blk = e ? std::max(0, std::atoi(e)) : 1;
+                }
+                if(share_blk == 0 || share_blk >= sblk)
+                {
+                    MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, psi_q, scnt.data(), sdsp.data(), statetype, G.comm);
+                }
+                else
+                {
+                    std::vector<int> rc(npes), rd(npes);
+                    for(int k0 = 0;k0 < sblk;k0 += share_blk)
+                    {
+                        for(int r = 0;r < npes;r++)
+                        {
+                            rc[r] = std::max(0, std::min(share_blk, scnt[r] - k0));
+                            rd[r] = sdsp[r] + std::min(k0, scnt[r]);
+                        }
+                        MPI_Allgatherv(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, psi_q, rc.data(), rd.data(), statetype, G.comm);
+                    }
+                }
+            }
             if(!(gpu_rows && kgpu_overlap)) rmg::sync_device();
             MPI_Type_free(&statetype);
             delete RT1;
