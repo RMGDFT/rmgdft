@@ -146,13 +146,25 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     else
         rmg::gemm(trans_a, trans_n, nstates, nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, tmp_arrayT, pbasis_noncoll, beta, Hij.data(), nstates);
 
-    // The off-diagonal elements of H and S are normally summed across ranks in single precision.
-    // Single-precision rounding of about 1e-7 relative limits how far exact exchange can converge, since
-    // it rotates the orbitals and the stored vexx vectors by that much every diagonalization.
-    // Use double precision whenever exact exchange is active, or always with RMG_SUBDIAG_DOUBLE_REDUCE=1.
-    static const bool force_double_reduce = [](){ const char *e = std::getenv("RMG_SUBDIAG_DOUBLE_REDUCE");
-                                                  return e && std::atoi(e) != 0; }();
-    const bool dbl_reduce = force_double_reduce || (ct.xc_is_hybrid && Functional::is_exx_active());
+    // The off-diagonal elements of H and S are summed across ranks in single precision while the SCF is
+    // far from convergence. Single-precision rounding of about 1e-7 relative sets a floor on how far the
+    // SCF can converge (AlN with the LAPACK driver: the energy estimate stalled at 1e-10..3e-10 Ha and the
+    // run took 27 SCF steps instead of 17), and limits exact exchange, which rotates the orbitals and the
+    // stored vexx vectors by that much every diagonalization. Use double precision once the previous step's
+    // energy change estimate is below 1e-6 Ha (well above that floor; RMG_SUBDIAG_DOUBLE_REDUCE_THR
+    // changes it), once the multigrid solver has switched to double, and whenever exact exchange is active.
+    // RMG_SUBDIAG_DOUBLE_REDUCE=1 always uses double, =0 only with exact exchange.
+    static const int double_reduce_env = [](){ const char *e = std::getenv("RMG_SUBDIAG_DOUBLE_REDUCE");
+                                               return e ? std::atoi(e) : -1; }();
+    static const double double_reduce_thr = [](){ const char *e = std::getenv("RMG_SUBDIAG_DOUBLE_REDUCE_THR");
+                                                  return e ? std::atof(e) : 1.0e-6; }();
+    bool dbl_reduce = (ct.xc_is_hybrid && Functional::is_exx_active());
+    if(double_reduce_env > 0) dbl_reduce = true;
+    else if(double_reduce_env < 0)
+    {
+        if(MgUseDoublePrecision()) dbl_reduce = true;
+        if(ct.scf_steps > 0 && (std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < double_reduce_thr) dbl_reduce = true;
+    }
     const bool is_cmplx = (typeid(KpointType) == typeid(std::complex<double>));
     const size_t tr_count = (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2;
     auto pack_tr = [&](KpointType *sq, KpointType *tr) {
