@@ -1438,7 +1438,8 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             CHECK_AND_FIX, OPTIONAL,
             "Mixing of the exchange potential at each EXX outer step: vexx = a*vexx_new + (1-a)*vexx_old, where "
             "vexx_old is the previous exchange applied to the current orbitals. 0 (the default) over-relaxes with "
-            "a = 1.2 from the second outer step on when exx_energy_convergence_criterion is set (1 otherwise), and "
+            "a = 1.2 from the second outer step on in collinear runs with exx_energy_convergence_criterion set "
+            "(1 for noncollinear and spin-orbit runs, and without that criterion), and "
             "falls back to 1 if the exchange residual (vexx_rms) grows by more than 2x in one step or on two "
             "consecutive steps. With a factor other than 1, vexx_rms measures the error of the extrapolation, not "
             "the change of the exchange, and exx_convergence_criterion does not end the outer loop. Any other value is used as a fixed factor: 1 "

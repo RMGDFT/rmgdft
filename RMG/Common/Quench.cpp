@@ -93,6 +93,9 @@ static double ExxMixingFactor(const std::vector<double> &rms, int k)
     // Over-relaxation turns vexx_rms into an extrapolation error, so the outer loop then needs exx_delta
     // (exx_energy_convergence_criterion) to stop: without that criterion the default is plain replacement.
     if(ct.exx_energy_convergence_criterion <= 0.0) return 1.0;
+    // Noncollinear and spin-orbit runs: plain replacement. Spin-orbit CdTe, whose outer loop already
+    // converges fast (r ~ 0.1-0.15), overshot with 1.2 (35 s -> 40.5 s); collinear NiO64 and AlN32 gained.
+    if(ct.noncoll) return 1.0;
     const double a_default = 1.2;
     static double a = a_default;
     static bool gave_up = false;
