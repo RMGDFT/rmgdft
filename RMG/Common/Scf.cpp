@@ -436,6 +436,17 @@ template <typename OrbitalType> bool Scf (
         static int energy_below_count = 0;
         if (ct.scf_steps == 0) energy_below_count = 0;
         bool energy_below = ct.scf_steps && (fabs(ct.scf_accuracy) + ct.scf_accuracy_mag < ct.adaptive_thr_energy);
+        // Exact exchange inner loops: the energy estimate alone can end a loop with the potential still far
+        // from converged (NiO64 ACE: late inner loops ended with RMS[dV] ~1e-5 against ~1e-7 for the others,
+        // and the outer loop energy scattered by +-5e-7 Ha). The estimate is quadratic in the density change,
+        // so also require RMS[dV] below gate * sqrt(threshold): loose early in the EXX run (threshold 1e-5:
+        // 3e-3), tight on the plateau (1e-12: 1e-6). A gate on rms_convergence_criterion instead held the
+        // deliberately loose early inner loops to max_scf_steps. Gate 1; RMG_EXX_INNER_RMS_GATE overrides it,
+        // 0 turns it off.
+        static const double rms_gate = [](){ const char *e = std::getenv("RMG_EXX_INNER_RMS_GATE");
+                                             return e ? std::atof(e) : 1.0; }();
+        if(energy_below && ct.xc_is_hybrid && Functional::is_exx_active() && rms_gate > 0.0 &&
+           !(t[1] < rms_gate * std::sqrt(ct.adaptive_thr_energy))) energy_below = false;
         energy_below_count = energy_below ? energy_below_count + 1 : 0;
         if (energy_below_count >= std::max(1, ct.energy_convergence_count)) CONVERGED = true;
     }
