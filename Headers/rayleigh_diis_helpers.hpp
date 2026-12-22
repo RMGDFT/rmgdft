@@ -263,6 +263,8 @@ inline void launch_compute_local_smoother_shifts(
     (void)gpuMemcpyAsync(d_eig_loc_32, h_eig_loc.data(),
                          static_cast<size_t>(my_band_states) * sizeof(float),
                          gpuMemcpyHostToDevice, stream);
+    // The source is a local host vector: wait for the copy before it goes out of scope.
+    (void)gpuStreamSynchronize(stream);
 }
 // ============================================================================
 // launch_exact_rayleigh_update

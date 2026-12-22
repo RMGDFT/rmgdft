@@ -307,6 +307,8 @@ void run_single_defect_correction_gpu(
                              static_cast<size_t>(my_states) *
                                  sizeof(std::complex<double>),
                              gpuMemcpyHostToDevice, stream);
+        // The source is a local host vector: wait for the copy before it goes out of scope.
+        (void)gpuStreamSynchronize(stream);
 
         project_correction_orthogonal_kernel<WaveT, HALO>
             <<<blocks, threads, 0, stream>>>(d_psi_band, d_e_32, d_dot_partials,
@@ -350,6 +352,8 @@ void run_single_defect_correction_gpu(
                              static_cast<size_t>(my_states * diis_hist_len) *
                                  sizeof(LowT),
                              gpuMemcpyHostToDevice, stream);
+        // The source is a local host vector: wait for the copy before it goes out of scope.
+        (void)gpuStreamSynchronize(stream);
 
         // Line minimization for lambda on vcycle >= 2 (diis_hist_len >= 3,
         // matches MgEigState.cpp line 82)
@@ -437,6 +441,8 @@ void run_single_defect_correction_gpu(
         (void)gpuMemcpyAsync(d_inv_norms, h_lambdas.data(),
                              static_cast<size_t>(my_states) * sizeof(RealT),
                              gpuMemcpyHostToDevice, stream);
+        // The source is a local host vector: wait for the copy before it goes out of scope.
+        (void)gpuStreamSynchronize(stream);
         // This is the extrapolation
         rmm_step_axpy_per_band_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
             d_r_wave, d_p_wave, d_psi_band, d_inv_norms, Nx, Ny, Nz, Gx, Gy,

@@ -675,6 +675,8 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
             (void)gpuMemcpyAsync(d_local_occ, local_occ.data(),
                                  static_cast<size_t>(my_max_states_) * sizeof(double),
                                  gpuMemcpyHostToDevice, stream);
+            // The source is a local host vector: wait for the copy before it goes out of scope.
+            (void)gpuStreamSynchronize(stream);
 
             constexpr bool is_complex =
                 !std::is_same_v<Canonical64T, double>;

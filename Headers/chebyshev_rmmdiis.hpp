@@ -733,6 +733,8 @@ inline void launch_renormalize_wavefunctions(
     (void)gpuMemcpyAsync(d_inv_norms, h_inv_norms.data(),
                          static_cast<size_t>(my_band_states) * sizeof(RealT),
                          gpuMemcpyHostToDevice, stream);
+    // The source is a local host vector: wait for the copy before it goes out of scope.
+    (void)gpuStreamSynchronize(stream);
     dim3 scale_threads(64, 4, 1);
     dim3 scale_blocks(static_cast<unsigned int>((Nz + 63) / 64),
                       static_cast<unsigned int>((Ny + 3) / 4),
