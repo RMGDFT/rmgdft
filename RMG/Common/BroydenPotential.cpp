@@ -163,6 +163,18 @@ BroydenRestart:
            throw RmgFatalException() << "dgetrf failed " << " in " << __FILE__ << " at line " << __LINE__ << "\n";
        dgecon("1", &iter_used, &workmix[0][0], &ld_betamix, &anorm, &rcond, work, ipiv, &info);
        rcond = 1.0/(rcond + 1.0e-12);
+       // Every rank factors the same reduced matrix, but a threaded LAPACK/BLAS need not give bitwise
+       // identical results on every node, and near the end of an SCF the matrix is nearly singular. A rank
+       // that dropped a different number of history entries, or used a slightly different inverse, would
+       // mix its part of the density differently from its neighbours. Take the decision and the inverse
+       // from rank 0 of the grid (and of the spin pair). RMG_BROYDEN_BCAST=0 turns this off.
+       static const bool broyden_bcast = [](){ const char *e = std::getenv("RMG_BROYDEN_BCAST");
+                                               return !(e && std::atoi(e) == 0); }();
+       if(broyden_bcast)
+       {
+           MPI_Bcast(&rcond, 1, MPI_DOUBLE, 0, pct.grid_comm);
+           MPI_Bcast(&rcond, 1, MPI_DOUBLE, 0, pct.spin_comm);
+       }
        if(std::abs(rcond) > 1.0e6)
        {
            if(ct.verbose && pct.gridpe==0)
@@ -188,6 +200,11 @@ BroydenRestart:
        dgetri(&iter_used, &betamix[0][0], &ld_betamix, ipiv, work, &lwork, &info );
        if(info)
            throw RmgFatalException() << "dgetri failed " << " in " << __FILE__ << " at line " << __LINE__ << "\n";
+       if(broyden_bcast)
+       {
+           MPI_Bcast(&betamix[0][0], MAX_BROYDEN_ITER*MAX_BROYDEN_ITER, MPI_DOUBLE, 0, pct.grid_comm);
+           MPI_Bcast(&betamix[0][0], MAX_BROYDEN_ITER*MAX_BROYDEN_ITER, MPI_DOUBLE, 0, pct.spin_comm);
+       }
 
 
        // work[i] = <dvh[i], rhout>, one serial dot product per thread as in the serial loop.

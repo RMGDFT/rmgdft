@@ -8,6 +8,13 @@
 #include "rmg_reduce.h"
 #include "transition.h"
 #include "RmgParallelFft.h"
+#include <cstdlib>
+
+static bool MixingBcast(void)
+{
+    static const bool on = [](){ const char *e = std::getenv("RMG_BROYDEN_BCAST"); return !(e && std::atoi(e) == 0); }();
+    return on;
+}
 #include "RmgException.h"
 
 PulayMixing::PulayMixing(size_t Nsize, int pulay_order, int refresh_steps, double mix_first, 
@@ -162,6 +169,13 @@ void PulayMixing::Mixing(double *xm, double *fm)
 
     /*   b = A^(-1) * b     */
     dgesv(&A_size, &ione, A, &lda, ipvt, b, &A_size, &info);
+    // Same coefficients on every rank: a threaded LAPACK need not give bitwise identical results on every node
+    // for a nearly singular A (RMG_BROYDEN_BCAST=0 turns this off).
+    if(MixingBcast())
+    {
+        MPI_Bcast(b, A_size, MPI_DOUBLE, 0, comm);
+        MPI_Bcast(b, A_size, MPI_DOUBLE, 0, pct.spin_comm);
+    }
 
     if(pct.gridpe == 0 && 0)
     {
@@ -362,6 +376,13 @@ void PulayMixing::Mixing_rhoG(double *xm, double *fm)
 
     /*   b = A^(-1) * b     */
     dgesv(&A_size, &ione, A, &lda, ipvt, b, &A_size, &info);
+    // Same coefficients on every rank: a threaded LAPACK need not give bitwise identical results on every node
+    // for a nearly singular A (RMG_BROYDEN_BCAST=0 turns this off).
+    if(MixingBcast())
+    {
+        MPI_Bcast(b, A_size, MPI_DOUBLE, 0, comm);
+        MPI_Bcast(b, A_size, MPI_DOUBLE, 0, pct.spin_comm);
+    }
 
     if(pct.gridpe == 0 && ct.verbose)
     {
@@ -508,6 +529,11 @@ void PulayMixing::MixingOrbitalBroyden(double *xm, double *fm, double *vh_out, d
     dgetri(&iter_used, &betamix[0][0], &this->max_order, ipiv, work, &lwork, &info );
     if(info)
         throw RmgFatalException() << "dgetri failed " << " in " << __FILE__ << " at line " << __LINE__ << "\n";
+    if(MixingBcast())
+    {
+        MPI_Bcast(&betamix[0][0], this->max_order*this->max_order, MPI_DOUBLE, 0, pct.grid_comm);
+        MPI_Bcast(&betamix[0][0], this->max_order*this->max_order, MPI_DOUBLE, 0, pct.spin_comm);
+    }
 
     if(ct.verbose && pct.gridpe == 0) 
     {
