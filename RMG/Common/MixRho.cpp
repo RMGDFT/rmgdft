@@ -352,6 +352,16 @@ double AutoMix (void)
         xvals.clear();
     }
     ravg = ct.scf_accuracy;
+    // Below about 1e-10 the energy estimate is dominated by noise (an EXX plateau scatters between 1e-12 and
+    // 1e-14) and a fit to its logarithm finds rising slopes in that noise: on NiO64 with ACE AutoMix halved the
+    // mixing from 0.5 to 0.016 there, and the outer loop then stalled at energies 6e-7 Ha apart in two runs.
+    // Such steps are not used (RMG_AUTOMIX_FLOOR changes the 1e-10; RMG_AUTOMIX=0 turns AutoMix off).
+    static const double automix_floor = [](){ const char *e = std::getenv("RMG_AUTOMIX_FLOOR");
+                                              return e ? std::atof(e) : 1.0e-10; }();
+    static const bool automix_on = [](){ const char *e = std::getenv("RMG_AUTOMIX");
+                                         return !(e && std::atoi(e) == 0); }();
+    if(!automix_on) return ct.mix;
+    if(ct.scf_steps >= 1 && std::fabs(ravg) < automix_floor) return ct.mix;
     if(ct.scf_steps >= 1)
     {
         chist.push_back(log(ravg));

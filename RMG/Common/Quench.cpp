@@ -170,6 +170,7 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
     Voronoi *Voronoi_charge = new Voronoi();
     delete RT;
     int outer_steps = 1;
+    const double mix_input = ct.mix;
 
     Exxbase<OrbitalType> *Exx_scf = NULL;
 
@@ -216,6 +217,13 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
         // next exact exchange step changes the operator by far more than a tight threshold. For NiO64 1e-5
         // instead of the old fixed 1e-8 cut the first three inner loops from 73 to 43 steps with the same
         // outer convergence. The first EXX step uses thr_early.
+        // Each EXX inner loop starts from the input charge mixing: a reduction by AutoMix in one inner loop
+        // does not carry over to the rest of the run.
+        if(ct.xc_is_hybrid && ct.exx_steps > 0 && ct.mix != mix_input)
+        {
+            rmg::printlog(" EXX inner loop: charge mixing back to the input value %.4f (was %.4f)\n", mix_input, ct.mix);
+            ct.mix = mix_input;
+        }
         if(ct.xc_is_hybrid)
         {
             static const double thr_early = [](){ const char *e = std::getenv("RMG_EXX_INNER_THR_EARLY");
