@@ -261,8 +261,9 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
         // We break after 1 mu_cycle when exact exchange is active which
         // turns the RMM-DIIS into a single steepest descents step. This
         // produces slower convergence in the inner loop but is much
-        // more stable.
-        if(ct.xc_is_hybrid && Functional::is_exx_active()) break;
+        // more stable. Only needed for the slot vectors: with the ACE operator (a Hermitian operator on any
+        // vector) the full mu-cycles are used; with the break, ACE plus Pulay/Broyden did not converge for Si8.
+        if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active) break;
 
         RmgTimer RTO("3-MgridSubspace: ortho");
         int stop = std::min(first+block_size, this->nstates-first);
@@ -503,8 +504,9 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
         // We break after 1 mu_cycle when exact exchange is active which
         // turns the RMM-DIIS into a single steepest descents step. This
         // produces slower convergence in the inner loop but is much
-        // more stable.
-        if(ct.xc_is_hybrid && Functional::is_exx_active()) break;
+        // more stable. Only needed for the slot vectors: with the ACE operator (a Hermitian operator on any
+        // vector) the full mu-cycles are used; with the break, ACE plus Pulay/Broyden did not converge for Si8.
+        if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active) break;
 
         RmgTimer RTO("3-MgridSubspace: ortho");
         int stop = std::min(first+block_size, this->nstates-first);

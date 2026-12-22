@@ -102,7 +102,9 @@ static double ExxMixingFactor(const std::vector<double> &rms, int k)
     if(k == 0) { a = a_default; gave_up = false; return a; }
     if(!gave_up && k >= 3)
     {
-        bool grew1 = rms[k-1] > rms[k-2];
+        // Growth of vexx_rms within 10x of exx_convergence_criterion is noise at the floor, not a sign that
+        // the over-relaxation oscillates (NiO64: 9.7e-10 -> 1.6e-9 set it off).
+        bool grew1 = (rms[k-1] > rms[k-2]) && (rms[k-1] > 10.0 * ct.exx_convergence_criterion);
         bool grew2 = (k >= 4) && (rms[k-2] > rms[k-3]);
         if((grew1 && rms[k-1] > 2.0 * rms[k-2]) || (grew1 && grew2))
         {
@@ -352,26 +354,25 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             bool exx_energy_converged = dexx_below && dexx_below_prev;
             dexx_below_prev = dexx_below;
             // With the ACE operator f1 is evaluated with an operator that already follows the orbitals to first
-            // order, and without over-relaxation dexx can be orders of magnitude below the energy error (CdTe:
-            // dexx 1.7e-9 with the total energy still 6.4e-5 Ha off). Require the total energy to have settled
-            // to the criterion on the same two steps as well.
-            if(exx_energy_converged && ct.exx_ace)
+            // order, and dexx can be orders of magnitude below the energy error (CdTe: dexx 1.7e-9 with the total
+            // energy still 6.4e-5 Ha off). With ACE the criterion therefore applies to the total energy alone:
+            // two consecutive changes between outer steps below it. This holds with exx_energy_stop = false too.
+            if(ct.exx_ace && dexx_crit > 0.0)
             {
-                bool e_ok = (ct.exx_steps >= 2);
-                if(e_ok)
+                exx_energy_converged = false;
+                if(ct.exx_steps >= 2)
                 {
                     double d1 = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
                     double d2 = std::abs(etot[ct.exx_steps-1] - etot[ct.exx_steps-2]);
-                    e_ok = (d1 < dexx_crit) && (d2 < dexx_crit);
+                    exx_energy_converged = (d1 < dexx_crit) && (d2 < dexx_crit);
                 }
-                exx_energy_converged = e_ok;
             }
             // exx_energy_stop: the total energy has converged even if dexx is still above its criterion (the
             // short inner loops near the end relax the orbitals only slowly for their exchange). Two consecutive
             // changes of the total energy below 10x the criterion, with dexx itself within 10x of it, so that
             // an outer loop that is still far off or oscillating does not stop on a crossing.
             bool energy_stop = false;
-            if(ct.exx_energy_stop && dexx_crit > 0.0 && exx_delta_valid && ct.exx_steps >= 2)
+            if(ct.exx_energy_stop && !ct.exx_ace && dexx_crit > 0.0 && exx_delta_valid && ct.exx_steps >= 2)
             {
                 double d1 = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
                 double d2 = std::abs(etot[ct.exx_steps-1] - etot[ct.exx_steps-2]);
@@ -385,23 +386,26 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             // still changing (Diamond64 with 1.2 stopped 3e-5 Ha short): only exx_delta and the energy tests
             // decide then.
             bool rms_test = (ct.exx_steps == 0) || (ct.exx_vexx_mixing_used == 1.0);
+            // With ACE and an energy criterion only the total energy decides.
+            if(ct.exx_ace && dexx_crit > 0.0) rms_test = false;
             bool rms_below = rms_test && (Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion);
             if(rms_below || deltaE < 1.0e-7 || exx_energy_converged || energy_stop)
             {
-                const char *why = exx_energy_converged ? "exx_delta below exx_energy_convergence_criterion on two steps" :
+                const char *why = (exx_energy_converged && ct.exx_ace) ? "total energy changes below exx_energy_convergence_criterion on two steps (ACE)" :
+                                  exx_energy_converged ? "exx_delta below exx_energy_convergence_criterion on two steps" :
                                   rms_below ? "vexx_rms below exx_convergence_criterion" :
                                   energy_stop ? "total energy converged (exx_energy_stop)" :
                                   "total energy change below 1e-7 Ha";
                 rmg::printlog(" EXX outer loop converged: %s\n", why);
                 rmg::printlog(" Finished EXX outer loop in %3d exx steps, elapsed time = %6.2f, vexx_rms = %8.2e, exx_delta = %8.2e, total energy = %.*f Ha\n",
-                        ct.exx_steps, exx_elapsed_time, Exx_scf->vexx_RMS[ct.exx_steps], ct.exx_delta, 6, ct.TOTAL);
+                        ct.exx_steps, exx_elapsed_time, Exx_scf->vexx_RMS[ct.exx_steps], ct.exx_delta, ct.exx_ace ? 9 : 6, ct.TOTAL);
                 ct.FOCK = f2;
                 break;
             }
             else
             {
                 rmg::printlog(" Finished EXX inner loop in %3d scf steps, exx step time = %6.2f, vexx_rms = %8.2e, exx_delta = %8.2e, total energy = %.*f Ha\n",
-                        ct.scf_steps, exx_step_time, Exx_scf->vexx_RMS[ct.exx_steps], ct.exx_delta, 6, ct.TOTAL);
+                        ct.scf_steps, exx_step_time, Exx_scf->vexx_RMS[ct.exx_steps], ct.exx_delta, ct.exx_ace ? 9 : 6, ct.TOTAL);
             }
         }
 

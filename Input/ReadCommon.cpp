@@ -1233,10 +1233,15 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("exx_ace", &lc.exx_ace, false,
             "Use the adaptively compressed exchange operator (ACE) in the inner SCF loop of hybrid functional "
-            "calculations with the davidson kohn_sham_solver. After every exact exchange step the exchange vectors "
-            "V_x psi_i are compressed into a Hermitian operator -xi xi^H that acts on any vector, so the Davidson "
-            "solver can be used while exact exchange is active (without it the multigrid solver is used for those "
-            "steps). Pulay or Broyden charge mixing is used in the inner loop. Ignored with the multigrid solver. ",
+            "calculations. After every exact exchange step the exchange vectors V_x psi_i are compressed into a "
+            "Hermitian operator -xi xi^H that acts on any vector. Without it each orbital gets its own fixed "
+            "exchange vector (slot vectors), which only works with the multigrid solver, needs linear charge "
+            "mixing and one mu-cycle per step, and leaves the total energy scattering by about 1e-6 Ha between "
+            "outer steps once converged. With ACE the davidson solver can be used while exact exchange is active, "
+            "the multigrid solver keeps all its mu-cycles, Pulay or Broyden charge mixing is used in the inner "
+            "loop, all states are diagonalized as one block (as with slot vectors), and the total energy converges "
+            "without that floor. exx_energy_convergence_criterion then applies to the change of the total energy, "
+            "and the outer loop energies are printed with 9 decimals. ",
             XC_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("use_block_diag", &lc.use_block_diag, true,
@@ -1417,8 +1422,11 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("exx_convergence_criterion", &lc.exx_convergence_criterion, 1.0e-12, 1.0e-6, 1.0e-9,
             CHECK_AND_FIX, OPTIONAL,
-            "Convergence criterion for the EXX delta from step to step where we assume EXX "
-            "consistency has been achieved. ",
+            "EXX outer loop exit criterion on vexx_rms, the RMS change of the exchange vectors V_x psi_i from one "
+            "outer step to the next (printed as vexx_rms). It is used only on outer steps that replace the exchange "
+            "(exx_vexx_mixing 1, see there), and not with exx_ace when exx_energy_convergence_criterion is set. "
+            "This is a test on the exchange potential, not on an energy; exx_energy_convergence_criterion is the "
+            "corresponding test in Ha. Whichever criterion is met first ends the outer loop. ",
             "exx_convergence_criterion must lie in the range (1.0e-12,1.0e-6). Resetting to default value of 1.0e-9. ", XC_OPTIONS);
 
     If.RegisterInputKey("exx_filter_fraction", &lc.exx_filter_fraction, 0.1, 1.0, 1.0,
@@ -1430,17 +1438,26 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("exx_energy_convergence_criterion", &lc.exx_energy_convergence_criterion, 0.0, 1.0e-2, 0.0,
             CHECK_AND_FIX, OPTIONAL,
-            "Optional EXX exit criterion in Ha on |f1 - (f0+f2)/2|, where f0, f1 and f2 are the Fock energies of the "
-            "previous and current orbitals (the quantity Quantum ESPRESSO calls dexx). 0 disables it. ",
+            "Optional EXX outer loop exit criterion in Ha. With the default slot-vector exchange it applies to "
+            "exx_delta = |f1 - (f0+f2)/2|, where f0, f1 and f2 are the Fock energies of the previous and current "
+            "orbitals (the quantity Quantum ESPRESSO calls dexx), which has to stay below it on two consecutive "
+            "outer steps; setting it also turns on the over-relaxation of exx_vexx_mixing. With exx_ace it applies "
+            "to the total energy instead: two consecutive changes between outer steps below it (exx_delta is far "
+            "smaller than the energy error with ACE). The slot-vector scheme cannot converge the total energy "
+            "beyond about 1e-6 Ha, so for tighter criteria use exx_ace. 0 disables it, and the outer loop then stops "
+            "on exx_convergence_criterion or on a single total energy change below 1e-7 Ha. ",
             "exx_energy_convergence_criterion must lie in the range (0,1.0e-2). Resetting to default value of 0. ", XC_OPTIONS);
 
     If.RegisterInputKey("exx_energy_stop", &lc.exx_energy_stop, true,
+            "Slot-vector exchange only (not exx_ace). "
             "Let the EXX outer loop also stop once the total energy has converged: two consecutive changes of the "
             "total energy between outer steps below 10 times exx_energy_convergence_criterion, with exx_delta "
             "within 10 times that criterion. Near convergence exx_delta can decrease slowly while the energy no "
             "longer changes. Set it to false for the tightest consistency between the orbitals and their exchange, "
             "e.g. for QMCPACK: the outer loop then runs until exx_delta (twice in a row) or vexx_rms is below its "
-            "criterion, and the single-step energy test used without exx_energy_convergence_criterion is off too.",
+            "criterion, and the single-step energy test used without exx_energy_convergence_criterion is off too. "
+            "Note that this does not converge the total energy beyond the slot-vector floor of about 1e-6 Ha; "
+            "use exx_ace for that.",
             XC_OPTIONS);
 
     If.RegisterInputKey("exx_vexx_mixing", &lc.exx_vexx_mixing, 0.0, 2.0, 0.0,
@@ -1450,7 +1467,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "a = 1.2 from the second outer step on in collinear runs with exx_energy_convergence_criterion set "
             "(1 for noncollinear and spin-orbit runs, and without that criterion), and "
             "falls back to 1 if the exchange residual (vexx_rms) grows by more than 2x in one step or on two "
-            "consecutive steps. With a factor other than 1, vexx_rms measures the error of the extrapolation, not "
+            "consecutive steps (growth within 10x of exx_convergence_criterion is ignored as noise). With a factor other than 1, vexx_rms measures the error of the extrapolation, not "
             "the change of the exchange, and exx_convergence_criterion does not end the outer loop. Any other value is used as a fixed factor: 1 "
             "replaces the exchange (no mixing), values below 1 damp the outer loop (e.g. 0.5 for spin-polarized "
             "systems with states at the Fermi level whose outer loop cycles), values above 1 over-relax it (try "
@@ -2017,11 +2034,6 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             printf("\n state list %d", ct.cube_states_list[st]);
     }
 
-    if(lc.exx_ace && (lc.kohn_sham_solver != DAVIDSON_SOLVER))
-    {
-        if(pct.imgpe == 0) printf("\nexx_ace is only used with the davidson kohn_sham_solver; ignoring it.\n");
-        lc.exx_ace = false;
-    }
 
     if((ct.kohn_sham_solver == DAVIDSON_SOLVER) && Verify("charge_mixing_type","Linear", InputMap))
     {

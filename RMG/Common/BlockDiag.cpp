@@ -131,8 +131,10 @@ template <class KpointType> void Kpoint<KpointType>::BlockDiag(double *vtot, dou
     // through <psi_i|vexx_j>; splitting drops the coupling between blocks every step and the AlN inner
     // SCF drifted away in the second EXX step (semicore/valence split). One block is what BlockDiag
     // effectively did before the blocks were computed from real eigenvalues.
-    // With ACE the exchange is an operator like any other term, so the blocks are allowed.
-    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)
+    // The same holds with ACE: on NiO64 (ACE + multigrid) the blocks gave repeated kicks of identical size
+    // in the inner SCF (RMS[dV] from ~1e-7 back to 6.7e-6, sqrt(2) and sqrt(3) times that), 10-60 step
+    // inner loops and a total energy off by 1e-5 Ha; one block removed them.
+    if(ct.xc_is_hybrid && Functional::is_exx_active())
         gaps.assign(1, std::make_pair(0, this->nstates));
     for(auto &gap: gaps) Nmax = std::max(Nmax, gap.second);
 
