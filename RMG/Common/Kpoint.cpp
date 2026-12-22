@@ -237,8 +237,14 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
         ct.nel = ct.ionic_charge + ct.background_charge;
         if(ct.num_unocc_states < 0)
         {
-            // num of unocc states set to 10 or 10% which is larger
-            ct.num_unocc_states = std::max(10, int(ct.nel * 0.5 * 0.1) );
+            // num of unocc states set to 10 or 20% of the occupied states, whichever is larger, and at
+            // least the estimate from the atomic configurations (OrbitalProfile: empty d and f shells).
+            // The multigrid solver converges the states near the top of the subspace poorly, so the
+            // unoccupied states need a buffer above the ones that matter. With too few the SCF slows down
+            // and its path depends on round-off (AlN, 128 occupied states: with 16 unoccupied the highest
+            // empty states were off by up to 0.1 eV and the SCF needed 18 to 38 steps to 1e-10 Ha from run
+            // to run; with 32 it needed 15 or 16).
+            ct.num_unocc_states = std::max(10, int(ct.nel * 0.5 * 0.2) );
             ct.num_unocc_states = std::max(ct.num_unocc_states, P.rec_unoccupied);
         }
 
