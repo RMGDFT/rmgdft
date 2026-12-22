@@ -340,6 +340,17 @@ double AutoMix (void)
 
     double ravg = 0.0;
     int l = 10;
+    // The fit is over the steps of one SCF loop. The history used to carry over from one loop to the next:
+    // in an EXX run every outer step starts a new inner loop with scf_steps from 0 again, so the fit mixed
+    // the energy estimates of several inner loops against repeating step numbers. On an EXX plateau, where
+    // consecutive short loops scatter by orders of magnitude, that can give spurious positive slopes, each
+    // of which halves the mixing and resets the Pulay/Broyden history in mid loop. The fit now needs more
+    // than l+1 steps of the current loop, so short inner loops never trigger it.
+    if(ct.scf_steps == 0)
+    {
+        chist.clear();
+        xvals.clear();
+    }
     ravg = ct.scf_accuracy;
     if(ct.scf_steps >= 1)
     {
@@ -367,6 +378,9 @@ double AutoMix (void)
         if(coeffs[1] > 0.0)
         {
             newmix = ct.mix/2.0;
+            if(ct.mix > 0.02)
+                rmg::printlog(" AutoMix: SCF energy estimate rising over the last %d steps, charge mixing %.4f -> %.4f "
+                              "and mixing history reset\n", j, ct.mix, newmix);
             if(ct.verbose && pct.gridpe == 0)
             {
                 printf("\nOldmix = %7.4f, Newmix = %7.4f", ct.mix, newmix);
