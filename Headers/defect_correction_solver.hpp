@@ -416,8 +416,12 @@ void run_single_defect_correction_gpu(
                 double denom = G.at(0).real(); // <r_pr0 | r_pr0>
                 double numer = G.at(1).real(); // Re<r_pr0 | r_init>
                 if (denom > 1e-24) {
-                    double step_mag = std::clamp(numer / denom, 0.25 * fg_step,
-                                                 2.5 * fg_step);
+                    // The optimal step is often well outside [0.25, 2.5]*fg_step (up to
+                    // ~3.3*fg_step on AlN), and clamping it to that range held the sweep
+                    // back between ~1e-6 and 1e-8 Ha. Keep only a small positive lower bound
+                    // (a bad Gram value must not reverse the step) and a generous upper bound.
+                    double step_mag = std::clamp(numer / denom, 1.0e-3 * fg_step,
+                                                 10.0 * fg_step);
                     h_lambdas.at(static_cast<size_t>(b)) =
                         static_cast<RealT>(-step_mag);
                 }
