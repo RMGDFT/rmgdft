@@ -187,6 +187,12 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
     if(ct.xc_is_hybrid)
     {
         outer_steps = ct.max_exx_steps;
+        if(ct.exx_ace_auto)
+            rmg::printlog(" Exact exchange: using the ACE operator because kohn_sham_solver is davidson (exx_ace=\"false\" "
+                          "would run the exact exchange steps with the multigrid solver)\n");
+        else if(ct.kohn_sham_solver == DAVIDSON_SOLVER && !ct.exx_ace)
+            rmg::printlog(" Exact exchange: exx_ace=\"false\", so the exact exchange steps use the multigrid solver with "
+                          "slot vectors, not davidson\n");
 
         std::vector<double> occs;
         occs.resize(Kptr[0]->nstates);

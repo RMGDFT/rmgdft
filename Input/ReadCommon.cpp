@@ -1235,13 +1235,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Use the adaptively compressed exchange operator (ACE) in the inner SCF loop of hybrid functional "
             "calculations. After every exact exchange step the exchange vectors V_x psi_i are compressed into a "
             "Hermitian operator -xi xi^H that acts on any vector. Without it each orbital gets its own fixed "
-            "exchange vector (slot vectors), which only works with the multigrid solver, needs linear charge "
-            "mixing and one mu-cycle per step, and leaves the total energy scattering by about 1e-6 Ha between "
-            "outer steps once converged. With ACE the davidson solver can be used while exact exchange is active, "
-            "the multigrid solver keeps all its mu-cycles, Pulay or Broyden charge mixing is used in the inner "
-            "loop, all states are diagonalized as one block (as with slot vectors), and the total energy converges "
-            "without that floor. exx_energy_convergence_criterion then applies to the change of the total energy, "
-            "and the outer loop energies are printed with 9 decimals. ",
+            "exchange vector (slot vectors), which only works with the multigrid solver and needs linear charge "
+            "mixing and one mu-cycle per step; the tail of the outer loop then converges more slowly. With ACE the "
+            "davidson solver can be used while exact exchange is active, the multigrid solver keeps all its "
+            "mu-cycles, Pulay or Broyden charge mixing is used in the inner loop and all states are diagonalized "
+            "as one block (as with slot vectors). exx_energy_convergence_criterion then applies to the change of "
+            "the total energy, and the outer loop energies are printed with 9 decimals. Default: on with the "
+            "davidson kohn_sham_solver (without it the exact exchange steps would fall back to the multigrid "
+            "solver), off with multigrid; setting it in the input overrides both. ",
             XC_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("use_block_diag", &lc.use_block_diag, true,
@@ -1651,6 +1652,17 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     }
 
     If.LoadInputKeys();
+
+    // With the davidson solver the EXX inner loops need the ACE operator: with slot vectors Scf falls back to
+    // the multigrid solver for every step with exact exchange active, so a hybrid run asked for davidson ran
+    // mostly with multigrid. Unless the input sets exx_ace, use ACE with davidson (exx_ace="false" keeps the
+    // old behavior). It only matters for hybrid functionals.
+    lc.exx_ace_auto = false;
+    if(lc.kohn_sham_solver == DAVIDSON_SOLVER && !If.IsSet("exx_ace"))
+    {
+        lc.exx_ace = true;
+        lc.exx_ace_auto = true;
+    }
 
     // Check items that require custom handling
     // Some hacks here to deal with code branches that are still in C

@@ -586,6 +586,8 @@ public:
     bool exx_ace_active;
     // Set when a new ACE operator is built: the next charge mixing step starts a fresh history.
     bool exx_ace_mix_reset;
+    // exx_ace was turned on because kohn_sham_solver is davidson and the input did not set it.
+    bool exx_ace_auto;
 
     /*Charge Mixing type*/
     int charge_mixing_type;

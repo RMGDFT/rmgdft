@@ -54,6 +54,8 @@ class RmgInputFile {
 
 
         void LoadInputKeys(void);
+        // True if the key was given in the input file (not just at its default). Valid after LoadInputKeys.
+        bool IsSet(const std::string &key) { return vm.count(key) && !vm[key].defaulted(); }
 
     private:
         void PreprocessInputFile(char *cfile, MPI_Comm comm);
