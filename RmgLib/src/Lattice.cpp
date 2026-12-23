@@ -751,7 +751,7 @@ static bool neqq(double x, double y)
     return (std::abs(x-y) >= 1.0e-5);
 }
 
-int Lattice::lat2ibrav (double *a0, double *a1, double *a2)
+int Lattice::detect_ibrav (double *a0, double *a1, double *a2)
 {
     //
     //     Returns ibrav from lattice vectors if recognized, 0 otherwise
@@ -963,6 +963,45 @@ int Lattice::lat2ibrav (double *a0, double *a1, double *a2)
     return ibrav;
 }
 
+// Returns ibrav from lattice vectors. detect_ibrav only compares some of the lengths and
+// angles, so a type is accepted only if the RMG vectors for that type describe the same cell
+// as the input vectors. Otherwise the crystal would silently be replaced by a different one
+// when the vectors are rotated (e.g. bcc with the QE ibrav=3 vectors or primitive bct cells).
+int Lattice::lat2ibrav (double *a0, double *a1, double *a2)
+{
+    double in[3][3], out[3][3];
+    for(int i=0;i < 3;i++)
+    {
+        in[0][i] = out[0][i] = a0[i];
+        in[1][i] = out[1][i] = a1[i];
+        in[2][i] = out[2][i] = a2[i];
+    }
+
+    ibrav = detect_ibrav (a0, a1, a2);
+
+    // The RMG vectors for this type are only defined by a and c of the conventional cell,
+    // which rotate_vectors does not have. General operators are used instead.
+    if(ibrav == TETRAGONAL_BC) ibrav = TRICLINIC_PRIMITIVE;
+
+    if(!standard_vectors (ibrav, out[0], out[1], out[2])) return ibrav;
+
+    // Lengths and angles have to be preserved
+    for(int i=0;i < 3;i++)
+    {
+        for(int j=i;j < 3;j++)
+        {
+            double scale = sqrt(dot_product(in[i], in[i]) * dot_product(in[j], in[j]));
+            double diff = dot_product(in[i], in[j]) - dot_product(out[i], out[j]);
+            if(std::abs(diff) > 5.0e-5 * scale)
+            {
+                ibrav = TRICLINIC_PRIMITIVE;
+                return ibrav;
+            }
+        }
+    }
+    return ibrav;
+}
+
 // Saves input vectors in case we rotate them and need the originals
 void Lattice::save_vectors(double *a0, double *a1, double *a2)
 {
@@ -977,19 +1016,23 @@ void Lattice::save_vectors(double *a0, double *a1, double *a2)
 // RMG orientation for that lattice.
 void Lattice::rotate_vectors(double *a0, double *a1, double *a2)
 {
-    int ibb = lat2ibrav (a0, a1, a2);
+    standard_vectors (lat2ibrav (a0, a1, a2), a0, a1, a2);
+}
 
+// Replaces the vectors by the RMG vectors for lattice type ibb. Returns false and leaves them
+// unchanged if they are not rotated for this type.
+bool Lattice::standard_vectors(int ibb, double *a0, double *a1, double *a2)
+{
     bool dorotate = (ibb == CUBIC_FC) ||
         (ibb == CUBIC_BC) ||
         (ibb == -CUBIC_BC) ||
         (ibb == ORTHORHOMBIC_PRIMITIVE) ||
         (ibb == CUBIC_PRIMITIVE) ||
         (ibb == TETRAGONAL_PRIMITIVE) ||
-        (ibb == TETRAGONAL_BC) ||
         (ibb == HEXAGONAL) ||
         (ibb == HEXAGONAL2);
 
-    if(!dorotate) return;
+    if(!dorotate) return false;
 
     // Get magnitude of vectors
     double m[3] = {0.0, 0.0, 0.0};
@@ -1029,7 +1072,7 @@ void Lattice::rotate_vectors(double *a0, double *a1, double *a2)
                 a1[ir] = term;
                 a2[ir] = term;
             }                       /* for ir */
-            if(Lattice::ibrav > 0)
+            if(ibb > 0)
             {
                 a0[2] = -term;
                 a1[0] = -term;
@@ -1056,19 +1099,9 @@ void Lattice::rotate_vectors(double *a0, double *a1, double *a2)
             a1[1] =  m[0] * SQRT3 / 2.0;
             a2[2] = m[0] * cbya;
             break;
-        case TETRAGONAL_BC:
-            a0[0] = m[0] /2.0;
-            a0[1] = m[0] /2.0;
-            a0[2] = -m[2] /2.0;
-            a1[0] = m[0] /2.0;
-            a1[1] = -m[0] /2.0;
-            a1[2] = m[2] /2.0;
-            a2[0] = -m[0] /2.0;
-            a2[1] = m[0] /2.0;
-            a2[2] = m[2] /2.0;
-            break;
 
     }
+    return true;
 
 }
 
