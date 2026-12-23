@@ -49,35 +49,12 @@
 
 #define MAX_BROYDEN_ITER 12
 
-// Collinear spin: the magnetization residual enters the Broyden metric (see below). Each spin group holds
-// only its own density, so the residual of the other spin is fetched from the partner rank, as in
-// get_rho_oppo. RMG_BROYDEN_MAG=0 restores the charge-only metric.
-static bool BroydenMagMetric(void)
-{
-    static const bool on = [](){ const char *e = std::getenv("RMG_BROYDEN_MAG"); return !(e && std::atoi(e) == 0); }();
-    return on && ct.nspin == 2 && !ct.AFM;
-}
-
-static void BroydenSpinPartner(double *mine, double *theirs, int n)
-{
-    MPI_Status status;
-    int tag = pct.kpsub_rank * pct.grid_npes + pct.gridpe;
-    int send_tag = pct.spinpe * pct.pe_kpoint * pct.grid_npes + tag;
-    int recv_tag = (pct.spinpe+1)%2 * pct.pe_kpoint * pct.grid_npes + tag;
-    MPI_Sendrecv(mine, n, MPI_DOUBLE, (pct.spinpe+1)%2, send_tag,
-                 theirs, n, MPI_DOUBLE, (pct.spinpe+1)%2, recv_tag, pct.spin_comm, &status);
-}
-
 void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in, double *vh_out, int max_iter, bool reset)
 {
 
    static boost::circular_buffer<std::vector<double>> dr_out(MAX_BROYDEN_ITER);
    static boost::circular_buffer<std::vector<double>> dr_in(MAX_BROYDEN_ITER);
    static boost::circular_buffer<std::vector<double>> dvh(MAX_BROYDEN_ITER);
-   // Magnetization part of the residual differences: own spin minus the other spin. The sign is opposite
-   // on the two spin groups, which cancels in every product below, so both compute the same values.
-   static boost::circular_buffer<std::vector<double>> dm_out(MAX_BROYDEN_ITER);
-   const bool magmetric = BroydenMagMetric();
    static double rcond;
    double betamix[MAX_BROYDEN_ITER][MAX_BROYDEN_ITER];
    double workmix[MAX_BROYDEN_ITER][MAX_BROYDEN_ITER];
@@ -91,7 +68,6 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
        dr_out.clear();
        dr_in.clear();
        dvh.clear();
-       dm_out.clear();
        return;
    }
 
@@ -107,23 +83,11 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
        rhout[i] = new_rho[i] - rhoin[i];
    }
 
-   // Current magnetization residual, own spin minus the other spin.
-   std::vector<double> mout;
-   if(magmetric)
-   {
-       mout.resize(pbasis);
-       std::vector<double> other(pbasis);
-       BroydenSpinPartner(rhout.data(), other.data(), pbasis);
-       for(int i = 0;i < pbasis;i++) mout[i] = rhout[i] - other[i];
-   }
-   if(!magmetric) dm_out.clear();
-
    // Check if it's time to remove old entries
    if(dr_out.size() == (size_t)max_iter) {
        dr_out.pop_front();
        dr_in.pop_front();
        dvh.pop_front();
-       if(magmetric && dm_out.size()) dm_out.pop_front();
    }
 
 
@@ -134,11 +98,6 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
        for(int i = 0;i < pbasis_noncoll;i++) { a[i] -= rhout[i]; b[i] -= rhoin[i]; }
 #pragma omp parallel for schedule(static)
        for(int i = 0;i < pbasis;i++) c[i] -= (vh_out[i] - vh_in[i]);
-       if(magmetric && dm_out.size() == dr_out.size())
-       {
-           double *d = dm_out[dm_out.size() - 1].data();
-           for(int i = 0;i < pbasis;i++) d[i] -= mout[i];
-       }
    }
 
    int iter_used = dr_out.size();
@@ -156,18 +115,6 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
 #pragma omp parallel for schedule(static)
    for(int i = 0;i < pbasis;i++) dvh1[i] = vh_out[i] - vh_in[i];
    dvh.push_back(dvh1);
-
-   if(magmetric)
-   {
-       // A history without matching magnetization entries (first steps after switching it on) restarts.
-       if(dm_out.size() + 1 != dr_out.size())
-       {
-           while(dr_out.size() > 1) { dr_out.pop_front(); dr_in.pop_front(); dvh.pop_front(); }
-           dm_out.clear();
-           iter_used = 0;
-       }
-       dm_out.push_back(mout);
-   }
 
 BroydenRestart:
    if(iter_used > 0) {
@@ -195,30 +142,6 @@ BroydenRestart:
 
        MPI_Allreduce(MPI_IN_PLACE, betamix, MAX_BROYDEN_ITER*MAX_BROYDEN_ITER, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
        MPI_Allreduce(MPI_IN_PLACE, betamix, MAX_BROYDEN_ITER*MAX_BROYDEN_ITER, MPI_DOUBLE, MPI_SUM, pct.spin_comm);
-
-       // Collinear spin: add the magnetization metric, the term scf_accuracy_mag uses. scf_accuracy is
-       // 0.5*int drho dV_H + (1/2pi)*int |dm|^2; the metric above is int drho dV_H, so the matching
-       // magnetization term is (1/pi)*int dm_i dm_j (the grid sums here omit the volume element on both).
-       // Both spin groups hold the same products, so this part is summed over the grid only. Without it
-       // the history solve ignored the magnetization residual, which in NiO64 is 5-10x the charge
-       // residual (QE's rho_ddot has the same term).
-       if(magmetric)
-       {
-           double magmix[MAX_BROYDEN_ITER][MAX_BROYDEN_ITER] = {};
-           const int npair = iter_used * iter_used;
-#pragma omp parallel for schedule(dynamic)
-           for(int ij = 0;ij < npair;ij++)
-           {
-               const int i = ij / iter_used, j = ij % iter_used;
-               const double *x = dm_out[i].data(), *y = dm_out[j].data();
-               double t = 0.0;
-               for(int k = 0;k < pbasis;k++) t += x[k] * y[k];
-               magmix[j][i] = t / PI;
-           }
-           MPI_Allreduce(MPI_IN_PLACE, magmix, MAX_BROYDEN_ITER*MAX_BROYDEN_ITER, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
-           for(int i = 0;i < iter_used;i++)
-               for(int j = 0;j < iter_used;j++) betamix[j][i] += magmix[j][i];
-       }
 
        for(int i = 0;i < iter_used;i++) {
            for(int j = 0;j < iter_used;j++) {
@@ -259,7 +182,6 @@ BroydenRestart:
            dr_out.pop_front();
            dr_in.pop_front();
            dvh.pop_front();
-           if(magmetric) dm_out.pop_front();
            iter_used--;
            if(iter_used == 0)
            {
@@ -297,19 +219,6 @@ BroydenRestart:
        for(int i = 0;i < iter_used;i++) {
            MPI_Allreduce(MPI_IN_PLACE, &work[i], 1, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
            MPI_Allreduce(MPI_IN_PLACE, &work[i], 1, MPI_DOUBLE, MPI_SUM, pct.spin_comm);
-       }
-       if(magmetric)
-       {
-           double wm[MAX_BROYDEN_ITER] = {};
-           for(int i = 0;i < iter_used;i++)
-           {
-               const double *d = dm_out[i].data();
-               double t = 0.0;
-               for(int k = 0;k < pbasis;k++) t += d[k] * mout[k];
-               wm[i] = t / PI;
-           }
-           MPI_Allreduce(MPI_IN_PLACE, wm, MAX_BROYDEN_ITER, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
-           for(int i = 0;i < iter_used;i++) work[i] += wm[i];
        }
 
        for(int i = 0;i < iter_used;i++) {

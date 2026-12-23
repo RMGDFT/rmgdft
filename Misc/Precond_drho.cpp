@@ -9,44 +9,7 @@
 #include "RmgParallelFft.h"
 #include "RmgException.h"
 
-static void Precond_drho_one(double *drho);
-
-// Collinear spin: each spin group holds its own density residual. The Kerker/Resta factor damps long
-// wavelength charge sloshing driven by the Hartree term; the magnetization has no Hartree term, and damping
-// it only slows down long wavelength magnetization (ferromagnets, slowly varying moments). So split the
-// residual into charge and magnetization with the partner spin rank, precondition the charge only and
-// recombine. Noncollinear: only the charge component is preconditioned. RMG_PRECOND_MAG=1 restores the old
-// behavior (every component preconditioned).
 void Precond_drho(double *drho)
-{
-    static const bool precond_mag = [](){ const char *e = std::getenv("RMG_PRECOND_MAG");
-                                          return e && std::atoi(e) != 0; }();
-    size_t pbasis = fine_pwaves->pbasis;
-    if(!precond_mag && ct.nspin == 2 && !ct.AFM)
-    {
-        std::vector<double> other(pbasis), c(pbasis);
-        MPI_Status status;
-        int tag = pct.kpsub_rank * pct.grid_npes + pct.gridpe;
-        int send_tag = pct.spinpe * pct.pe_kpoint * pct.grid_npes + tag;
-        int recv_tag = (pct.spinpe+1)%2 * pct.pe_kpoint * pct.grid_npes + tag;
-        MPI_Sendrecv(drho, (int)pbasis, MPI_DOUBLE, (pct.spinpe+1)%2, send_tag,
-                     other.data(), (int)pbasis, MPI_DOUBLE, (pct.spinpe+1)%2, recv_tag, pct.spin_comm, &status);
-        for(size_t i = 0;i < pbasis;i++) c[i] = drho[i] + other[i];
-        Precond_drho_one(c.data());
-        // own = (charge + magnetization)/2 with magnetization = own - other, on either spin group.
-        for(size_t i = 0;i < pbasis;i++) drho[i] = 0.5 * (c[i] + (drho[i] - other[i]));
-        return;
-    }
-    if(!precond_mag && ct.nspin == 4)
-    {
-        Precond_drho_one(drho);
-        return;
-    }
-    for(int is = 0; is < ct.noncoll_factor * ct.noncoll_factor; is++) Precond_drho_one(&drho[is*pbasis]);
-}
-
-// Precondition one density component of fine_pwaves->pbasis points.
-static void Precond_drho_one(double *drho)
 {
 
     // Kerker preconditioning parameter q0 in unit of au^-1;
@@ -68,7 +31,7 @@ static void Precond_drho_one(double *drho)
     c_fm.resize(pbasis);
 
     //printf("GGGGGG  %14.8e  %14.8e  %14.8e  %14.8e\n",ktf, beta, kappa, gamma); 
-    const int is = 0;
+    for(int is = 0; is < ct.noncoll_factor * ct.noncoll_factor; is++)
     {
         for(size_t ig=0; ig < pbasis; ig++) c_fm[ig] = std::complex<double>(drho[is*pbasis + ig], 0.0);
         fine_pwaves->FftForward(c_fm.data(), c_fm.data());
