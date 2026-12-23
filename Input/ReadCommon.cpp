@@ -1480,6 +1480,19 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Single precision ffts are generally accurate enough. ",
             "vexx_fft_threshold must lie in the range (1.0e-14,1.0e-1). Resetting to default value of 1.0e-14. ", XC_OPTIONS|EXPERT_OPTION);
 
+    If.RegisterInputKey("vexx_fft_precision_switch", &lc.vexx_fft_precision_switch, 0.0, 1.0e4, 10.0,
+            CHECK_AND_FIX, OPTIONAL,
+            "Adaptive precision of the exact exchange FFTs. Vexx uses single precision FFTs (unless "
+            "vexx_fft_threshold says otherwise) until vexx_rms falls below this factor times "
+            "exx_convergence_criterion, or until the outer loop would stop, and double precision for the rest of "
+            "the outer loop. Single precision biases the total energy (NiO64 HSE: 1.3e-5 Ha, NiO512: 2.8e-5 Ha) "
+            "but is much cheaper on hardware with weak double precision; the switch keeps that speed for most of "
+            "the run and removes the bias from the final energy. After the switch the stop tests only compare "
+            "quantities computed in double precision, which costs one or two extra outer steps. 0 turns the switch "
+            "off (single precision throughout, the previous behavior). ",
+            "vexx_fft_precision_switch must lie in the range (0, 1.0e4). Resetting to the default value of 10. ",
+            XC_OPTIONS|EXPERT_OPTION);
+
     If.RegisterInputKey("preconditioner_threshold", &lc.preconditioner_thr, 1.0e-14, 1.0e-1, 1.0e-10,
             CHECK_AND_FIX, OPTIONAL,
             "The RMS value of the change in the total potential where we switch "

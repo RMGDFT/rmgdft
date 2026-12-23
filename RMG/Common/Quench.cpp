@@ -87,6 +87,10 @@ template <typename OrbitalType> static void SetExxOccupations(Kpoint<OrbitalType
 // step, or on two consecutive steps, a goes back to 1 for the rest of the run; a single small increase is
 // tail noise (inner loops alternating between 3 and 6 steps). vexx_RMS is reduced over all ranks, so
 // every rank uses the same a.
+// Outer step at whose end Vexx first used double precision FFTs (-1: not yet). The jump of vexx_rms at
+// that step is the single precision error, not an oscillation, so the over-relaxation ignores it.
+static int exx_double_start = -1;
+
 static double ExxMixingFactor(const std::vector<double> &rms, int k)
 {
     if(ct.exx_vexx_mixing > 0.0) return ct.exx_vexx_mixing;
@@ -100,7 +104,7 @@ static double ExxMixingFactor(const std::vector<double> &rms, int k)
     static double a = a_default;
     static bool gave_up = false;
     if(k == 0) { a = a_default; gave_up = false; return a; }
-    if(!gave_up && k >= 3)
+    if(!gave_up && k >= 3 && !(exx_double_start >= 0 && k <= exx_double_start + 2))
     {
         // Growth of vexx_rms within 10x of exx_convergence_criterion is noise at the floor, not a sign that
         // the over-relaxation oscillates (NiO64: 9.7e-10 -> 1.6e-9 set it off).
@@ -165,6 +169,11 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
     // exx_delta needs f0 from orbitals that already had their own vexx (a restart or a previous EXX step).
     bool f0_valid = false;
     bool dexx_below_prev = false;
+    // Adaptive FFT precision for Vexx: single precision while the exchange is still changing, double once
+    // vexx_rms is below vexx_fft_precision_switch * exx_convergence_criterion or the outer loop would stop.
+    // One way: once in double, the rest of this outer loop stays there.
+    exx_double_start = -1;
+    bool exx_want_double = false;
 
     RmgTimer *RT = new RmgTimer("Init Voronoi");
     Voronoi *Voronoi_charge = new Voronoi();
@@ -334,7 +343,21 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             // f1 is fock energy calculated using vexx from previous orbitals and the current orbitals
             f1 = Exx_scf->Exxenergy(Kptr[0]->vexx);
             ct.exx_vexx_mixing_used = ExxMixingFactor(Exx_scf->vexx_RMS, ct.exx_steps);
-            Exx_scf->Vexx(Kptr[0]->vexx, (fabs(ct.exx_delta) > ct.vexx_fft_threshold));
+            bool vexx_float = (fabs(ct.exx_delta) > ct.vexx_fft_threshold);
+            if(ct.vexx_fft_precision_switch > 0.0 && vexx_float)
+            {
+                if(exx_double_start < 0 && ct.exx_steps > 0 &&
+                   Exx_scf->vexx_RMS[ct.exx_steps-1] < ct.vexx_fft_precision_switch * ct.exx_convergence_criterion)
+                    exx_want_double = true;
+                if(exx_want_double && exx_double_start < 0)
+                {
+                    exx_double_start = ct.exx_steps;
+                    rmg::printlog(" EXX outer loop: switching Vexx to double precision FFTs (vexx_rms %.2e)\n",
+                                  ct.exx_steps > 0 ? Exx_scf->vexx_RMS[ct.exx_steps-1] : 0.0);
+                }
+                if(exx_double_start >= 0) vexx_float = false;
+            }
+            Exx_scf->Vexx(Kptr[0]->vexx, vexx_float);
             // f2 is fock energy calculated using vexx from current orbitals and the current orbitals
             f2 = Exx_scf->Exxenergy(Kptr[0]->vexx);
             // ACE: compress the new exchange vectors into an operator for the inner loop.
@@ -356,9 +379,18 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             // energy between two EXX steps also happens where an oscillating outer loop crosses itself.
             // exx_energy_stop = false turns the energy tests off altogether.
             if(dexx_crit > 0.0 || !ct.exx_energy_stop) deltaE = 1.0;
+            // After the switch to double precision the stop tests compare only quantities from the same
+            // precision: vexx_rms and exx_delta from the step after the switch on, an energy change from the
+            // second step after it (etot of step k comes from the exchange of step k-1), two consecutive
+            // energy changes from the third.
+            const int ds = exx_double_start;
+            const bool same1 = (ds < 0) || (ct.exx_steps >= ds + 1);
+            const bool same2 = (ds < 0) || (ct.exx_steps >= ds + 2);
+            const bool same3 = (ds < 0) || (ct.exx_steps >= ds + 3);
+            if(!same2) deltaE = 1.0;
             // dexx has to stay below the criterion on two consecutive EXX steps: a loop that is still oscillating
             // can pass through a single small dexx.
-            bool dexx_below = (dexx_crit > 0.0) && exx_delta_valid && (std::abs(ct.exx_delta) < dexx_crit);
+            bool dexx_below = (dexx_crit > 0.0) && exx_delta_valid && same1 && (std::abs(ct.exx_delta) < dexx_crit);
             bool exx_energy_converged = dexx_below && dexx_below_prev;
             dexx_below_prev = dexx_below;
             // With the ACE operator f1 is evaluated with an operator that already follows the orbitals to first
@@ -368,7 +400,7 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             if(ct.exx_ace && dexx_crit > 0.0)
             {
                 exx_energy_converged = false;
-                if(ct.exx_steps >= 2)
+                if(ct.exx_steps >= 2 && same3)
                 {
                     double d1 = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
                     double d2 = std::abs(etot[ct.exx_steps-1] - etot[ct.exx_steps-2]);
@@ -380,7 +412,7 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             // changes of the total energy below 10x the criterion, with dexx itself within 10x of it, so that
             // an outer loop that is still far off or oscillating does not stop on a crossing.
             bool energy_stop = false;
-            if(ct.exx_energy_stop && !ct.exx_ace && dexx_crit > 0.0 && exx_delta_valid && ct.exx_steps >= 2)
+            if(ct.exx_energy_stop && !ct.exx_ace && dexx_crit > 0.0 && exx_delta_valid && ct.exx_steps >= 2 && same3)
             {
                 double d1 = std::abs(etot[ct.exx_steps] - etot[ct.exx_steps-1]);
                 double d2 = std::abs(etot[ct.exx_steps-1] - etot[ct.exx_steps-2]);
@@ -396,8 +428,15 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
             bool rms_test = (ct.exx_steps == 0) || (ct.exx_vexx_mixing_used == 1.0);
             // With ACE and an energy criterion only the total energy decides.
             if(ct.exx_ace && dexx_crit > 0.0) rms_test = false;
-            bool rms_below = rms_test && (Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion);
-            if(rms_below || deltaE < 1.0e-7 || exx_energy_converged || energy_stop)
+            bool rms_below = rms_test && same1 && (Exx_scf->vexx_RMS[ct.exx_steps] < ct.exx_convergence_criterion);
+            bool would_stop = rms_below || deltaE < 1.0e-7 || exx_energy_converged || energy_stop;
+            // Adaptive precision: never stop on single precision exchange, switch and continue instead.
+            if(would_stop && ct.vexx_fft_precision_switch > 0.0 && vexx_float && ct.exx_steps + 1 < outer_steps)
+            {
+                exx_want_double = true;
+                would_stop = false;
+            }
+            if(would_stop)
             {
                 const char *why = (exx_energy_converged && ct.exx_ace) ? "total energy changes below exx_energy_convergence_criterion on two steps (ACE)" :
                                   exx_energy_converged ? "exx_delta below exx_energy_convergence_criterion on two steps" :
