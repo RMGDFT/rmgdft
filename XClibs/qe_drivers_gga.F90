@@ -107,7 +107,14 @@ SUBROUTINE gcxc( length, rho_in, grho_in, sx_out, sc_out, v1x_out, &
      in_err = 0
      grho = grho_in(ir)
      !
-     IF ( rho_in(ir) <= rho_threshold_gga .OR. grho <= grho_threshold_gga ) THEN
+     ! RMG: with the gradient guard (rmg_epsg_guard > 0) a vanishing gradient is harmless, so only the
+     ! density threshold applies. The gradient cut dropped the whole GGA term at the few grid points where
+     ! |grad rho|^2 <= 1e-10 (critical points of the density, e.g. bond centres). For screened hybrids
+     ! (HSE) that term includes the short-range LDA exchange subtracted by pbexsr, which does not vanish at
+     ! zero gradient: Diamond64 HSE lost ~4 mHa that way, and the result depended on where the grid points
+     ! fell. Without a guard the old cut is kept.
+     IF ( rho_in(ir) <= rho_threshold_gga .OR. &
+          ( grho <= grho_threshold_gga .AND. rmg_epsg_guard <= 0.0_DP ) ) THEN
         sx_out(ir)  = 0.0_DP ;   sc_out(ir)  = 0.0_DP
         v1x_out(ir) = 0.0_DP ;   v1c_out(ir) = 0.0_DP
         v2x_out(ir) = 0.0_DP ;   v2c_out(ir) = 0.0_DP
@@ -557,7 +564,11 @@ SUBROUTINE gcx_spin( length, rho_in, grho2_in, sx_tot, v1x_out, v2x_out, err_out
         v2x_out(ir,2) = 0.0_DP
         CYCLE
      ELSE
-        IF ( rho_up<=small .OR. SQRT(ABS(grho2_up))<=small ) THEN
+        ! RMG: as in gcxc, with the guard only the density threshold applies. The cut at |grad rho_s| <= 1e-10
+        ! fell on grid points where the gradient vanishes by symmetry and is pure rounding noise, so the whole
+        ! exchange term there (including the HSE short-range LDA part) switched on and off from one SCF step
+        ! to the next.
+        IF ( rho_up<=small .OR. ( SQRT(ABS(grho2_up))<=small .AND. rmg_epsg_guard_spin <= 0.0_DP ) ) THEN
           rho_up = rho_trash
           grho2_up = grho2_trash
           rnull_up = 0.0_DP
@@ -570,7 +581,7 @@ SUBROUTINE gcx_spin( length, rho_in, grho2_in, sx_tot, v1x_out, v2x_out, err_out
           ! runs at zero polarization.
           grho2_up = grho2_up + 0.25_DP*rmg_epsg_guard_spin
         ENDIF
-        IF ( rho_dw<=small .OR. SQRT(ABS(grho2_dw))<=small ) THEN
+        IF ( rho_dw<=small .OR. ( SQRT(ABS(grho2_dw))<=small .AND. rmg_epsg_guard_spin <= 0.0_DP ) ) THEN
           rho_dw = rho_trash
           grho2_dw = grho2_trash
           rnull_dw = 0.0_DP
