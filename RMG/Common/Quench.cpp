@@ -251,6 +251,9 @@ template <typename OrbitalType> bool Quench (Kpoint<OrbitalType> **Kptr, bool co
                 ct.adaptive_thr_energy = thr_early;
         }
 
+        // Each SCF loop (every EXX inner loop, every ionic or MD step) starts again in single precision;
+        // within a loop the switch to double is one-way (MgUseDoublePrecision).
+        ct.mg_double_latched = false;
         for (ct.scf_steps = 0, ct.scf_converged = false;
                 ct.total_scf_steps < ct.max_scf_steps && !ct.scf_converged; ct.scf_steps++, ct.total_scf_steps++)
         {

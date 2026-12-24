@@ -259,6 +259,10 @@ public:
     /* preconditioner single/double precision switch threshold */
     double preconditioner_thr;
 
+    /* Set once the multigrid/density path has switched to double precision in the current SCF loop
+       (MgUseDoublePrecision); cleared by Quench at the start of each SCF loop. */
+    bool mg_double_latched;
+
     /* force convergence criterion */
     double thr_frc;
 
@@ -1171,11 +1175,18 @@ extern std::vector<SPECIES> Species;
 // the eigensolver in each SCF step) or, from the second step of an SCF loop on, the energy change
 // estimate of the previous step (|scf_accuracy| + scf_accuracy_mag), which usually leads ct.rms.
 // The CPU used only ct.rms and the GPU only scf_accuracy, so the two switched at different points.
+// Everything that follows the multigrid precision (the GPU solver bridge, GPU density accumulation
+// in GetNewRhoGpu, the Subdiag reduction) must use this function, so a step never mixes precisions.
+// Within an SCF loop the switch is one-way (ct.mg_double_latched), so the precision does not flip
+// back and forth near the threshold. Quench clears the latch at the start of every SCF loop, so each
+// EXX inner loop and each ionic or MD step starts again in single precision.
 inline bool MgUseDoublePrecision(void)
 {
     if(ct.BerryPhase) return true;
-    if(ct.rms < ct.preconditioner_thr) return true;
-    if(ct.scf_steps > 0 && (std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < ct.preconditioner_thr) return true;
-    return false;
+    if(ct.mg_double_latched) return true;
+    bool dbl = (ct.rms < ct.preconditioner_thr) ||
+               (ct.scf_steps > 0 && (std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < ct.preconditioner_thr);
+    if(dbl) ct.mg_double_latched = true;
+    return dbl;
 }
 #endif

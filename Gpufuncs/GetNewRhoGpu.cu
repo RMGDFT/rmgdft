@@ -15,7 +15,7 @@
 //      (`max_block_states`), marshaling collinear or 2-component noncollinear
 //      spinor orbitals (`h_up_ptr`, `h_dn_ptr`) and occupations into
 //      `GpuSolverBridge::accumulate_kpoint_density_{32,64}` (matching the
-//      solver's dynamic precision threshold `ct.preconditioner_thr`).
+//      solver's precision, MgUseDoublePrecision()).
 //   4. Finalizes and all-to-all scatters the prolonged fine-grid density sub-
 //      boxes (`s_prolong->finalize_and_scatter`), downloads them into `rho`,
 //      releases pool buffers in reverse LIFO order, and reduces across
@@ -147,7 +147,10 @@ void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho)
     gpuStream_t stream = 0;
     const double dv_fine = get_vel_f();
     const bool renormalize = ct.norm_conserving_pp;
-    const bool use_fp64 = (ct.scf_accuracy < ct.preconditioner_thr);
+    // Same precision as the multigrid solver in this step (MgUseDoublePrecision). A separate test here
+    // (signed scf_accuracy, no magnetization term) let the density path run in double while the solver
+    // was still in single precision, alternating the 32 and 64 bit transposers within every SCF step.
+    const bool use_fp64 = MgUseDoublePrecision();
 
     int max_my_states = 1;
     for (int kpt = 0; kpt < ct.num_kpts_pe; ++kpt) {
