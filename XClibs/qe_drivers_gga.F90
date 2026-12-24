@@ -107,17 +107,31 @@ SUBROUTINE gcxc( length, rho_in, grho_in, sx_out, sc_out, v1x_out, &
      in_err = 0
      grho = grho_in(ir)
      !
-     ! RMG: with the gradient guard (rmg_epsg_guard > 0) a vanishing gradient is harmless, so only the
-     ! density threshold applies. The gradient cut dropped the whole GGA term at the few grid points where
-     ! |grad rho|^2 <= 1e-10 (critical points of the density, e.g. bond centres). For screened hybrids
-     ! (HSE) that term includes the short-range LDA exchange subtracted by pbexsr, which does not vanish at
-     ! zero gradient: Diamond64 HSE lost ~4 mHa that way, and the result depended on where the grid points
-     ! fell. Without a guard the old cut is kept.
-     IF ( rho_in(ir) <= rho_threshold_gga .OR. &
-          ( grho <= grho_threshold_gga .AND. rmg_epsg_guard <= 0.0_DP ) ) THEN
+     ! The gradient cut drops the semilocal GGA term at points with |grad rho|^2 <= 1e-10. That is right
+     ! for the gradient corrections, which vanish there, and it also keeps them out of low density regions
+     ! (the tails of molecules in vacuum, where 1e-6 < rho and the real gradient is far below the guard).
+     ! RMG: but for screened hybrids the term includes the short-range exchange subtracted by pbexsr or
+     ! pbexgau, which does not vanish at zero gradient. Dropping it lost ~4 mHa in Diamond64 HSE (critical
+     ! points of the density on grid points) and made unpolarized and spin-polarized results differ, so at
+     ! cut points with rho above the threshold that part is still subtracted, evaluated as in the uncut
+     ! branch (with the guarded gradient).
+     IF ( rho_in(ir) <= rho_threshold_gga .OR. grho <= grho_threshold_gga ) THEN
         sx_out(ir)  = 0.0_DP ;   sc_out(ir)  = 0.0_DP
         v1x_out(ir) = 0.0_DP ;   v1c_out(ir) = 0.0_DP
         v2x_out(ir) = 0.0_DP ;   v2c_out(ir) = 0.0_DP
+        IF ( exx_started .AND. rho_in(ir) > rho_threshold_gga .AND. (igcx == 12 .OR. igcx == 20) ) THEN
+           rho = ABS(rho_in(ir))
+           grho = MAX(grho, 0.0_DP) + rmg_epsg_guard
+           IF ( grho <= 0.0_DP ) grho = 1.0E-20_DP
+           IF ( igcx == 12 ) THEN
+              CALL pbexsr( rho, grho, sxsr, v1xsr, v2xsr, screening_parameter, in_err )
+           ELSE
+              CALL pbexgau( rho, grho, sxsr, v1xsr, v2xsr, gau_parameter )
+           ENDIF
+           sx_out(ir)  = - exx_fraction * sxsr
+           v1x_out(ir) = - exx_fraction * v1xsr
+           v2x_out(ir) = - exx_fraction * v2xsr
+        ENDIF
         CYCLE
      ENDIF
      !
