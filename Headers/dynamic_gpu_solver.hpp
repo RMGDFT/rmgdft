@@ -174,13 +174,20 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
          using TransKey = std::tuple<int, int, int, int, int, int>;
          static std::map<TransKey, std::shared_ptr<CartesianWavefunctionTransposer<Wave32T>>> s_t32_cache;
          static std::map<TransKey, std::shared_ptr<CartesianWavefunctionTransposer<Wave64T>>> s_t64_cache;
+         // One set of MPI staging buffers per key, sized for Wave64T and used by both transposers.
+         static std::map<TransKey, std::shared_ptr<TransposerStageShare>> s_stage_cache;
          TransKey key{max_block_states_, Nx_, Ny_, Nz_, fd_halo_, desired_mpi_batch};
+         auto &stage = s_stage_cache[key];
+         if (!stage) {
+             stage = std::make_shared<TransposerStageShare>();
+             stage->elem_bytes = std::max(sizeof(Wave64T), sizeof(Wave32T));
+         }
 
          auto &t32 = s_t32_cache[key];
          if (!t32) {
              t32 = std::make_shared<CartesianWavefunctionTransposer<Wave32T>>(
                  comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
-                 desired_mpi_batch, true, use_gpu_aware_mpi);
+                 desired_mpi_batch, true, use_gpu_aware_mpi, stage);
          }
          transposer_32_ = t32;
 
@@ -188,7 +195,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
          if (!t64) {
              t64 = std::make_shared<CartesianWavefunctionTransposer<Wave64T>>(
                  comm_, max_block_states_, Nx_, Ny_, Nz_, my_box, halo,
-                 desired_mpi_batch, true, use_gpu_aware_mpi);
+                 desired_mpi_batch, true, use_gpu_aware_mpi, stage);
          }
          transposer_64_ = t64;
 

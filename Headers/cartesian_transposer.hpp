@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <cassert>
 #include <complex>
 #include <cstdint>
@@ -300,6 +301,48 @@ inline void launch_cast_low_to_high(const LowT *d_src, HighT *d_dst,
         reinterpret_cast<double *>(d_dst), n_scalars);
 }
 // ============================================================================
+// TransposerStageShare
+// ============================================================================
+// Staging buffers shared by the transposers of one solver (32 and 64 bit). Only one transposer runs at
+// a time (every operation ends with a device synchronize), so they can use the same memory. The buffers
+// are sized for the widest element (elem_bytes, the 64-bit wavefunction type) when the first transposer
+// is built. A precision switch then never brings new device buffers into GPU-aware MPI: MPICH sees the
+// same addresses in 32 and 64 bit steps. Alternating two sets of buffers through MPI_Alltoallv crashed
+// large Frontier runs with GPU memory access faults inside MPI.
+struct TransposerStageShare {
+    size_t elem_bytes = 0;                       // set by the owner: the widest element type
+    std::array<void *, 2> d_domain = {{nullptr, nullptr}}, d_band = {{nullptr, nullptr}};
+    std::array<void *, 2> h_domain = {{nullptr, nullptr}}, h_band = {{nullptr, nullptr}};
+    std::array<size_t, 2> d_domain_bytes = {{0, 0}}, d_band_bytes = {{0, 0}};
+    std::array<size_t, 2> h_domain_bytes = {{0, 0}}, h_band_bytes = {{0, 0}};
+
+    // Buffer of at least `bytes` in `slot` (device, or pinned host). Grows only if a later transposer needs
+    // more, which cannot happen when elem_bytes covers every user.
+    static void *ensure(std::array<void *, 2> &buf, std::array<size_t, 2> &have, size_t slot, size_t bytes, bool host)
+    {
+        if (have.at(slot) < bytes) {
+            if (buf.at(slot) != nullptr) {
+                (void)gpuDeviceSynchronize();
+                if (host) (void)gpuFreeHost(buf.at(slot)); else (void)gpuFree(buf.at(slot));
+            }
+            if (host) (void)gpuMallocHost(&buf.at(slot), bytes); else (void)gpuMalloc(&buf.at(slot), bytes);
+            have.at(slot) = bytes;
+        }
+        return buf.at(slot);
+    }
+    ~TransposerStageShare()
+    {
+        (void)gpuDeviceSynchronize();
+        for (size_t i = 0; i < 2; ++i) {
+            if (d_domain.at(i)) (void)gpuFree(d_domain.at(i));
+            if (d_band.at(i)) (void)gpuFree(d_band.at(i));
+            if (h_domain.at(i)) (void)gpuFreeHost(h_domain.at(i));
+            if (h_band.at(i)) (void)gpuFreeHost(h_band.at(i));
+        }
+    }
+};
+
+// ============================================================================
 // CartesianWavefunctionTransposer<T>
 // ============================================================================
 // Orchestrates parallel all-to-all transpositions between RMGDFT's 3D domain-
@@ -317,13 +360,15 @@ template <typename T> class CartesianWavefunctionTransposer {
                                     int desired_batch_states = 1024,
                                     bool enable_pair_buffers = true,
 #if GPU_AWARE_MPI
-                                    bool gpu_aware_mpi = true)
+                                    bool gpu_aware_mpi = true,
 #else
-                                    bool gpu_aware_mpi = false)
+                                    bool gpu_aware_mpi = false,
 #endif
+                                    std::shared_ptr<TransposerStageShare> stage_share = nullptr)
         : total_states_(total_states), Nx_(Nx), Ny_(Ny), Nz_(Nz),
           my_box_(my_box), halo_(gpu_global_halo),
-          pair_enabled_(enable_pair_buffers), gpu_aware_mpi_(gpu_aware_mpi) {
+          pair_enabled_(enable_pair_buffers), gpu_aware_mpi_(gpu_aware_mpi),
+          stage_share_(stage_share) {
         MPI_Comm_dup(parent_comm, &comm_);
         MPI_Comm_size(comm_, &n_ranks_);
         MPI_Comm_rank(comm_, &rank_);
@@ -398,15 +443,27 @@ template <typename T> class CartesianWavefunctionTransposer {
         int max_b_local_band = std::max(b_local_, my_rem_local_);
         size_t mult = pair_enabled_ ? 2 : 1;
 
+        // With a shared stage, size for the widest element of its users so every transposer fits.
+        size_t stage_elem = sizeof(T);
+        if (stage_share_) stage_elem = std::max(stage_elem, stage_share_->elem_bytes);
         size_t domain_stage_bytes = std::max<size_t>(
-            1, mult * max_stage_states_domain * my_g_local_ * sizeof(T));
+            1, mult * max_stage_states_domain * my_g_local_ * stage_elem);
         size_t band_stage_bytes =
             std::max<size_t>(1, mult * static_cast<size_t>(max_b_local_band) *
-                                    interior_grid_ * sizeof(T));
+                                    interior_grid_ * stage_elem);
 
         size_t num_slots = (n_uniform_batches_ > 1) ? 2 : 1;
         for (size_t i = 0; i < 2; ++i) {
-            if (i < num_slots) {
+            if (i < num_slots && stage_share_) {
+                auto &sh = *stage_share_;
+                if (gpu_aware_mpi_) {
+                    d_domain_stage_.at(i) = static_cast<T *>(TransposerStageShare::ensure(sh.d_domain, sh.d_domain_bytes, i, domain_stage_bytes, false));
+                } else {
+                    h_domain_stage_.at(i) = static_cast<T *>(TransposerStageShare::ensure(sh.h_domain, sh.h_domain_bytes, i, domain_stage_bytes, true));
+                    h_band_stage_.at(i) = static_cast<T *>(TransposerStageShare::ensure(sh.h_band, sh.h_band_bytes, i, band_stage_bytes, true));
+                }
+                d_band_stage_.at(i) = static_cast<T *>(TransposerStageShare::ensure(sh.d_band, sh.d_band_bytes, i, band_stage_bytes, false));
+            } else if (i < num_slots) {
                 if (gpu_aware_mpi_) {
                     (void)gpuMalloc(&d_domain_stage_.at(i), domain_stage_bytes);
                 } else {
@@ -426,16 +483,18 @@ template <typename T> class CartesianWavefunctionTransposer {
         (void)gpuFree(d_boxes_);
         (void)gpuFree(d_elem_offsets_);
         for (size_t i = 0; i < 2; ++i) {
-            if (d_domain_stage_.at(i) != nullptr)
-                (void)gpuFree(d_domain_stage_.at(i));
-            if (d_band_stage_.at(i) != nullptr)
-                (void)gpuFree(d_band_stage_.at(i));
+            if (!stage_share_) {                 // shared staging is freed by its owner
+                if (d_domain_stage_.at(i) != nullptr)
+                    (void)gpuFree(d_domain_stage_.at(i));
+                if (d_band_stage_.at(i) != nullptr)
+                    (void)gpuFree(d_band_stage_.at(i));
+                if (h_domain_stage_.at(i) != nullptr)
+                    (void)gpuFreeHost(h_domain_stage_.at(i));
+                if (h_band_stage_.at(i) != nullptr)
+                    (void)gpuFreeHost(h_band_stage_.at(i));
+            }
             if (d_high_stage_.at(i) != nullptr)
                 (void)gpuFree(d_high_stage_.at(i));
-            if (h_domain_stage_.at(i) != nullptr)
-                (void)gpuFreeHost(h_domain_stage_.at(i));
-            if (h_band_stage_.at(i) != nullptr)
-                (void)gpuFreeHost(h_band_stage_.at(i));
             (void)gpuStreamDestroy(copy_stream_.at(i));
             (void)gpuStreamDestroy(work_stream_.at(i));
         }
@@ -1745,6 +1804,7 @@ template <typename T> class CartesianWavefunctionTransposer {
     size_t *d_elem_offsets_ = nullptr;                         // Device copy of elem_offsets_
     std::array<T *, 2> d_domain_stage_ = {{nullptr, nullptr}}; // Double-buffered device domain staging
     std::array<T *, 2> d_band_stage_ = {{nullptr, nullptr}};   // Double-buffered device band staging
+    std::shared_ptr<TransposerStageShare> stage_share_;       // Staging shared with the other-precision transposer
     std::array<gpuStream_t, 2> copy_stream_ = {{nullptr, nullptr}}; // H2D / D2H DMA streams
     std::array<gpuStream_t, 2> work_stream_ = {{nullptr, nullptr}}; // Scatter / gather compute streams
     std::vector<int> u_sendcounts_, u_sdispls_, u_recvcounts_, u_rdispls_;     // Uniform single-field tables
