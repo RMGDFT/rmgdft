@@ -722,11 +722,11 @@ endif()
 
 # Look for GPU libraries. Only CUDA supported for now
 if(RMG_CUDA_ENABLED)
-    find_package(CUDAToolkit 11.0 REQUIRED)
+    find_package(CUDAToolkit 12.1 REQUIRED)
     message( WARNING "CUDAToolkit_VERSION_MAJOR = ${CUDAToolkit_VERSION_MAJOR}")
     message( WARNING "CUDAToolkit_VERSION_MINOR = ${CUDAToolkit_VERSION_MINOR}")
-    if(${CUDAToolkit_VERSION_MAJOR} LESS 11)
-        message(FATAL_ERROR "\nCompiling RMG with GPU support requires CUDA version 11.0 or greater. Either set CUDA_ENABLED=0 to build a CPU only version or upgrade your cuda installation.") 
+    if(${CUDAToolkit_VERSION_MAJOR} LESS 12)
+        message(FATAL_ERROR "\nCompiling RMG with GPU support requires CUDA version 12.1 or greater. Either set CUDA_ENABLED=0 to build a CPU only version or upgrade your cuda installation.") 
     endif()
 
     if(NOT CRAY_HOST)
