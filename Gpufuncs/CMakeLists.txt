@@ -133,7 +133,7 @@ set_source_files_properties(
     GpuProductBr.hip.cpp 
     GpuEleMul.hip.cpp 
     ExxGpuGamma.hip.cpp
-    ExxGpuKpoint.hip.cpp
+    ExxGpuKpoint.cu
     GpuFill.hip.cpp 
     GpuNegate.hip.cpp 
     gramsch_update_psi_gpu.hip.cpp 
@@ -156,8 +156,8 @@ set_source_files_properties(
 hip_add_library(Gpufuncs
     GpuProductBr.hip.cpp
     GpuEleMul.hip.cpp
-    ExxGpuGamma.hip.cpp
-    ExxGpuKpoint.hip.cpp
+    ExxGpuGamma.cu
+    ExxGpuKpoint.cu
     GpuFill.hip.cpp
     GpuNegate.hip.cpp 
     gramsch_update_psi_gpu.hip.cpp
