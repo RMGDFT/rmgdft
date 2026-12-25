@@ -100,7 +100,6 @@ set(LIB_TYPE STATIC)
   ${PROJECT_SOURCE_DIR}/Gpufuncs/app8_del2_gpu.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuNegate.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/gramsch_update_psi_gpu.cu
-  ${PROJECT_SOURCE_DIR}/Gpufuncs/app8_del2_gpu.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/GpuEleMul.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/ExxGpuGamma.cu
   ${PROJECT_SOURCE_DIR}/Gpufuncs/ExxGpuKpoint.cu
@@ -129,51 +128,34 @@ if(CRAY_HOST)
     include_directories("$(MPICH_DIR)/include")
 endif()
 
-set_source_files_properties(
-    GpuProductBr.hip.cpp 
-    GpuEleMul.hip.cpp 
-    ExxGpuGamma.hip.cpp
-    ExxGpuKpoint.cu
-    GpuFill.hip.cpp 
-    GpuNegate.hip.cpp 
-    gramsch_update_psi_gpu.hip.cpp 
-    app8_del2_gpu.hip.cpp 
-    prolong_orthorhombic.hip.cpp 
-    prolong_hex.hip.cpp 
-    gputranspose.hip.cpp 
-    GpuVxc_x_psi_noncoll.hip.cpp 
-    GpuRhomatrixConvert.hip.cpp
-    GpuCommuteMatrix.hip.cpp
-    GpuTiledM_transpose.hip.cpp
-    gpu_conversions.hip.cpp
-    gpu_psi_gather.cu
-    gpu_solver_bridge.cu
-    gpu_conversions.cu
-    GetNewRhoGpu.cu
-    ProlongGpuBatch.cu
-    PROPERTIES HIP_SOURCE_PROPERTY_FORMAT 1)
-
-hip_add_library(Gpufuncs
-    GpuProductBr.hip.cpp
-    GpuEleMul.hip.cpp
+# All sources are .cu files shared with the CUDA build (one source for both backends),
+# except gputranspose.hip.cpp, which has no CUDA counterpart.
+set(GPUFUNCS_HIP_SOURCES
+    GpuProductBr.cu
+    GpuEleMul.cu
     ExxGpuGamma.cu
     ExxGpuKpoint.cu
-    GpuFill.hip.cpp
-    GpuNegate.hip.cpp 
-    gramsch_update_psi_gpu.hip.cpp
-    app8_del2_gpu.hip.cpp
-    prolong_orthorhombic.hip.cpp 
-    prolong_hex.hip.cpp
+    GpuFill.cu
+    GpuNegate.cu
+    gramsch_update_psi_gpu.cu
+    app8_del2_gpu.cu
+    prolong_orthorhombic.cu
+    prolong_hex.cu
     gputranspose.hip.cpp
-    GpuVxc_x_psi_noncoll.hip.cpp 
-    GpuRhomatrixConvert.hip.cpp
-    GpuCommuteMatrix.hip.cpp
-    GpuTiledM_transpose.hip.cpp
+    GpuVxc_x_psi_noncoll.cu
+    GpuRhomatrixConvert.cu
+    GpuCommuteMatrix.cu
+    GpuTiledM_transpose.cu
     gpu_psi_gather.cu
     gpu_solver_bridge.cu
     gpu_conversions.cu
     GetNewRhoGpu.cu
-    ProlongGpuBatch.cu
+    ProlongGpuBatch.cu)
+
+set_source_files_properties(${GPUFUNCS_HIP_SOURCES} PROPERTIES HIP_SOURCE_PROPERTY_FORMAT 1)
+
+hip_add_library(Gpufuncs
+    ${GPUFUNCS_HIP_SOURCES}
     HIPCC_OPTIONS ${MY_HIPCC_OPTIONS})
 include_directories("${RMG_SOURCE_DIR}/Headers/")
 endif(RMG_HIP_ENABLED)

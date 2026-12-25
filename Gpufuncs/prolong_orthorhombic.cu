@@ -1,6 +1,6 @@
 /*
  *
- * Copyright 2024 The RMG Project Developers. See the COPYRIGHT file 
+ * Copyright 2018 The RMG Project Developers. See the COPYRIGHT file 
  * at the top-level directory of this distribution or in the current
  * directory.
  * 
@@ -20,38 +20,19 @@
  *
 */
 
+// Orthorhombic grid prolongation of the wavefunctions with accumulation of |psi|^2 on the fine
+// grid. One source for CUDA and HIP. The kernels run on the device type of T (gpucx::complex
+// for complex data).
 
-#if CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED
 
-#include <cuda.h>
-#include <cuda_runtime.h>
-#include <cuda_runtime_api.h>
-#include <cuda_device_runtime_api.h>
-#include <cublas_v2.h>
 #include <vector>
-
-#include "GpuAlloc.h"
-#include "Gpufuncs.h"
+#include "GpufuncsCommon.h"
 
 typedef struct {
   float a[MAX_PROLONG_RATIO][MAX_PROLONG_ORDER];
 } pcoeff;
 
-__device__ __host__ inline float norm(float x) {
-    return x * x;
-}
-
-__device__ __host__ inline double norm(double x) {
-    return x * x;
-}
-
-__device__ __host__ inline float norm(cuFloatComplex z) {
-    return z.x * z.x + z.y * z.y;
-}
-
-__device__ __host__ inline double norm(cuDoubleComplex z) {
-    return z.x * z.x + z.y * z.y;
-}
 
 // Version with shared memory slice
 template <typename T, int images>
@@ -66,7 +47,7 @@ __global__ void prolong_ortho_kernel(double * full,
                                      pcoeff a)
 
 {
-    extern __shared__ __align__(sizeof(16)) unsigned char sbuf[];
+    extern __shared__ __align__(sizeof(T)) unsigned char sbuf[];
     T *fulla0 = reinterpret_cast<T *>(sbuf);
     T *fulla1 = fulla0 + ((dimy + 2*images) * (zlen + 2*images));
     T *fullb0 = fulla1 + ((dimy + 2*images) * (zlen + 2*images));
@@ -77,7 +58,7 @@ __global__ void prolong_ortho_kernel(double * full,
     const int incy = dimz + 2*images;
     const int incx = (dimy + 2*images) * incy;
     const int sincy = zlen + 2*images;
-    //const int sincx = (dimy + 2*images) * sincy;
+    const int sincx = (dimy + 2*images) * sincy;
 
     const int incy2 = 2*dimz;
     const int incx2 = 2*dimy * incy2;
@@ -138,9 +119,9 @@ __global__ void prolong_ortho_kernel(double * full,
             {
                 T *full_tmp = &fullb0[iy1 * sincy + iz1 + 1];
                 double t1;
-                t1 = scale*norm(a.a[0][ic] * full_tmp[ic]);
+                t1 = scale*gpu_norm(a.a[0][ic] * full_tmp[ic]);
                 full[2*ix * incx2 + iy1 * incy2 + 2 * (zstart+iz1) + 0] += t1;
-                t1 = scale*norm(stencil(full_tmp, 1));
+                t1 = scale*gpu_norm(stencil(full_tmp, 1));
                 full[2*ix * incx2 + iy1 * incy2 + 2 * (zstart+iz1) + 1] += t1;
             }
         }
@@ -151,9 +132,9 @@ __global__ void prolong_ortho_kernel(double * full,
             {
                 T *full_tmp = &fullb1[iy1 * sincy + iz1 + 1];
                 double t1;
-                t1 = scale*norm(a.a[0][ic] * full_tmp[ic]);
+                t1 = scale*gpu_norm(a.a[0][ic] * full_tmp[ic]);
                 full[(2*ix + 1) * incx2 + iy1 * incy2 + 2 * (zstart+iz1) + 0] += t1;
-                t1 = scale*norm(stencil(full_tmp, 1));
+                t1 = scale*gpu_norm(stencil(full_tmp, 1));
                 full[(2*ix + 1) * incx2 + iy1 * incy2 + 2 * (zstart+iz1) + 1] += t1;
             }
         }
@@ -172,6 +153,7 @@ template void prolong_ortho_gpu_internal<std::complex<float>,5>(double * , std::
 
 template void prolong_ortho_gpu_internal<float,6>(double * , float *, int, int, int, double, int, double a[MAX_PROLONG_RATIO][MAX_PROLONG_ORDER]);
 template void prolong_ortho_gpu_internal<std::complex<float>,6>(double * , std::complex<float> *, int, int, int, double, int, double a[MAX_PROLONG_RATIO][MAX_PROLONG_ORDER]);
+
 
 
 template <typename T, int images>
@@ -194,8 +176,12 @@ void prolong_ortho_gpu_internal(double *full,
     }
 
     dim3 Grid, Block;
-    cudaStream_t stream = getGpuStream();
+    gpuStream_t stream = getGpuStream();
     std::vector<int> zstart, zlen, smem_sizes;
+#if HIP_ENABLED
+    // AMD GPUs: 64 KB of LDS per workgroup.
+    smem_limit = 65536 - 4092;
+#endif
 
     auto smem_needed = [&](const int dimy, int dimz) {
         int val = 2*(dimy + 2*images) * (dimz + 2*images) +
@@ -217,7 +203,6 @@ void prolong_ortho_gpu_internal(double *full,
         //printf("DDDD  %d  %d  %d  %d  %d\n",i, dimz, zstart[i], smem_sizes[i], zlen[i]);fflush(NULL);
     }
 
-
     Grid.x = dimx;
     Grid.y = 1;
 
@@ -225,17 +210,12 @@ void prolong_ortho_gpu_internal(double *full,
     {
         Block.x = 1;
         Block.y = (zlen[i] + 2*images);
-        prolong_ortho_kernel<T, images>
-        <<<Grid, Block, smem_sizes[i], stream>>>(
-            full,
-            half,
-            zstart[i],
-            zlen[i],
-            dimx, dimy, dimz, scale, agpu
-        );
+        prolong_ortho_kernel<gpu_dev_t<T>, images><<<Grid, Block, smem_sizes[i], stream>>>(
+                   full, gpu_dev_ptr(half), zstart[i], zlen[i],
+                   dimx, dimy, dimz, scale, agpu);
     }
 
-    cudaStreamSynchronize(stream);
+    gpuStreamSynchronize(stream);
 
 }
 #endif

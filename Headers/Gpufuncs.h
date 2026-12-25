@@ -114,11 +114,21 @@ struct fdparms_o8 {
 int getThreadId(void);
 int getThreadNum(void);
 
-#if CUDA_ENABLED
+#if CUDA_ENABLED || HIP_ENABLED
+#if HIP_ENABLED
+#include <hip/hip_runtime.h>
+#include <hip/hip_complex.h>
+#include <hipblas/hipblas.h>
+typedef hipStream_t gpufuncs_stream_t;
+typedef hipblasHandle_t gpufuncs_blas_handle_t;
+#else
 #include <cublas_v2.h>
 #include <cuComplex.h>
+typedef cudaStream_t gpufuncs_stream_t;
+typedef cublasHandle_t gpufuncs_blas_handle_t;
+#endif
 
-void init_cuda_fd(int max_threads, size_t bufsize);
+void init_gpu_fd(int max_threads, size_t bufsize);
 void GpuFill(double *dptr, int n, double fillval);
 void GpuNegate(double *dx, int incx, double *dy, int incy, int n);
 void GpuProductBr(double *in1, double *in2, double *out, int n, int k);
@@ -130,10 +140,10 @@ void gramsch_update_psi(double *V,
                         int N,
                         int eig_start,
                         int eig_stop,
-                        cublasHandle_t cublasH);
-void GpuEleMul(double *dx, double *dy, int n, cudaStream_t stream);
-void GpuEleMul(double *dx, std::complex<double> *dy, int n, cudaStream_t stream);
-void GpuEleMul(double *dx, std::complex<float> *dy, int n, cudaStream_t stream);
+                        gpufuncs_blas_handle_t blas_handle);
+void GpuEleMul(double *dx, double *dy, int n, gpufuncs_stream_t stream);
+void GpuEleMul(double *dx, std::complex<double> *dy, int n, gpufuncs_stream_t stream);
+void GpuEleMul(double *dx, std::complex<float> *dy, int n, gpufuncs_stream_t stream);
 template <typename T>
 void app8_del2_gpu(T * __restrict__ a,
                    T *b,
@@ -141,7 +151,7 @@ void app8_del2_gpu(T * __restrict__ a,
                    const int dimy,
                    const int dimz,
                    const fdparms_o8<T> &c);
-cudaStream_t getGpuStream(void);
+gpufuncs_stream_t getGpuStream(void);
 template <typename T>
 void init_gpu_prolong(int dimx, int dimy, int dimz);
 
@@ -168,79 +178,6 @@ void prolong_hex_gpu_internal(double *full,
 template <typename TypeV>
 void GpuVxc_x_psi_noncoll(std::complex<TypeV> *psi, std::complex<TypeV> *xpsi, TypeV *vxc, int pbasis, int num_states);
 
-void GpuRhomatrixConvert(double *rho_matrix_dev, double *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
-void GpuRhomatrixConvert(float *rho_matrix_dev, double *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
-void GpuRhomatrixConvert(double *rho_matrix_dev, std::complex<double> *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
-void GpuRhomatrixConvert(float *rho_matrix_dev, std::complex<double> *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
-void GpuRhomatrixConvert(std::complex<double> *rho_matrix_dev, std::complex<double> *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
-void GpuRhomatrixConvert(std::complex<float> *rho_matrix_dev, std::complex<double> *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
-void GpuCommuteMatrix(int M, int num_rows, int my_rank, std::complex<double> alpha, std::complex<double> *dP, std::complex<double> *C);
-
-void GpuTiledM_transpose(int M, int num_rows, int my_rank, double *C, double *C_glob);
-void gpu_copy_and_convert(double* d_in, float* d_out, size_t n);
-void gpu_copy_and_convert(float* d_in, double* d_out, size_t n);
-void gpu_copy_and_convert(std::complex<double> *d_in, std::complex<float> *d_out, size_t n);
-void gpu_copy_and_convert(std::complex<float> *d_in, std::complex<double> *d_out, size_t n);
-void gpu_pack_diagonal(double *matrix, double *diagonal, size_t n);
-void gpu_scatter_diagonal(double *matrix, double *diagonal, size_t n);
-void gpu_pack_diagonal(std::complex<double> *matrix, std::complex<double> *diagonal, size_t n);
-void gpu_scatter_diagonal(std::complex<double> *matrix, std::complex<double> *diagonal, size_t n);
-void gpuPackSqToUpTr(double *matrix, float *packed, size_t N);
-void gpuUnPackTrToSq(double *matrix, float *packed, size_t N);
-void gpuPackSqToUpTr(std::complex<double> *matrix, std::complex<float> *packed, size_t N);
-void gpuUnPackTrToSq(std::complex<double> *matrix, std::complex<float> *packed, size_t N);
-template <typename T>
-void gpu_psi_gather(T *block_matrix, T *distAij, int this_block_size_row, int nstates, int num_blocks, 
-                    int nb, int mb, int mxllda, int ib, int myrow, int mycol, int nprow, int npcol);
-
-#endif
-
-#if HIP_ENABLED
-#include <hip/hip_runtime.h>
-#include <hip/hip_complex.h>
-void init_hip_fd(int max_threads, size_t bufsize);
-void GpuFill(double *dptr, int n, double fillval);
-void GpuProductBr(double *in1, double *in2, double *out, int n, int k);
-void GpuProductBr(std::complex<double> *in1, std::complex<double> *in2, double *out, int n, int k);
-void GpuProductBr(float *in1, float *in2, float *out, int n, int k);
-void GpuProductBr(std::complex<float> *in1, std::complex<float> *in2, float *out, int n, int k);
-void GpuNegate(double *dx, int incx, double *dy, int incy, int n);
-void GpuEleMul(double *dx, double *dy, int n, hipStream_t stream);
-void GpuEleMul(double *dx, std::complex<double> *dy, int n, hipStream_t stream);
-void GpuEleMul(double *dx, std::complex<float> *dy, int n, hipStream_t stream);
-template <typename T>
-void app8_del2_gpu(T * __restrict__ a,
-        T *b,
-        const int dimx,
-        const int dimy,
-        const int dimz,
-        const fdparms_o8<T> &c);
-hipStream_t getGpuStream(void);
-template <typename T>
-void init_gpu_prolong(int dimx, int dimy, int dimz);
-
-template <typename T, int images>
-void prolong_ortho_gpu_internal(double *full,
-        T *half,
-        const int dimx,
-        const int dimy,
-        const int dimz,
-        double scale,
-        int smem_limit,
-        double a[MAX_PROLONG_RATIO][MAX_PROLONG_ORDER]);
-
-template <typename T, int images>
-void prolong_hex_gpu_internal(double *full,
-        T *half,
-        const int dimx,
-        const int dimy,
-        const int dimz,
-        const int type,
-        double scale,
-        int smem_limit,
-        double a[MAX_PROLONG_RATIO][MAX_PROLONG_ORDER]);
-template <typename TypeV>
-void GpuVxc_x_psi_noncoll(std::complex<TypeV> *psi, std::complex<TypeV> *xpsi, TypeV *vxc, int pbasis, int num_states);
 void GpuRhomatrixConvert(double *rho_matrix_dev, double *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
 void GpuRhomatrixConvert(float *rho_matrix_dev, double *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);
 void GpuRhomatrixConvert(double *rho_matrix_dev, std::complex<double> *rho_matrix, double *occ_dev, int numst, int myrank, int nprocs);

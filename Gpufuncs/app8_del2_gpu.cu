@@ -20,19 +20,13 @@
  *
 */
 
+// Eighth order finite difference Laplacian on the GPU. One source for CUDA and HIP.
 
-#if CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED
 
-#include <cuda.h>
-#include <cuda_runtime.h>
-#include <cuda_runtime_api.h>
-#include <cuda_device_runtime_api.h>
-#include <stdio.h>
 #include <vector>
-#include <complex>
-#include <cuComplex.h>
-#include <thrust/complex.h>
-#include "Gpufuncs.h"
+#include "GpufuncsCommon.h"
+#include "rmg_error.h"
 
 //extern "C" void *BeginRmgTimer(const char *what);
 //extern "C" void EndRmgTimer(void *ptr);
@@ -49,11 +43,11 @@ __global__ void app8_del2_kernel(const T * __restrict__ a,
                                                 const int dimx,
                                                 const int dimy,
                                                 const int dimz,
-                                                fdparms_o8<T> c)
+                                                const fdparms_o8<T> c)
 
 {
 
-    extern __shared__ unsigned char sbuf[];
+    extern __shared__ __align__(sizeof(T)) unsigned char sbuf[];
     T *slice = reinterpret_cast<T *>(sbuf);
 
     // iy and iz map to the x and y coordinates of the thread
@@ -134,20 +128,19 @@ __global__ void app8_del2_kernel(const T * __restrict__ a,
     }                   /* end for */
 
 }
-#endif
 
 static std::vector<double *> abufs;
 static std::vector<double *> bbufs;
 
-void init_cuda_fd(int max_threads, size_t bufsize)
+void init_gpu_fd(int max_threads, size_t bufsize)
 {
     abufs.resize(max_threads);
     bbufs.resize(max_threads);
 
     for(int i=0;i < max_threads;i++)
     {
-        cudaMalloc((void **)&abufs[i], bufsize);
-        cudaMalloc((void **)&bbufs[i], bufsize);
+        rmg::error(gpuMalloc((void **)&abufs[i], bufsize));
+        rmg::error(gpuMalloc((void **)&bbufs[i], bufsize));
     }
 }
 
@@ -155,8 +148,6 @@ template void app8_del2_gpu(float * , float *, int, int, int, const fdparms_o8<f
 template void app8_del2_gpu(double * , double *, int, int, int, const fdparms_o8<double> &);
 template void app8_del2_gpu(std::complex<float> * , std::complex<float> *, int, int, int, const fdparms_o8<std::complex<float>> &);
 template void app8_del2_gpu(std::complex<double> * , std::complex<double> *, int, int, int, const fdparms_o8<std::complex<double>> &);
-
-
 
 template <typename T>
 void app8_del2_gpu(T *a, 
@@ -167,7 +158,7 @@ void app8_del2_gpu(T *a,
                    const fdparms_o8<T> &c)
 {
     dim3 Grid, Block;
-    cudaStream_t stream = getGpuStream();
+    gpuStream_t stream = getGpuStream();
     int tid = getThreadId();
     std::vector<int> yf, zf;
     GetPrimeFactors(yf, dimy, 19);
@@ -180,27 +171,22 @@ void app8_del2_gpu(T *a,
     int ychunk = zf.back();
     if(zf[0] == 2 && zf[1] == 2) ychunk = 4;
     if(zf[0] == 2 && zf[1] == 3) ychunk = 6;
+
     Grid.x = dimy / xchunk;
     Block.x = xchunk + 2*IMAGES;
     Grid.y = dimz / ychunk;
     Block.y = ychunk+2*IMAGES;
     int smem_siz = Block.x*Block.y*sizeof(T);
 
-fdparms_o8<double> cd;
-fdparms_o8<float> cf;
-if(typeid(T) == typeid(double))
-    memcpy(&cd, &c, sizeof(cd));
-if(typeid(T) == typeid(float))
-    memcpy(&cf, &c, sizeof(cf));
+    // The kernel works on the device type of T (gpucx::complex for complex data).
+    typedef gpu_dev_t<T> DT;
+    const fdparms_o8<DT> &cd = reinterpret_cast<const fdparms_o8<DT> &>(c);
 
-    cudaStreamSynchronize(stream);
-cudaMemcpyAsync(abufs[tid], a, (dimx+2*IMAGES)*(dimy+2*IMAGES)*(dimz+2*IMAGES)*sizeof(T), cudaMemcpyDefault, stream);
-if(typeid(T) == typeid(double))
-    app8_del2_kernel<double><<<Grid, Block, smem_siz, stream>>>((double *)abufs[tid], (double *)bbufs[tid], dimx, dimy, dimz, cd);
-else if(typeid(T) == typeid(float))
-    app8_del2_kernel<float><<<Grid, Block, smem_siz, stream>>>((float *)abufs[tid], (float *)bbufs[tid], dimx, dimy, dimz, cf);
-cudaMemcpyAsync(b, bbufs[tid], dimx*dimy*dimz*sizeof(T), cudaMemcpyDefault, stream);
-    cudaStreamSynchronize(stream);
-    return;
-
+    gpuStreamSynchronize(stream);
+    gpuMemcpyAsync(abufs[tid], a, (dimx+2*IMAGES)*(dimy+2*IMAGES)*(dimz+2*IMAGES)*sizeof(T), gpuMemcpyDefault, stream);
+    app8_del2_kernel<DT><<<Grid, Block, smem_siz, stream>>>((DT *)abufs[tid], (DT *)bbufs[tid], dimx, dimy, dimz, cd);
+    gpuMemcpyAsync(b, bbufs[tid], dimx*dimy*dimz*sizeof(T), gpuMemcpyDefault, stream);
+    gpuStreamSynchronize(stream);
 }
+
+#endif

@@ -40,6 +40,7 @@ void FreeHostOrDevice(void *ptr);
 #define gpublasZgeam hipblasZgeam
 #define gpublasZscal hipblasZscal
 #define gpublasZaxpy hipblasZaxpy
+#define gpublasDger hipblasDger
 
 #define GPUBLAS_SIDE_LEFT HIPBLAS_SIDE_LEFT
 #define GPUBLAS_SIDE_RIGHT HIPBLAS_SIDE_RIGHT
@@ -94,6 +95,7 @@ void gpuGetDeviceCount(int *count, std::source_location loc = std::source_locati
 #define gpublasZgeam cublasZgeam
 #define gpublasZscal cublasZscal
 #define gpublasZaxpy cublasZaxpy
+#define gpublasDger cublasDger
 
 #define GPUBLAS_SIDE_LEFT CUBLAS_SIDE_LEFT
 #define GPUBLAS_SIDE_RIGHT CUBLAS_SIDE_RIGHT

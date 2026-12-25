@@ -171,6 +171,7 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
 
 #elif CUDA_ENABLED
     #define gpuError_t cudaError_t
+    #define gpuStream_t cudaStream_t
     #define gpublasStatus_t cublasStatus_t
     #define gpuMemcpyKind cudaMemcpyKind
     #define gpuMemcpyHostToHost cudaMemcpyHostToHost

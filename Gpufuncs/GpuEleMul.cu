@@ -20,64 +20,41 @@
  *
 */
 
+// Element-wise product dy = dx * dy (dx real), for real and complex dy. One source for CUDA and HIP.
 
+#if HIP_ENABLED || CUDA_ENABLED
 
-#if CUDA_ENABLED
-#include <thrust/host_vector.h>
-#include <thrust/device_vector.h>
-#include <thrust/transform.h>
-#include <thrust/copy.h>
-#include <thrust/fill.h>
-#include <thrust/sequence.h>
-#include <thrust/complex.h>
-#include <thrust/complex.h>
-#include <cuComplex.h>
+#include "GpufuncsCommon.h"
 
-
-__global__ void MulVec(double *dx, double *dy, int n)
+template <typename T>
+__global__ void MulVec(const double *dx, T *dy, size_t n)
 {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    for (int i = idx; i < n; i += gridDim.x * blockDim.x) dy[i] = dy[i] * dx[i];
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    for (size_t i = idx; i < n; i += (size_t)gridDim.x * blockDim.x) dy[i] = gpu_scale(dy[i], dx[i]);
 }
 
-__global__ void MulVec(double *dx, cuDoubleComplex *dy, int n)
+template <typename T>
+static void GpuEleMulImpl(double *dx, T *dy, int n, gpuStream_t stream)
 {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    for (int i = idx; i < n; i += gridDim.x * blockDim.x) dy[i] = make_cuDoubleComplex(cuCreal(dy[i]) * dx[i], cuCimag(dy[i]) * dx[i]);
-}
-
-__global__ void MulVec1(double *dx, cuFloatComplex *dy, int n)
-{
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    for (int i = idx; i < n; i += gridDim.x * blockDim.x) dy[i] = make_cuFloatComplex(cuCrealf(dy[i]) * dx[i], cuCimagf(dy[i]) * dx[i]);
-}
-
-void GpuEleMul(double *dx, double *dy, int n, cudaStream_t stream)
-{
-    cudaStreamSynchronize(stream);
+    gpuStreamSynchronize(stream);
     int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / blockSize;
-    MulVec<<<numBlocks, blockSize, 0, stream>>>(dx, dy, n);
-    cudaStreamSynchronize(stream);
+    MulVec<<<gpu_num_blocks(n, blockSize), blockSize, 0, stream>>>(dx, dy, (size_t)n);
+    gpuStreamSynchronize(stream);
 }
 
-void GpuEleMul(double *dx, std::complex<double> *dy, int n, cudaStream_t stream)
+void GpuEleMul(double *dx, double *dy, int n, gpuStream_t stream)
 {
-    cudaStreamSynchronize(stream);
-    int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / blockSize;
-    MulVec<<<numBlocks, blockSize, 0, stream>>>(dx, (cuDoubleComplex *)dy, n);
-    cudaStreamSynchronize(stream);
+    GpuEleMulImpl(dx, dy, n, stream);
 }
 
-void GpuEleMul(double *dx, std::complex<float> *dy, int n, cudaStream_t stream)
+void GpuEleMul(double *dx, std::complex<double> *dy, int n, gpuStream_t stream)
 {
-    cudaStreamSynchronize(stream);
-    int blockSize = 128;
-    int numBlocks = (n + blockSize - 1) / blockSize;
-    MulVec1<<<numBlocks, blockSize, 0, stream>>>(dx, (cuFloatComplex *)dy, n);
-    cudaStreamSynchronize(stream);
+    GpuEleMulImpl(dx, gpu_dev_ptr(dy), n, stream);
 }
-  
+
+void GpuEleMul(double *dx, std::complex<float> *dy, int n, gpuStream_t stream)
+{
+    GpuEleMulImpl(dx, gpu_dev_ptr(dy), n, stream);
+}
 
 #endif

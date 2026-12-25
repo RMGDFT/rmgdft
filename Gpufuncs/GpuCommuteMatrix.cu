@@ -1,10 +1,10 @@
 /*
  *
- * Copyright 2024 The RMG Project Developers. See the COPYRIGHT file
+ * Copyright 2018 The RMG Project Developers. See the COPYRIGHT file 
  * at the top-level directory of this distribution or in the current
  * directory.
- *
- * This file is part of RMG.
+ * 
+ * This file is part of RMG. 
  * RMG is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
  * the Free Software Foundation, either version 2 of the License, or
@@ -30,48 +30,43 @@
             dP[i * M + j] = alpha * (dP[i * M + j] - std::conj(C[j * M + i + my_rank * num_rows]));
         }
 
+   One source for CUDA and HIP.
 */
 
-#if CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED
 
-#include <cuda.h>
-#include "Gpufuncs.h"
+#include "GpufuncsCommon.h"
 
-
-const int nTPB = 128; // Only 1 block but 128 threads per block
+const int nTPB = 128;
 
 __global__ void commutematrix_simple(int M,
                                      int num_rows,
                                      int row_offset,
-                                     cuDoubleComplex alpha,
-                                     cuDoubleComplex* dP,
-                                     const cuDoubleComplex* C)
+                                     gpucx::complex<double> alpha,
+                                     gpucx::complex<double>* dP,
+                                     const gpucx::complex<double>* C)
 {
-  //for(size_t j = 0;j < M; j += nTPB)
     size_t j = blockIdx.x*nTPB + threadIdx.x;
-    
     if(j < M)
     {
         for(int i = 0; i < num_rows; i++)
         {
             size_t idx = i * M + j;
             size_t idx_g =j * M + (i + row_offset);
-            cuDoubleComplex a = dP[idx];
-            cuDoubleComplex c = C[idx_g];
+            gpucx::complex<double> a = dP[idx];
+            gpucx::complex<double> c = C[idx_g];
             // conjugate + update
-            dP[idx] = cuCmul(alpha, cuCsub(a, cuConj(c)));
+            dP[idx] = alpha * (a - gpucx::conj(c));
         }
     }
-
 }
 
 void GpuCommuteMatrix(int M, int num_rows, int my_rank, std::complex<double> alpha, std::complex<double> *dP, std::complex<double> *C)
 {
-
     int nblocks = M / nTPB + 1;
-    commutematrix_simple<<<nblocks, nTPB>>>(M, num_rows, my_rank * num_rows, 
-             make_cuDoubleComplex(alpha.real(), alpha.imag()),
-            (cuDoubleComplex *)dP, (cuDoubleComplex *)C);
+    commutematrix_simple<<<nblocks, nTPB>>>(M, num_rows, my_rank * num_rows,
+            gpucx::complex<double>(alpha.real(), alpha.imag()),
+            gpu_dev_ptr(dP), gpu_dev_ptr(C));
 }
-#endif
 
+#endif
