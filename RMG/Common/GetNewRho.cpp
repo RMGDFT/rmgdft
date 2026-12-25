@@ -87,8 +87,10 @@ template <typename OrbitalType> void GetNewRho(Kpoint<OrbitalType> **Kpts, doubl
     else
     {
 #if HIP_ENABLED || CUDA_ENABLED
+        // ct.gpu_density_on_host: set at startup when the GPU multigrid path fits in device memory
+        // only without the GPU density buffers (see Init).
         if (ct.prolong_order >= 4 && ct.prolong_order <= 12 &&
-            (ct.prolong_order % 2 == 0) && ratio == 2 && !ct.xc_is_meta)
+            (ct.prolong_order % 2 == 0) && ratio == 2 && !ct.xc_is_meta && !ct.gpu_density_on_host)
         {
             GetNewRhoGpu(Kpts, rho);
         }

@@ -577,6 +577,9 @@ public:
     /* Kohn sham solver type */
     int kohn_sham_solver;
 
+    /* Where the new charge density is built in GPU builds: GPU_DENSITY_AUTO, _GPU or _HOST */
+    int gpu_density;
+
     /* Use RMM-DIIS? */
     bool use_rmm_diis;
 
@@ -1118,6 +1121,15 @@ public:
    size_t q_alloc[3];
    size_t beta_alloc[3];
    size_t psi_alloc[3];
+
+   /* Estimated device memory per GPU of the coalesced GPU multigrid path (coalesce_type full):
+      [item][min,max,total] in bytes for band, diis, mg, ortho, staging, density, all (see
+      GpuMemoryEstimate.h), and the smallest free device memory per GPU at startup. */
+   bool gpu_path_mem_valid;
+   double gpu_path_mem[7][3];
+   double gpu_free_mem_min;
+   double gpu_path_over_max;    /* largest (estimate - free) over all GPUs, bytes */
+   bool gpu_density_on_host;    /* density built on the host (gpu_density host, or auto when the GPU path would not fit) */
    size_t vexx_alloc[3];
    int LocalizedOrbitalLayout=1;
 

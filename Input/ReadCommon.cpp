@@ -344,6 +344,18 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 "the multigrid solver can use either ACE or slot-vector exchange.",
                      "kohn_sham_solver must be multigrid or davidson. Resetting to multigrid. ", KS_SOLVER_OPTIONS);
 
+    If.RegisterInputKey("gpu_density", NULL, &lc.gpu_density, "auto",
+                     CHECK_AND_FIX, OPTIONAL, gpu_density,
+"Where the new charge density is built in CUDA and HIP builds. auto "
+"uses the GPU and builds it on the host only when the estimated "
+"device memory of the GPU multigrid path (coalesce_type full, see the "
+"memory report in the log) would not fit otherwise. gpu always uses "
+"the GPU when the prolongation settings allow it. host always builds "
+"it on the host, which is slower but frees the density scratch and "
+"the fine-grid density on each GPU (two to three fine grids, which "
+"does not fall with more GPUs).",
+                     "gpu_density must be auto, gpu or host. Resetting to auto. ", PERF_OPTIONS);
+
     If.RegisterInputKey("poisson_solver", NULL, &lc.poisson_solver, "pfft",
                      CHECK_AND_FIX, OPTIONAL, poisson_solver,
                      "poisson solver. ", 
@@ -1017,10 +1029,15 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("non_local_block_size", &lc.non_local_block_size, -1, 40000, -1,
             CHECK_AND_FIX, OPTIONAL,
-            "Block size to use when applying the non-local and S operators. "
-            "A value at least as large as the number of wavefunctions produces "
-            "better performance but requires more memory. ",
-            "non_local_block_size must lie in the range (64,40000). Resetting to the default value of 512. ", PERF_OPTIONS);
+            "Number of states per block when applying the non-local and S operators, "
+            "and per call of the multigrid solver (including the GPU solver, whose "
+            "device memory grows with it; see the memory report in the log). By "
+            "default (-1) it is set automatically to about a third of the states, "
+            "and to all states for hybrid functionals and the davidson solver, which "
+            "always use all states. A value set here is rounded up to a multiple of "
+            "the number of threads times the coalesce factor. Larger values can be "
+            "faster but need more memory. Expert option. ",
+            "non_local_block_size must be -1 (automatic) or lie in the range (1,40000). Resetting to automatic. ", PERF_OPTIONS);
 
     If.RegisterInputKey("E_POINTS", &lc.E_POINTS, 1, INT_MAX, 201,
             CHECK_AND_FIX, OPTIONAL,

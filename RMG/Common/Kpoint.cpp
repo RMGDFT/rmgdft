@@ -309,7 +309,17 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
                 break;
         }
     }
-    ct.non_local_block_size = (schunks + 1) * active_threads*pct.coalesce_factor;
+    // non_local_block_size: automatic (about a third of the states) unless set in the input file,
+    // in which case the input value is kept, rounded up to a multiple of
+    // active_threads*coalesce_factor. The input value is captured on the first call, since this
+    // function runs for every k-point and overwrites ct.non_local_block_size. Hybrid functionals
+    // and the davidson solver use all states regardless (Init).
+    static const int input_block_size = ct.non_local_block_size;
+    const int block_mult = active_threads*pct.coalesce_factor;
+    if(input_block_size > 0)
+        ct.non_local_block_size = ((input_block_size + block_mult - 1) / block_mult) * block_mult;
+    else
+        ct.non_local_block_size = (schunks + 1) * block_mult;
 
     // When LCAO init is selected we may use more orbitals during the initialization
     // than during the rest of the run so we need to count the number of atomic orbitals

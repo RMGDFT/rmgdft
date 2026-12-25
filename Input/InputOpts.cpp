@@ -150,6 +150,11 @@
         {"multigrid", MULTIGRID_SOLVER},
         {"davidson", DAVIDSON_SOLVER}};
 
+ std::unordered_map<std::string, int> gpu_density = {
+        {"auto", GPU_DENSITY_AUTO},
+        {"gpu", GPU_DENSITY_GPU},
+        {"host", GPU_DENSITY_HOST}};
+
  std::unordered_map<std::string, int> force_derivate_type = {
         {"wavefunction", WAVEFUNCTION_DERIVATIVE},
         {"projector", PROJECTOR_DERIVATIVE}};

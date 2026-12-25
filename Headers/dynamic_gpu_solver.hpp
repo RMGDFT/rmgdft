@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GpuMemoryEstimate.h"
 #include "cartesian_transposer.hpp"
 #include "chebyshev_rmmdiis.hpp"
 #include "custom_stencils.hpp"
@@ -128,6 +129,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
 
     static constexpr int DOT_BLOCKS = 256; // Thread blocks per band for FP64 inner products
     static constexpr int MAX_DIIS = 3;     // Maximum RMM-DIIS subspace history depth
+    static_assert(MAX_DIIS == rmg_gpu_mem::kSolverDiisDepth, "update GpuMemoryEstimate.h");
 
     // Per-state-block RMM-DIIS history ring buffer holding up to `MAX_DIIS`
     // canonical trial wavefunctions (`raw_hist_psi`) and reduced-precision
@@ -748,10 +750,16 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
         }
     }
 
-    // Lazily allocates and registers device history buffers and pointer arrays
-    // for the state block starting at `block_state_offset`.
+    // Lazily allocates and registers device history buffers and pointer arrays.
+    // One state serves every block: the history is reset at the start of each
+    // solver call (update_stencil_taps, upload_local_potential) and each call
+    // solves a single block, so a block never sees another block's history.
+    // Keeping one state per block offset multiplied the history memory by the
+    // number of blocks for nothing. Sized for the largest block (my_max_states_).
     BlockDiisState &get_or_create_block_diis(int block_state_offset) {
-        auto it = block_diis_.find(block_state_offset);
+        (void)block_state_offset;
+        constexpr int kSharedKey = 0;
+        auto it = block_diis_.find(kSharedKey);
         if (it != block_diis_.end()) {
             return it->second;
         }
@@ -776,7 +784,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                         MAX_DIIS * sizeof(void *), gpuMemcpyHostToDevice);
         (void)gpuMemcpy(st.d_hist_r_ptrs, st.d_hist_r.data(),
                         MAX_DIIS * sizeof(LowT *), gpuMemcpyHostToDevice);
-        auto inserted = block_diis_.emplace(block_state_offset, st);
+        auto inserted = block_diis_.emplace(kSharedKey, st);
         return inserted.first->second;
     }
 

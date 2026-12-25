@@ -28,6 +28,7 @@
 
 #if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED)
 
+#include "GpuMemoryEstimate.h"
 #include "ProlongGpuBatch.h"
 #include "rmg_dev_allocate.h"
 #include <algorithm>
@@ -852,7 +853,8 @@ void ProlongGpuBatch::begin_accumulation(bool noncollinear, GpuStreamT stream) {
 // ProlongGpuBatch::accumulate_kpoint
 // ============================================================================
 // Prolongates `num_states` coarse orbitals (`d_psi_up`, and `d_psi_dn` when
-// `noncollinear_ == true`) in chunks of up to 8 states onto the fine grid,
+// `noncollinear_ == true`) in chunks of states onto the fine grid (see
+// rmg_gpu_mem::prolong_state_chunk),
 // optionally renormalizes each prolonged state on the fine grid, and
 // accumulates their occupation-weighted squared moduli into `d_rho_band_`.
 // ============================================================================
@@ -883,7 +885,10 @@ void ProlongGpuBatch::accumulate_kpoint(
     const size_t fine_vol = static_cast<size_t>(fnx_) * fny_ * fnz_;
     const size_t max_stage_vol = std::max({pad_vol, tx_vol, txy_vol, fine_vol});
 
-    const int state_chunk = std::min(num_states, 8);
+    // States per launch: enough to give each launch about 32M fine-grid points, at most 8
+    // (rmg_gpu_mem::prolong_state_chunk). Large fine grids use one state at a time, which keeps the
+    // scratch at two (three noncollinear) fine grids instead of up to eight times that.
+    const int state_chunk = rmg_gpu_mem::prolong_state_chunk(num_states, fine_vol);
     const size_t buf_b_doubles = (static_cast<size_t>(state_chunk) * max_stage_vol * elem_bytes + sizeof(double) - 1) / sizeof(double);
     const size_t fine_doubles  = buf_b_doubles;
 

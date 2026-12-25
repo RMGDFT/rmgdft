@@ -227,6 +227,11 @@
 #define LOGARITHMIC_INTERPOLATION 1
 
 // Kohn-sham solver types
+/* Where the new charge density is built in GPU builds (gpu_density) */
+#define GPU_DENSITY_AUTO 0
+#define GPU_DENSITY_GPU 1
+#define GPU_DENSITY_HOST 2
+
 #define MULTIGRID_SOLVER 0
 #define DAVIDSON_SOLVER 1
 #define POISSON_PFFT_SOLVER 1

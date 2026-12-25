@@ -56,6 +56,7 @@
 #include "Scalapack.h"
 #include "GatherScatter.h"
 #include "bfgs.h"
+#include "GpuMemoryEstimate.h"
 #include "FDOpt.h"
 #include "rmgthreads.h"
 
@@ -551,6 +552,54 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
     {
         Rmg_BP->init(Kptr);
     }
+
+#if HIP_ENABLED || CUDA_ENABLED
+    // Device memory of the coalesced GPU multigrid path, for the memory report and a startup check
+    // against the free device memory (GpuMemoryEstimate.h).
+    ct.gpu_path_mem_valid = false;
+    ct.gpu_density_on_host = (ct.gpu_density == GPU_DENSITY_HOST);
+    if(ct.coalesce_type == FULL_COALESCE && ct.norm_conserving_pp)
+    {
+        int block_states = (ct.non_local_block_size > 0) ? std::min(ct.non_local_block_size, ct.num_states) : ct.num_states;
+        rmg_gpu_mem::GpuPathMemory m = rmg_gpu_mem::estimate_gpu_path_memory(
+            get_NX_GRID(), get_NY_GRID(), get_NZ_GRID(), block_states, pct.grid_npes,
+            std::max(4, ct.kohn_sham_fd_order / 2), ct.eig_parm.levels + 1,
+            !ct.is_gamma, ct.noncoll, ct.num_states, (size_t)get_P0_BASIS(), ct.num_kpts_pe);
+        // The density buffers count only when GetNewRho would use the GPU path.
+        bool gpu_density_path = !ct.fast_density && ct.prolong_order >= 4 && ct.prolong_order <= 12 &&
+                                (ct.prolong_order % 2 == 0) && get_FG_RATIO() == 2 && !ct.xc_is_meta &&
+                                !ct.gpu_density_on_host;
+        double dens = gpu_density_path ? (double)m.density : 0.0;
+        double v[7] = {(double)m.band, (double)m.diis, (double)m.mg, (double)m.ortho,
+                       (double)m.staging, dens, (double)m.total() - (double)m.density + dens};
+        for(int i = 0; i < 7; i++)
+        {
+            MPI_Allreduce(&v[i], &ct.gpu_path_mem[i][0], 1, MPI_DOUBLE, MPI_MIN, pct.img_comm);
+            MPI_Allreduce(&v[i], &ct.gpu_path_mem[i][1], 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
+            MPI_Allreduce(&v[i], &ct.gpu_path_mem[i][2], 1, MPI_DOUBLE, MPI_SUM, pct.img_comm);
+        }
+        size_t free_mem = 0, total_mem = 0;
+        if(gpuMemGetInfo(&free_mem, &total_mem) != gpuSuccess) free_mem = 0;
+        double fm = (double)free_mem;
+        double over[2] = {v[6] - fm, v[6] - v[5] - fm};    // with and without the GPU density part
+        double over_max[2];
+        MPI_Allreduce(&fm, &ct.gpu_free_mem_min, 1, MPI_DOUBLE, MPI_MIN, pct.img_comm);
+        MPI_Allreduce(over, over_max, 2, MPI_DOUBLE, MPI_MAX, pct.img_comm);
+        ct.gpu_path_over_max = over_max[0];
+        ct.gpu_path_mem_valid = (free_mem > 0);
+
+        // gpu_density auto: if the run fits only without the GPU density scratch and fine-grid density
+        // (which do not fall with more GPUs), build the density on the host instead (GetNewRhoPre):
+        // slower, but it frees that memory. The decision is the same on all ranks. gpu_density host
+        // builds it on the host always (set above), gpu never moves it.
+        if(ct.gpu_density == GPU_DENSITY_AUTO && gpu_density_path && ct.gpu_path_mem_valid &&
+           over_max[0] > 0.0 && over_max[1] <= 0.0)
+        {
+            ct.gpu_density_on_host = true;
+            ct.gpu_path_over_max = over_max[1];
+        }
+    }
+#endif
 
     /* Write header, do it here rather than later, otherwise other information is printed first*/
     if (pct.imgpe == 0)

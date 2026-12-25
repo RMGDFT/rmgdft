@@ -27,6 +27,7 @@ extern std::unordered_map<std::string, int> tetra_method;
 extern std::unordered_map<std::string, int> occupations_type;
 extern std::unordered_map<std::string, int> subdiag_driver;
 extern std::unordered_map<std::string, int> kohn_sham_solver;
+extern std::unordered_map<std::string, int> gpu_density;
 extern std::unordered_map<std::string, int> force_derivate_type;
 extern std::unordered_map<std::string, int> poisson_solver;
 extern std::unordered_map<std::string, int> kpoint_units;
