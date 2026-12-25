@@ -298,19 +298,26 @@ void CheckSetDefault(void)
 #if !(HIP_ENABLED || CUDA_ENABLED)
         ct.coalesce_type = NO_COALESCE;
         if(my_rank==0)
-            printf("Disabling full coalescence as it's only available for HIP builds.\n");
+            printf("Disabling full coalescence as it's only available for CUDA and HIP builds.\n");
 #endif
-        if(!ct.norm_conserving_pp && my_rank==0)
-            printf("Disabling full coalescence as it's only available for norm conserviing pseudopotentials.\n");
+        if(!ct.norm_conserving_pp && ct.coalesce_type == FULL_COALESCE)
+        {
+            ct.coalesce_type = NO_COALESCE;
+            if(my_rank==0)
+                printf("Disabling full coalescence as it's only available for norm conserving pseudopotentials.\n");
+        }
 
     }
     else if(ct.coalesce_type == AUTO_COALESCE)
     {
         ct.coalesce_type = NO_COALESCE;
 #if (HIP_ENABLED || CUDA_ENABLED)
-        ct.coalesce_type = FULL_COALESCE;
-        if(my_rank==0)
-            printf("HIP and gpu aware mpi enabled so full coalescence is turned on.\n");
+        if(ct.norm_conserving_pp)
+        {
+            ct.coalesce_type = FULL_COALESCE;
+            if(my_rank==0)
+                printf("GPU build with norm conserving pseudopotentials so full coalescence is turned on.\n");
+        }
 #endif
     }
 }

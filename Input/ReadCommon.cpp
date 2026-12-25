@@ -333,13 +333,15 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
                      "Driver type used for subspace diagonalization of the eigenvectors. ", 
                      "subdiag_driver must be lapack, scalapack, cusolver or auto. Resetting to auto. ", DIAG_OPTIONS);
 
-    If.RegisterInputKey("kohn_sham_solver", NULL, &lc.kohn_sham_solver, "davidson",
+    If.RegisterInputKey("kohn_sham_solver", NULL, &lc.kohn_sham_solver, "multigrid",
                      CHECK_AND_FIX, OPTIONAL, kohn_sham_solver,
-"RMG supports a pure multigrid Kohn-Sham solver as well as "
-"a multigrid preconditioned davidson solver. The davidson "
-"solver is usually better for smaller problems with the pure "
-"multigrid solver often being a better choice for very large "
-"problems.",
+"RMG supports a pure multigrid Kohn-Sham solver (the default) as "
+"well as a multigrid preconditioned davidson solver. The multigrid "
+"solver works well for both small and large problems. The davidson "
+"solver can be faster for small problems but can be much slower "
+"for large ones. With hybrid functionals the davidson solver uses "
+"the ACE exchange operator (exx_ace defaults to on with davidson); "
+"the multigrid solver can use either ACE or slot-vector exchange.",
                      "kohn_sham_solver must be multigrid or davidson. Resetting to multigrid. ", KS_SOLVER_OPTIONS);
 
     If.RegisterInputKey("poisson_solver", NULL, &lc.poisson_solver, "pfft",
@@ -364,10 +366,11 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("charge_mixing_type", NULL, &lc.charge_mixing_type, "Auto",
                      CHECK_AND_TERMINATE, OPTIONAL, charge_mixing_type,
-"RMG supports Broyden, Pulay and Linear mixing "
+"RMG supports Broyden, Pulay and Linear mixing. "
 "When the davidson Kohn-Sham solver is selected Broyden or "
 "Pulay are preferred. For the multigrid solver Broyden is "
-"usually the best choice.",
+"usually the best choice. With hybrid functionals and slot-vector "
+"exchange (exx_ace off) the inner EXX loops always use linear mixing.",
                      "charge_mixing_type must be either \"Broyden\", \"Linear\" or \"Pulay\". Terminating. ", MIXING_OPTIONS);
     
     If.RegisterInputKey("ldau_mixing_type", NULL, &lc.ldau_mixing_type, "Linear",
@@ -466,7 +469,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Most pseudopotentials specify the exchange correlation type they "
             "were generated with and the default value of AUTO_XC means that "
             "the type specified in the pseudopotial is what RMG will use. That "
-            "can be overridden by specifying a value here.",
+            "can be overridden by specifying a value here. Some options require "
+            "that RMG be linked with an external libxc library and will fail "
+            "at runtime if this has not been done.",
             "exchange_correlation_type not supported. Terminating. ", XC_OPTIONS);
 
     If.RegisterInputKey("dos_broading", &lc.gaus_broad, 0.0, 1.0, 0.1,
@@ -504,7 +509,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("exxdiv_treatment", NULL, &lc.exxdiv_treatment, "gygi-baldereschi",
             CHECK_AND_TERMINATE, OPTIONAL, exxdiv_treatment,
             "Exact exchange method for handling exx divergence at G=0. ",
-            "Method not supported. Terminating. ", CONTROL_OPTIONS);
+            "Method not supported. Terminating. ", XC_OPTIONS);
 
     If.RegisterInputKey("x_gamma_extrapolation", &lc.gamma_extrapolation, true, 
             "if set true, use exx extrapolation to gamma ", XC_OPTIONS);
@@ -826,8 +831,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("max_exx_steps", &lc.max_exx_steps, 1, INT_MAX, 100,
             CHECK_AND_FIX, OPTIONAL, 
-            "Maximum number of self consistent steps to perform with hybrid functionals. ", 
-            "max_exx_steps must be greater than 0. Resetting to the default value of 500 ", CONTROL_OPTIONS);
+            "Maximum number of exact exchange outer steps (exchange operator updates) with hybrid functionals. "
+            "Each outer step runs an inner SCF loop limited by max_scf_steps. ",
+            "max_exx_steps must be greater than 0. Resetting to the default value of 100 ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("tddft_steps", &lc.tddft_steps, 0, INT_MAX, 2000,
             CHECK_AND_FIX, OPTIONAL, 
@@ -1063,10 +1069,17 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("coalesce_type", NULL, &lc.coalesce_type, "auto",
                      CHECK_AND_TERMINATE, OPTIONAL, coalesce_type,
-"RMG supports two types of grid coalescence, full is only "
-"available on systems with GPU aware MPI and is preferred "
-"when such hardware is available, partial can be used on "
-"systems with or without GPUs. ",
+"Grid coalescence for the multigrid solver. full runs the "
+"multigrid solver on the GPU with all grid points of a state "
+"on one GPU (wavefunctions are transposed with MPI_Alltoallv); "
+"it needs a CUDA or HIP build and norm-conserving "
+"pseudopotentials and works best with GPU aware MPI. partial "
+"combines the grids of coalesce_factor MPI ranks and must be set "
+"up manually (see coalesce_factor); it can be used with or "
+"without GPUs. "
+"none turns coalescence off. auto (the default) selects full "
+"for CUDA and HIP builds and none otherwise (CPU and SYCL "
+"builds). ",
                      "coalesce_type must be either \"auto\", \"none\", \"full\" or \"partial\". Terminating. ", CONTROL_OPTIONS|EXPERT_OPTION);
     
     If.RegisterInputKey("charge_density_mixing", &lc.init_mix, 0.0, 1.0, 0.5,
@@ -1199,8 +1212,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             CHECK_AND_FIX, OPTIONAL,
             "GGA guard value for low density regions used by the spin-polarized (and noncollinear) "
             "gradient exchange, on the same scale as epsg_guard. The default keeps strongly polarized "
-            "systems with vacuum stable. Set it equal to epsg_guard to make spin-polarized and unpolarized "
-            "results identical at zero polarization. ",
+            "systems with vacuum stable. Set it equal to epsg_guard to bring spin-polarized and unpolarized "
+            "results at zero polarization close together; differences of order 1e-5 Ha for a 64-atom cell remain "
+            "because the spin-polarized and unpolarized correlation formulas are evaluated differently. ",
             "epsg_guard_spin must lie in the range (0.0,1.0e-5). Ignoring. ", CONTROL_OPTIONS);
 
 
@@ -1235,18 +1249,20 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Use the adaptively compressed exchange operator (ACE) in the inner SCF loop of hybrid functional "
             "calculations. After every exact exchange step the exchange vectors V_x psi_i are compressed into a "
             "Hermitian operator -xi xi^H that acts on any vector. Without it each orbital gets its own fixed "
-            "exchange vector (slot vectors), which only works with the multigrid solver and needs linear charge "
-            "mixing and one mu-cycle per step; the tail of the outer loop then converges more slowly. With ACE the "
-            "davidson solver can be used while exact exchange is active, the multigrid solver keeps all its "
-            "mu-cycles, Pulay or Broyden charge mixing is used in the inner loop and all states are diagonalized "
-            "as one block (as with slot vectors). exx_energy_convergence_criterion then applies to the change of "
+            "exchange vector (slot vectors), which only works with the multigrid solver and uses linear charge "
+            "mixing and one mu-cycle per step. With ACE the davidson solver can be used while exact exchange is "
+            "active, the multigrid solver keeps all its mu-cycles, Pulay or Broyden charge mixing is used in the "
+            "inner loop and all states are diagonalized as one block (as with slot vectors). Neither is better in "
+            "general: ACE often needs fewer outer steps, but slot-vector inner steps with the multigrid solver are "
+            "several times cheaper, and which is faster in wall-clock time depends on the system. Both converge "
+            "to the same total energy within the convergence criteria. exx_energy_convergence_criterion then applies to the change of "
             "the total energy, and the outer loop energies are printed with 9 decimals. Default: on with the "
             "davidson kohn_sham_solver (without it the exact exchange steps would fall back to the multigrid "
             "solver), off with multigrid; setting it in the input overrides both. ",
-            XC_OPTIONS|EXPERIMENTAL_OPTION);
+            XC_OPTIONS);
 
     If.RegisterInputKey("use_block_diag", &lc.use_block_diag, true,
-            "Flag indicating whether or not to use block diagonalization.", KS_SOLVER_OPTIONS|EXPERIMENTAL_OPTION);
+            "Flag indicating whether or not to use block diagonalization.", KS_SOLVER_OPTIONS);
 
     If.RegisterInputKey("use_bessel_projectors", &lc.use_bessel_projectors, false,
             "When a semi-local pseudopotential is being used projectors will be generated using Bloechl's procedure with Bessel functions as the basis set if this is true.", PSEUDO_OPTIONS|EXPERIMENTAL_OPTION);
@@ -1439,13 +1455,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("exx_energy_convergence_criterion", &lc.exx_energy_convergence_criterion, 0.0, 1.0e-2, 0.0,
             CHECK_AND_FIX, OPTIONAL,
-            "Optional EXX outer loop exit criterion in Ha. With the default slot-vector exchange it applies to "
+            "Optional EXX outer loop exit criterion in Ha. With slot-vector exchange (exx_ace off) it applies to "
             "exx_delta = |f1 - (f0+f2)/2|, where f0, f1 and f2 are the Fock energies of the previous and current "
             "orbitals (the quantity Quantum ESPRESSO calls dexx), which has to stay below it on two consecutive "
             "outer steps; setting it also turns on the over-relaxation of exx_vexx_mixing. With exx_ace it applies "
             "to the total energy instead: two consecutive changes between outer steps below it (exx_delta is far "
-            "smaller than the energy error with ACE). The slot-vector scheme cannot converge the total energy "
-            "beyond about 1e-6 Ha, so for tighter criteria use exx_ace. 0 disables it, and the outer loop then stops "
+            "smaller than the energy error with ACE). 0 disables it, and the outer loop then stops "
             "on exx_convergence_criterion or on a single total energy change below 1e-7 Ha. ",
             "exx_energy_convergence_criterion must lie in the range (0,1.0e-2). Resetting to default value of 0. ", XC_OPTIONS);
 
@@ -1456,9 +1471,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "within 10 times that criterion. Near convergence exx_delta can decrease slowly while the energy no "
             "longer changes. Set it to false for the tightest consistency between the orbitals and their exchange, "
             "e.g. for QMCPACK: the outer loop then runs until exx_delta (twice in a row) or vexx_rms is below its "
-            "criterion, and the single-step energy test used without exx_energy_convergence_criterion is off too. "
-            "Note that this does not converge the total energy beyond the slot-vector floor of about 1e-6 Ha; "
-            "use exx_ace for that.",
+            "criterion, and the single-step energy test used without exx_energy_convergence_criterion is off too.",
             XC_OPTIONS);
 
     If.RegisterInputKey("exx_vexx_mixing", &lc.exx_vexx_mixing, 0.0, 2.0, 0.0,
@@ -1477,8 +1490,10 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("vexx_fft_threshold", &lc.vexx_fft_threshold, 1.0e-14, 1.0e-1, 1.0e-14,
             CHECK_AND_FIX, OPTIONAL,
-            "The value for the EXX delta where we switch from single to double precision ffts. "
-            "Single precision ffts are generally accurate enough. ",
+            "Exact exchange FFTs use single precision while |exx_delta| is above this value and double "
+            "precision below it. The default (1e-14) keeps single precision until vexx_fft_precision_switch "
+            "moves the outer loop to double precision; that switch is the usual control. Single precision "
+            "biases the total energy at the 1e-5 Ha level (see vexx_fft_precision_switch). ",
             "vexx_fft_threshold must lie in the range (1.0e-14,1.0e-1). Resetting to default value of 1.0e-14. ", XC_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("vexx_fft_precision_switch", &lc.vexx_fft_precision_switch, 0.0, 1.0e4, 10.0,
@@ -1496,8 +1511,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("preconditioner_threshold", &lc.preconditioner_thr, 1.0e-14, 1.0e-1, 1.0e-10,
             CHECK_AND_FIX, OPTIONAL,
-            "The RMS value of the change in the total potential where we switch "
-            "the preconditioner from single to double precision.",
+            "Threshold for switching the multigrid solver and preconditioner from single to double precision: "
+            "the switch happens when the RMS change of the total potential (RMS[dV]) or the estimated SCF "
+            "accuracy (including its magnetization part) falls below it. The GPU density accumulation and the "
+            "subspace reduction follow the same switch, so a step never mixes precisions. Within an SCF loop the "
+            "switch is one-way; every new SCF loop (each EXX inner loop, each ionic or MD step) starts again in "
+            "single precision. Larger values switch earlier (more double precision work, more robust near "
+            "convergence); very small values keep the whole run in single precision.",
             "preconditioner_threshold must lie in the range (1.0e-9,1.0e-1). Resetting to default value of 1.0e-1. ", PERF_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("gw_residual_convergence_criterion", &lc.gw_threshold, 1.0e-14, 4.0e-4, 1.0e-6,
