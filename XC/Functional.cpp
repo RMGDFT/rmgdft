@@ -829,14 +829,12 @@ void Functional::gradcorr(double *rho, double *rho_core, double &etxc, double &v
 {
     if(!this->dft_is_gradient_rmg()) return;
 
-    const double epsr=1.0e-6;
-    const double epsg = 1.0e-10;
     int ione = 1;
     double etxcgc = 0.0;
     double vtxcgc = 0.0;
     bool gargs = false;
 
-    fgobj<double> rhoout, sx, sc, v1x, v2x, v1c, v2c, d2rho;
+    fgobj<double> rhoout, sx, sc, v1x, v2x, v1c, v2c, dh;
     double *grho = new double[3*this->pbasis]();
     double *gx = grho;
     double *gy = gx + this->pbasis;
@@ -852,12 +850,6 @@ void Functional::gradcorr(double *rho, double *rho_core, double &etxc, double &v
     ApplyGradient (rhoout.data(), gx, gy, gz, fd_order, "Fine");
     //FftGradientFine(rhoout.data(), gx, gy, gz);
     delete RT2;
-
-    // and the Laplacian
-    RmgTimer *RT3 = new RmgTimer("5-Functional: grad: apply laplacian");
-    //FftLaplacianFine(rhoout.data(), d2rho.data());
-    ApplyLaplacian (rhoout.data(), d2rho.data(), fd_order, "Fine");
-    delete RT3;
 
     // Have to convert 2D array to Fortran order for QE routine.
     RmgTimer *RT4 = new RmgTimer("5-Functional: grad: gcx");
@@ -880,32 +872,49 @@ void Functional::gradcorr(double *rho, double *rho_core, double &etxc, double &v
     // 
     // ... second term of the gradient correction :
     // ... \sum_alpha (D / D r_alpha) ( D(rho*Exc)/D(grad_alpha rho) )
-    // 
+    //
+    // It is evaluated as the divergence of h = vxc2 * grad(rho), as in gradcorr_spin and in the
+    // meta-GGA path, and not in the expanded form grad(vxc2).grad(rho) + vxc2*lap(rho). The expanded
+    // form needs grad(vxc2), and vxc2 is not smooth: gcxc sets it to 0 at points cut by the density and
+    // gradient thresholds (|grad rho|^2 <= 1e-10 at critical points of the density, e.g. bond centres)
+    // and, for screened hybrids, to the short-range term there. The finite-difference grad(vxc2) then
+    // spreads a spike from every cut point to its neighbours, so the expanded form was skipped at points
+    // with rho <= 1e-6 or |grad rho|^2 <= 1e-10, which is not consistent with the energy. For HSE the cut
+    // set changes from one SCF step to the next (rounding noise in the gradient at symmetric points) and
+    // the potential jumped with it: unpolarized HSE did not converge in the EXX loop for Diamond8.
+    // h is continuous through the cut points (grad rho is ~0 there), so the divergence form needs no
+    // test and gives unpolarized results equal to spin-polarized ones at zero moment.
     RmgTimer *RT5 = new RmgTimer("5-Functional: grad: apply gradient");
-    double *h = grhof;
-    ApplyGradient (vxc2, h, &h[this->pbasis], &h[2*this->pbasis], fd_order, "Fine");
+    double *hx = grhof;
+    double *hy = hx + this->pbasis;
+    double *hz = hy + this->pbasis;
+    for(int ix=0;ix < this->pbasis;ix++) {
+        hx[ix] = vxc2[ix] * gx[ix];
+        hy[ix] = vxc2[ix] * gy[ix];
+        hz[ix] = vxc2[ix] * gz[ix];
+    }
+
+    double vtxcgc_1 = 0.0;
+    ApplyGradient<double> (hx, dh.data(), NULL, NULL, fd_order, "Fine");
+    for(int ix=0;ix < this->pbasis;ix++) {
+        v[ix] -= dh[ix];
+        vtxcgc_1 -= rho[ix] * dh[ix];
+    }
+    ApplyGradient<double> (hy, NULL, dh.data(), NULL, fd_order, "Fine");
+    for(int ix=0;ix < this->pbasis;ix++) {
+        v[ix] -= dh[ix];
+        vtxcgc_1 -= rho[ix] * dh[ix];
+    }
+    ApplyGradient<double> (hz, NULL, NULL, dh.data(), fd_order, "Fine");
+    for(int ix=0;ix < this->pbasis;ix++) {
+        v[ix] -= dh[ix];
+        vtxcgc_1 -= rho[ix] * dh[ix];
+    }
     delete RT5;
 
-    RmgTimer *RT6 = new RmgTimer("5-Functional: grad: others");
-    double vtxcgc_1 = 0.0;
-//#pragma omp parallel for reduction(+:vtxcgc_1)
-    for(int ix=0;ix < this->pbasis;ix++) {
-        double arho = fabs(rhoout[ix]);
-        double grho2 = gx[ix]*gx[ix] + gy[ix]*gy[ix] + gz[ix]*gz[ix];
-        if(arho > epsr && grho2 > epsg)
-        {
-            double gdot =  ( h[ix] * gx[ix] +
-                    h[ix+this->pbasis] * gy[ix] + 
-                    h[ix+2*this->pbasis] * gz[ix] ) ;
-            v[ix] -= gdot;
-            v[ix] -= vxc2[ix] * d2rho[ix];
-            vtxcgc_1 -= rho[ix]*(gdot + vxc2[ix] * d2rho[ix]);
-        }
-    }
     vtxc = vtxc + vtxcgc + vtxcgc_1;
     etxc = etxc + etxcgc;
 
-    delete RT6;
     delete [] grhof;
     delete [] grho;
 
