@@ -222,12 +222,18 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
             rmg::error("num_of_states_spin_up not equal to num_states_spin_down, you are wasting memory address for extra STATE structures !");
         }
 
+        // The state count given in the occupation string is used as it is. The estimate from the atomic
+        // configurations (OrbitalProfile) is only reported when it suggests more unoccupied states.
         double divisor = 2.0 / ct.noncoll_factor;
         int total_occ_states = std::round(ct.nel / divisor);
-        if(num_states_spf[0] < (total_occ_states + P.rec_unoccupied))
+        int given_unocc = num_states_spf[0] - total_occ_states;
+        static bool unocc_note_done = false;     // init_states runs for every k-point
+        if(given_unocc < P.rec_unoccupied && pct.imgpe == 0 && !unocc_note_done)
         {
-            num_states_spf[0] = total_occ_states + P.rec_unoccupied;
-            num_states_spf[1] = total_occ_states + P.rec_unoccupied;
+            unocc_note_done = true;
+            rmg::printlog("NOTE: the occupation string gives %d states with about %d unoccupied. The estimate from the "
+                          "atomic configurations is %d unoccupied states; with fewer the multigrid solver can converge "
+                          "more slowly. Using the given count.\n", num_states_spf[0], given_unocc, P.rec_unoccupied);
         }
         ct.background_charge = ct.nel - ct.ionic_charge;
 
