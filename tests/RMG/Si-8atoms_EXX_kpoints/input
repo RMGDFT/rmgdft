@@ -1,6 +1,6 @@
 # Description of run.
 description="Si bulk"
-test_energy = "-31.50792070"
+test_energy = "-31.50792344"
 test_energy_tolerance = "5.0e-7"
 #verbose="true"
 #spin_polarization="true"

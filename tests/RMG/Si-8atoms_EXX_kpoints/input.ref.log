@@ -1,4 +1,4 @@
-RMG initialization ... 1 image(s) total, 1 per node. 16 MPI processes/image. Thread level 2.
+RMG initialization ... 1 image(s) total, 1 per node. 8 MPI processes/image. Thread level 2.
 
  EXTERNAL ELECTRIC FIELD INITIALIZATION 
  ====================================== 
@@ -13,9 +13,9 @@ RMG initialization ... 1 image(s) total, 1 per node. 16 MPI processes/image. Thr
      -- A Real Space Multigrid Electronic structure code --
      --      More information at www.rmgdft.org          --
 
-Code Revision:     7.1.0-develop-37a116091
-Build Date:        Dec 25 2026  15:16:40
-Start time:        Fri Dec 25 15:20:54 2026
+Code Revision:     7.1.0-gga-flux-pr-2a4c250a8
+Build Date:        Dec 25 2026  21:32:56
+Start time:        Fri Dec 25 21:44:38 2026
 
 NOTICE: RMG internal pseudopotentials have switched to
 ONCVP from Ultrasoft. You can revert to Ultrasoft by
@@ -36,16 +36,16 @@ Run Setup
     System charge:            Neutral
 
 Processor Topology
-   Total PEs:                 4
+   Total PEs:                 2
    X direction:               2
-   Y direction:               2
+   Y direction:               1
    Z direction:               1
    MG Threads/PE:             1
    OMP Threads/PE:            1
 
 Grid Points  (Linear Anisotropy: 1.000)
     X:  Total: 32   Per PE: 16   Spacing:0.319 a0  
-    Y:  Total: 32   Per PE: 16   Spacing:0.319 a0  
+    Y:  Total: 32   Per PE: 32   Spacing:0.319 a0  
     Z:  Total: 32   Per PE: 32   Spacing:0.319 a0  
 
     Equivalent energy cutoffs (psi,rho):    97.140    388.561 Ry
@@ -67,9 +67,9 @@ Lattice (Cell) Setup
     X Basis Vector:      10.200       0.000       0.000 a0
     Y Basis Vector:       0.000      10.200       0.000 a0
     Z Basis Vector:       0.000       0.000      10.200 a0
-    X Reci Vector:       0.098       0.000       0.000 a0
+    X Reci Vector:       0.098      -0.000       0.000 a0
     Y Reci Vector:       0.000       0.098       0.000 a0
-    Z Reci Vector:       0.000       0.000       0.098 a0
+    Z Reci Vector:       0.000      -0.000       0.098 a0
 
 K-points
     Brillouin Zone sampling with 4 K-points (orbitals are complex)
@@ -102,13 +102,13 @@ SCF Cycle Settings
     Interpolation type:                      FFT
 
 Adaptive Interpolation
-    On: cmix                                 0.409706899
+    On: cmix                                 0.410093742
 
 Finite Difference parameters
     Kohn Sham FD Order:                      8   
     Force Gradient Order:                    8   
     Adaptive Finite Differencing:            On
-    Adaptive CFAC:                           0.182993034
+    Adaptive CFAC:                           0.182993016
 
 Subspace Diagonalization Options
     Frequency:                               every 1 SCF step(s)
@@ -133,7 +133,7 @@ Davidson Parameters
     Davidson unocc tol factor:               1000.000
 
 Blas Libraries
-    CPU support with openblas-parallel.
+    CPU support with Intel mkl-parallel.
 
 
 Atomic Species Information
@@ -151,10 +151,10 @@ Pseudopotential generation information:
       Author info         : anonymous
 
 
-Memory usage (Mbytes):     Min        Max       Total
-    wave functions         12.58      12.58     201.34
-    beta-functions         33.56      33.56     134.25
-    vexx                    3.28       3.28      13.11
+Host Memory  (Mbytes):   Min        Max       Total
+    wave functions         25.17      25.17     201.33
+    beta-functions         67.12      67.12     134.23
+    vexx                    6.55       6.55      13.11
 
 
 
@@ -189,8 +189,8 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0
 
 [kpt   0  -1   0]    -5.9134 [2.000]    -1.7212 [2.000]    -1.7212 [2.000]    -1.7212 [2.000]    -1.7212 [2.000]
 [kpt   0  -1   1]    -1.7212 [2.000]    -1.7212 [2.000]     3.2422 [2.000]     3.2422 [2.000]     3.2422 [2.000]
-[kpt   0  -1   2]     3.2422 [2.000]     3.2422 [2.000]     3.2422 [2.000]     6.5327 [2.000]     6.5327 [2.000]
-[kpt   0  -1   3]     6.5327 [2.000]     9.4687 [0.000]     9.4687 [0.000]     9.4687 [0.000]     9.5187 [0.000]
+[kpt   0  -1   2]     3.2422 [2.000]     3.2422 [2.000]     3.2422 [2.000]     6.5326 [2.000]     6.5326 [2.000]
+[kpt   0  -1   3]     6.5326 [2.000]     9.4687 [0.000]     9.4687 [0.000]     9.4687 [0.000]     9.5187 [0.000]
 [kpt   0  -1   4]     9.5187 [0.000]     9.5187 [0.000]     9.5187 [0.000]     9.5187 [0.000]     9.5187 [0.000]
 [kpt   0  -1   5]     9.8855 [0.000]    17.3085 [0.000]    17.3085 [0.000]    17.3085 [0.000]    17.3085 [0.000]
 [kpt   0  -1   6]    17.3085 [0.000]    17.3085 [0.000]
@@ -200,11 +200,11 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1  -1   0]    -4.8064 [2.000]    -4.8064 [2.000]    -1.6044 [2.000]    -1.6044 [2.000]    -1.6044 [2.000]
+[kpt   1  -1   0]    -4.8065 [2.000]    -4.8065 [2.000]    -1.6044 [2.000]    -1.6044 [2.000]    -1.6044 [2.000]
 [kpt   1  -1   1]    -1.6044 [2.000]     2.3340 [2.000]     2.3340 [2.000]     2.3340 [2.000]     2.3340 [2.000]
-[kpt   1  -1   2]     2.6480 [2.000]     2.6480 [2.000]     4.2976 [2.000]     4.2976 [2.000]     4.2976 [2.000]
-[kpt   1  -1   3]     4.2976 [2.000]     8.6346 [0.000]     8.6346 [0.000]    12.2687 [0.000]    12.2687 [0.000]
-[kpt   1  -1   4]    13.3423 [0.000]    13.3423 [0.000]    13.3423 [0.000]    13.3423 [0.000]    13.6318 [0.000]
+[kpt   1  -1   2]     2.6479 [2.000]     2.6480 [2.000]     4.2976 [2.000]     4.2976 [2.000]     4.2976 [2.000]
+[kpt   1  -1   3]     4.2976 [2.000]     8.6346 [0.000]     8.6346 [0.000]    12.2686 [0.000]    12.2687 [0.000]
+[kpt   1  -1   4]    13.3422 [0.000]    13.3422 [0.000]    13.3422 [0.000]    13.3422 [0.000]    13.6318 [0.000]
 [kpt   1  -1   5]    13.6318 [0.000]    13.6318 [0.000]    13.6318 [0.000]    15.1056 [0.000]    15.1056 [0.000]
 [kpt   1  -1   6]    15.1056 [0.000]    15.1056 [0.000]
 
@@ -217,8 +217,8 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 [kpt   2  -1   1]     0.6243 [2.000]     0.6243 [2.000]     0.6243 [2.000]     2.4797 [2.000]     2.4797 [2.000]
 [kpt   2  -1   2]     2.4797 [2.000]     2.4797 [2.000]     4.8738 [2.000]     4.8738 [2.000]     4.8738 [2.000]
 [kpt   2  -1   3]     4.8738 [2.000]    10.3875 [0.000]    10.3875 [0.000]    10.3875 [0.000]    10.3875 [0.000]
-[kpt   2  -1   4]    12.4296 [0.000]    12.4296 [0.000]    12.4296 [0.000]    12.4296 [0.000]    14.4045 [0.000]
-[kpt   2  -1   5]    14.4045 [0.000]    14.4045 [0.000]    14.4045 [0.000]    15.6143 [0.000]    15.6143 [0.000]
+[kpt   2  -1   4]    12.4296 [0.000]    12.4296 [0.000]    12.4296 [0.000]    12.4296 [0.000]    14.4044 [0.000]
+[kpt   2  -1   5]    14.4044 [0.000]    14.4044 [0.000]    14.4044 [0.000]    15.6143 [0.000]    15.6143 [0.000]
 [kpt   2  -1   6]    15.6143 [0.000]    15.6143 [0.000]
 
 
@@ -226,7 +226,7 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3  -1   0]    -3.6132 [2.000]    -3.6132 [2.000]    -3.6132 [2.000]    -3.6132 [2.000]    -0.6973 [2.000]
+[kpt   3  -1   0]    -3.6133 [2.000]    -3.6133 [2.000]    -3.6133 [2.000]    -3.6133 [2.000]    -0.6973 [2.000]
 [kpt   3  -1   1]    -0.6973 [2.000]    -0.6973 [2.000]    -0.6973 [2.000]     4.9977 [2.000]     4.9977 [2.000]
 [kpt   3  -1   2]     4.9977 [2.000]     4.9977 [2.000]     4.9977 [2.000]     4.9977 [2.000]     4.9977 [2.000]
 [kpt   3  -1   3]     4.9977 [2.000]     8.9586 [0.000]     8.9586 [0.000]     8.9586 [0.000]     8.9586 [0.000]
@@ -235,27 +235,27 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0
 [kpt   3  -1   6]    19.4486 [0.000]    19.4486 [0.000]
 
 
-spinup:  valence band maximum = 6.532652 eV, conduction band minumm = 8.634611 eV
-spinup:  Band gap = 2.101959 eV
+spinup:  valence band maximum = 6.532649 eV, conduction band minumm = 8.634600 eV
+spinup:  Band gap = 2.101951 eV
 WriteRestart: Restart file Waves/wave.out_init opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2170.664 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1451.718 Mbps 
 WriteRestart: writing took 0.0 seconds 
  Exact exchange: using the ACE operator because kohn_sham_solver is davidson (exx_ace="false" would run the exact exchange steps with the multigrid solver)
 Davidson converged in 4 steps
 
-FERMI ENERGY =      5.85802126 eV
-@@ EIGENVALUE SUM     =        1.022959 Ha
+FERMI ENERGY =      5.85801894 eV
+@@ EIGENVALUE SUM     =        1.022957 Ha
 @@ ION_ION            =      -33.799517 Ha
 @@ ELECTROSTATIC      =       -1.592135 Ha
-@@ VXC                =      -12.258190 Ha
+@@ VXC                =      -12.258200 Ha
 @@ EXC                =       -9.415895 Ha
-@@ TOTAL ENERGY       =      -31.526398 Ha
+@@ TOTAL ENERGY       =      -31.526390 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2245.016 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1454.626 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
@@ -264,7 +264,7 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0
 [kpt   0   0   0]    -6.1002 [2.000]    -1.9507 [2.000]    -1.9507 [2.000]    -1.9507 [2.000]    -1.9507 [2.000]
 [kpt   0   0   1]    -1.9507 [2.000]    -1.9505 [2.000]     3.0944 [2.000]     3.0944 [2.000]     3.0944 [2.000]
 [kpt   0   0   2]     3.0944 [2.000]     3.0944 [2.000]     3.0944 [2.000]     5.8580 [2.000]     5.8580 [2.000]
-[kpt   0   0   3]     5.8580 [2.000]     6.8788 [0.000]     6.8788 [0.000]     6.8794 [0.000]     6.8794 [0.000]
+[kpt   0   0   3]     5.8580 [2.000]     6.8790 [0.000]     6.8793 [0.000]     6.8794 [0.000]     6.8795 [0.000]
 [kpt   0   0   4]     6.8795 [0.000]     8.7162 [0.000]     8.7162 [0.000]     8.7162 [0.000]
 
 
@@ -275,8 +275,8 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0
 [kpt   1   0   0]    -5.0158 [2.000]    -5.0158 [2.000]    -1.7969 [2.000]    -1.7969 [2.000]    -1.7969 [2.000]
 [kpt   1   0   1]    -1.7969 [2.000]     2.1422 [2.000]     2.1422 [2.000]     2.1422 [2.000]     2.1422 [2.000]
 [kpt   1   0   2]     2.3511 [2.000]     2.3511 [2.000]     4.0444 [2.000]     4.0444 [2.000]     4.0450 [2.000]
-[kpt   1   0   3]     4.0450 [2.000]     7.2485 [0.000]     7.2511 [0.000]     9.3511 [0.000]     9.3776 [0.000]
-[kpt   1   0   4]    11.1977 [0.000]    11.1978 [0.000]    11.1979 [0.000]    11.1979 [0.000]
+[kpt   1   0   3]     4.0450 [2.000]     7.2485 [0.000]     7.2507 [0.000]     9.3508 [0.000]     9.3775 [0.000]
+[kpt   1   0   4]    11.1978 [0.000]    11.1979 [0.000]    11.1979 [0.000]    11.1979 [0.000]
 
 
 
@@ -284,9 +284,9 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
 [kpt   2   0   0]    -4.0570 [2.000]    -4.0570 [2.000]    -4.0570 [2.000]    -4.0569 [2.000]     0.4037 [2.000]
-[kpt   2   0   1]     0.4037 [2.000]     0.4038 [2.000]     0.4038 [2.000]     2.2351 [2.000]     2.2352 [2.000]
-[kpt   2   0   2]     2.2352 [2.000]     2.2354 [2.000]     4.5813 [2.000]     4.5814 [2.000]     4.5814 [2.000]
-[kpt   2   0   3]     4.5815 [2.000]     8.7668 [0.000]     8.7736 [0.000]     8.7743 [0.000]     8.7907 [0.000]
+[kpt   2   0   1]     0.4037 [2.000]     0.4038 [2.000]     0.4038 [2.000]     2.2351 [2.000]     2.2351 [2.000]
+[kpt   2   0   2]     2.2352 [2.000]     2.2355 [2.000]     4.5813 [2.000]     4.5814 [2.000]     4.5814 [2.000]
+[kpt   2   0   3]     4.5814 [2.000]     8.7671 [0.000]     8.7736 [0.000]     8.7746 [0.000]     8.7907 [0.000]
 [kpt   2   0   4]    10.8945 [0.000]    10.8978 [0.000]    10.8978 [0.000]    10.8990 [0.000]
 
 
@@ -294,215 +294,215 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -3.7817 [2.000]    -3.7817 [2.000]    -3.7817 [2.000]    -3.7817 [2.000]    -1.0307 [2.000]
+[kpt   3   0   0]    -3.7818 [2.000]    -3.7817 [2.000]    -3.7817 [2.000]    -3.7817 [2.000]    -1.0307 [2.000]
 [kpt   3   0   1]    -1.0307 [2.000]    -1.0307 [2.000]    -1.0307 [2.000]     4.7006 [2.000]     4.7006 [2.000]
 [kpt   3   0   2]     4.7006 [2.000]     4.7007 [2.000]     4.7008 [2.000]     4.7008 [2.000]     4.7008 [2.000]
-[kpt   3   0   3]     4.7009 [2.000]     7.6031 [0.000]     7.6031 [0.000]     7.6031 [0.000]     7.6100 [0.000]
-[kpt   3   0   4]     9.5240 [0.000]     9.5354 [0.000]     9.5354 [0.000]     9.5355 [0.000]
+[kpt   3   0   3]     4.7009 [2.000]     7.6029 [0.000]     7.6031 [0.000]     7.6031 [0.000]     7.6111 [0.000]
+[kpt   3   0   4]     9.5239 [0.000]     9.5354 [0.000]     9.5354 [0.000]     9.5355 [0.000]
 
 
-spinup:  valence band maximum = 5.858021 eV, conduction band minumm = 6.878812 eV
-spinup:  Band gap = 1.020791 eV
+spinup:  valence band maximum = 5.858019 eV, conduction band minumm = 6.879001 eV
+spinup:  Band gap = 1.020983 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000340 seconds
+ Vdd took 0.000506 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.001
-       2     Si          -0.003
-       3     Si          -0.005
-       4     Si          -0.007
-       5     Si           0.006
-       6     Si           0.005
-       7     Si           0.003
-       8     Si           0.002
- quench: [md:   0/100  scf:   0/100  step time:   0.28  scf time:     1.36 secs  RMS[dV]: ******** ]
+       1     Si          -0.003
+       2     Si          -0.005
+       3     Si          -0.006
+       4     Si          -0.008
+       5     Si           0.008
+       6     Si           0.006
+       7     Si           0.005
+       8     Si           0.003
+ quench: [md:   0/100  scf:   0/100  step time:   0.94  scf time:     1.19 secs  RMS[dV]: ******** ]
 
 
 average potential <V> = 1.30e-03
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.22125412 eV
-@@ EIGENVALUE SUM     =        1.370729 Ha
+FERMI ENERGY =      6.22099756 eV
+@@ EIGENVALUE SUM     =        1.370480 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -1.954419 Ha
-@@ VXC                =      -12.444771 Ha
-@@ EXC                =       -9.562545 Ha
-@@ TOTAL ENERGY       =      -31.500982 Ha
+@@ ELECTROSTATIC      =       -1.954161 Ha
+@@ VXC                =      -12.444649 Ha
+@@ EXC                =       -9.562447 Ha
+@@ TOTAL ENERGY       =      -31.500997 Ha
 @@ estimated error    =        1.30e-01 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.17  scf time:     1.53 secs  RMS[dV]: 3.52e-02 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.51  scf time:     1.70 secs  RMS[dV]: 3.51e-02 ]
 
 
-average potential <V> = 9.42e-04
+average potential <V> = 9.43e-04
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.48848179 eV
-@@ EIGENVALUE SUM     =        1.632441 Ha
+FERMI ENERGY =      6.48860469 eV
+@@ EIGENVALUE SUM     =        1.632558 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.248292 Ha
-@@ VXC                =      -12.616291 Ha
-@@ EXC                =       -9.698652 Ha
-@@ TOTAL ENERGY       =      -31.497729 Ha
+@@ ELECTROSTATIC      =       -2.248432 Ha
+@@ VXC                =      -12.616378 Ha
+@@ EXC                =       -9.698721 Ha
+@@ TOTAL ENERGY       =      -31.497734 Ha
 @@ estimated error    =        2.49e-02 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.14  scf time:     1.67 secs  RMS[dV]: 1.58e-02 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.49  scf time:     2.20 secs  RMS[dV]: 1.58e-02 ]
 
 
-average potential <V> = 7.87e-05
+average potential <V> = 7.94e-05
 Davidson converged in 3 steps
 
-FERMI ENERGY =      6.47646822 eV
-@@ EIGENVALUE SUM     =        1.623438 Ha
+FERMI ENERGY =      6.47604400 eV
+@@ EIGENVALUE SUM     =        1.623034 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.239434 Ha
-@@ VXC                =      -12.616432 Ha
-@@ EXC                =       -9.698992 Ha
-@@ TOTAL ENERGY       =      -31.498073 Ha
+@@ ELECTROSTATIC      =       -2.238982 Ha
+@@ VXC                =      -12.616201 Ha
+@@ EXC                =       -9.698808 Ha
+@@ TOTAL ENERGY       =      -31.498072 Ha
 @@ estimated error    =        2.52e-04 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   3/100  step time:   0.22  scf time:     1.89 secs  RMS[dV]: 2.20e-03 ]
+ quench: [md:   0/100  scf:   3/100  step time:   0.75  scf time:     2.94 secs  RMS[dV]: 2.20e-03 ]
 
 
-average potential <V> = 4.95e-05
+average potential <V> = 4.80e-05
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.46119927 eV
-@@ EIGENVALUE SUM     =        1.609120 Ha
+FERMI ENERGY =      6.46127289 eV
+@@ EIGENVALUE SUM     =        1.609198 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.223397 Ha
-@@ VXC                =      -12.608490 Ha
-@@ EXC                =       -9.692762 Ha
+@@ ELECTROSTATIC      =       -2.223490 Ha
+@@ VXC                =      -12.608557 Ha
+@@ EXC                =       -9.692814 Ha
 @@ TOTAL ENERGY       =      -31.498066 Ha
-@@ estimated error    =        3.43e-05 Ha
+@@ estimated error    =        3.20e-05 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   4/100  step time:   0.19  scf time:     2.08 secs  RMS[dV]: 4.56e-04 ]
+ quench: [md:   0/100  scf:   4/100  step time:   0.66  scf time:     3.60 secs  RMS[dV]: 4.47e-04 ]
 
 
-average potential <V> = 1.90e-05
+average potential <V> = 1.91e-05
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.46716185 eV
-@@ EIGENVALUE SUM     =        1.614844 Ha
+FERMI ENERGY =      6.46727533 eV
+@@ EIGENVALUE SUM     =        1.614952 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.229841 Ha
-@@ VXC                =      -12.612039 Ha
-@@ EXC                =       -9.695590 Ha
+@@ ELECTROSTATIC      =       -2.229963 Ha
+@@ VXC                =      -12.612103 Ha
+@@ EXC                =       -9.695639 Ha
 @@ TOTAL ENERGY       =      -31.498065 Ha
-@@ estimated error    =        4.50e-06 Ha
+@@ estimated error    =        4.42e-06 Ha
 
 Diagonalization using lapack for step=5  count=2
 
-@@ EIGENVALUE SUM     =        1.614844 Ha
+@@ EIGENVALUE SUM     =        1.614952 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.229841 Ha
-@@ VXC                =      -12.612039 Ha
-@@ EXC                =       -9.695590 Ha
+@@ ELECTROSTATIC      =       -2.229963 Ha
+@@ VXC                =      -12.612103 Ha
+@@ EXC                =       -9.695639 Ha
 @@ TOTAL ENERGY       =      -31.498065 Ha
-@@ estimated error    =        4.37e-07 Ha
+@@ estimated error    =        5.16e-07 Ha
 Charge density mixing: Broyden
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   5   0]    -5.6277 [2.000]    -1.4138 [2.000]    -1.4138 [2.000]    -1.4138 [2.000]    -1.4138 [2.000]
-[kpt   0   5   1]    -1.4138 [2.000]    -1.4138 [2.000]     3.5674 [2.000]     3.5674 [2.000]     3.5674 [2.000]
-[kpt   0   5   2]     3.5674 [2.000]     3.5674 [2.000]     3.5674 [2.000]     6.4672 [2.000]     6.4672 [2.000]
-[kpt   0   5   3]     6.4672 [2.000]     7.1003 [0.000]     7.1003 [0.000]     7.1003 [0.000]     7.1003 [0.000]
-[kpt   0   5   4]     7.1003 [0.000]     9.0144 [0.000]     9.0144 [0.000]     9.0144 [0.000]
+[kpt   0   5   0]    -5.6276 [2.000]    -1.4137 [2.000]    -1.4137 [2.000]    -1.4137 [2.000]    -1.4137 [2.000]
+[kpt   0   5   1]    -1.4137 [2.000]    -1.4137 [2.000]     3.5675 [2.000]     3.5675 [2.000]     3.5675 [2.000]
+[kpt   0   5   2]     3.5675 [2.000]     3.5675 [2.000]     3.5675 [2.000]     6.4673 [2.000]     6.4673 [2.000]
+[kpt   0   5   3]     6.4673 [2.000]     7.1003 [0.000]     7.1003 [0.000]     7.1003 [0.000]     7.1003 [0.000]
+[kpt   0   5   4]     7.1003 [0.000]     9.0145 [0.000]     9.0145 [0.000]     9.0145 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   5   0]    -4.5281 [2.000]    -4.5281 [2.000]    -1.2406 [2.000]    -1.2406 [2.000]    -1.2406 [2.000]
-[kpt   1   5   1]    -1.2406 [2.000]     2.5287 [2.000]     2.5287 [2.000]     2.5287 [2.000]     2.5287 [2.000]
-[kpt   1   5   2]     2.9507 [2.000]     2.9507 [2.000]     4.5422 [2.000]     4.5422 [2.000]     4.5422 [2.000]
-[kpt   1   5   3]     4.5422 [2.000]     7.5486 [0.000]     7.5487 [0.000]     9.5495 [0.000]     9.5497 [0.000]
-[kpt   1   5   4]    11.4958 [0.000]    11.4963 [0.000]    11.4963 [0.000]    11.4964 [0.000]
+[kpt   1   5   0]    -4.5280 [2.000]    -4.5280 [2.000]    -1.2405 [2.000]    -1.2405 [2.000]    -1.2405 [2.000]
+[kpt   1   5   1]    -1.2405 [2.000]     2.5288 [2.000]     2.5288 [2.000]     2.5288 [2.000]     2.5288 [2.000]
+[kpt   1   5   2]     2.9508 [2.000]     2.9508 [2.000]     4.5423 [2.000]     4.5423 [2.000]     4.5423 [2.000]
+[kpt   1   5   3]     4.5423 [2.000]     7.5487 [0.000]     7.5487 [0.000]     9.5496 [0.000]     9.5498 [0.000]
+[kpt   1   5   4]    11.4964 [0.000]    11.4964 [0.000]    11.4964 [0.000]    11.4965 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   5   0]    -3.5476 [2.000]    -3.5476 [2.000]    -3.5476 [2.000]    -3.5476 [2.000]     0.9493 [2.000]
-[kpt   2   5   1]     0.9493 [2.000]     0.9493 [2.000]     0.9493 [2.000]     2.6361 [2.000]     2.6361 [2.000]
-[kpt   2   5   2]     2.6361 [2.000]     2.6361 [2.000]     5.1208 [2.000]     5.1208 [2.000]     5.1208 [2.000]
-[kpt   2   5   3]     5.1208 [2.000]     8.8905 [0.000]     8.8905 [0.000]     8.8905 [0.000]     8.8906 [0.000]
-[kpt   2   5   4]    11.2650 [0.000]    11.2652 [0.000]    11.2652 [0.000]    11.2652 [0.000]
+[kpt   2   5   0]    -3.5475 [2.000]    -3.5475 [2.000]    -3.5475 [2.000]    -3.5475 [2.000]     0.9494 [2.000]
+[kpt   2   5   1]     0.9494 [2.000]     0.9494 [2.000]     0.9494 [2.000]     2.6361 [2.000]     2.6361 [2.000]
+[kpt   2   5   2]     2.6361 [2.000]     2.6361 [2.000]     5.1209 [2.000]     5.1209 [2.000]     5.1209 [2.000]
+[kpt   2   5   3]     5.1209 [2.000]     8.8905 [0.000]     8.8906 [0.000]     8.8906 [0.000]     8.8907 [0.000]
+[kpt   2   5   4]    11.2651 [0.000]    11.2653 [0.000]    11.2653 [0.000]    11.2653 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   5   0]    -3.2474 [2.000]    -3.2474 [2.000]    -3.2474 [2.000]    -3.2474 [2.000]    -0.5975 [2.000]
-[kpt   3   5   1]    -0.5975 [2.000]    -0.5975 [2.000]    -0.5975 [2.000]     5.2562 [2.000]     5.2562 [2.000]
-[kpt   3   5   2]     5.2562 [2.000]     5.2562 [2.000]     5.2562 [2.000]     5.2562 [2.000]     5.2562 [2.000]
-[kpt   3   5   3]     5.2562 [2.000]     8.0377 [0.000]     8.0377 [0.000]     8.0377 [0.000]     8.0379 [0.000]
-[kpt   3   5   4]     9.7584 [0.000]     9.7585 [0.000]     9.7585 [0.000]     9.7585 [0.000]
+[kpt   3   5   0]    -3.2473 [2.000]    -3.2473 [2.000]    -3.2473 [2.000]    -3.2473 [2.000]    -0.5975 [2.000]
+[kpt   3   5   1]    -0.5975 [2.000]    -0.5975 [2.000]    -0.5975 [2.000]     5.2563 [2.000]     5.2563 [2.000]
+[kpt   3   5   2]     5.2563 [2.000]     5.2563 [2.000]     5.2563 [2.000]     5.2563 [2.000]     5.2563 [2.000]
+[kpt   3   5   3]     5.2563 [2.000]     8.0378 [0.000]     8.0378 [0.000]     8.0378 [0.000]     8.0380 [0.000]
+[kpt   3   5   4]     9.7585 [0.000]     9.7586 [0.000]     9.7586 [0.000]     9.7586 [0.000]
 
 
-spinup:  valence band maximum = 6.467162 eV, conduction band minumm = 7.100288 eV
-spinup:  Band gap = 0.633126 eV
+spinup:  valence band maximum = 6.467275 eV, conduction band minumm = 7.100315 eV
+spinup:  Band gap = 0.633040 eV
 
 Total charge in supercell =      32.00000000
- quench: [md:   0/100  scf:   5/100  step time:   0.22  scf time:     2.30 secs  RMS[dV]: 2.30e-04 ]
+ quench: [md:   0/100  scf:   5/100  step time:   0.74  scf time:     4.34 secs  RMS[dV]: 2.25e-04 ]
 
 
- Finished EXX inner loop in   6 scf steps, exx step time =   1.57, vexx_rms = 1.32e-02, exx_delta = 8.38e-01, total energy = -31.498065002 Ha
+ Finished EXX inner loop in   6 scf steps, exx step time =   5.11, vexx_rms = 1.32e-02, exx_delta = 8.38e-01, total energy = -31.498065021 Ha
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.12019720 eV
-@@ EIGENVALUE SUM     =        0.577945 Ha
+FERMI ENERGY =      6.12024284 eV
+@@ EIGENVALUE SUM     =        0.577878 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.228527 Ha
-@@ VXC                =      -10.293507 Ha
-@@ EXC                =       -8.026087 Ha
-@@ FOCK               =       -1.675287 Ha
-@@ TOTAL ENERGY       =      -31.507392 Ha
+@@ ELECTROSTATIC      =       -2.228522 Ha
+@@ VXC                =      -10.293565 Ha
+@@ EXC                =       -8.026085 Ha
+@@ FOCK               =       -1.675285 Ha
+@@ TOTAL ENERGY       =      -31.507396 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2264.407 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1585.887 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3243 [2.000]    -2.6227 [2.000]    -2.6227 [2.000]    -2.6227 [2.000]    -2.6227 [2.000]
-[kpt   0   0   1]    -2.6227 [2.000]    -2.6227 [2.000]     2.9162 [2.000]     2.9162 [2.000]     2.9162 [2.000]
+[kpt   0   0   0]    -7.3245 [2.000]    -2.6229 [2.000]    -2.6229 [2.000]    -2.6229 [2.000]    -2.6228 [2.000]
+[kpt   0   0   1]    -2.6228 [2.000]    -2.6228 [2.000]     2.9162 [2.000]     2.9162 [2.000]     2.9162 [2.000]
 [kpt   0   0   2]     2.9162 [2.000]     2.9162 [2.000]     2.9162 [2.000]     6.1202 [2.000]     6.1202 [2.000]
-[kpt   0   0   3]     6.1202 [2.000]     7.3041 [0.000]     7.3041 [0.000]     7.3041 [0.000]     7.3041 [0.000]
-[kpt   0   0   4]     7.3041 [0.000]     9.3982 [0.000]     9.3982 [0.000]     9.3982 [0.000]
+[kpt   0   0   3]     6.1202 [2.000]     7.3040 [0.000]     7.3041 [0.000]     7.3041 [0.000]     7.3041 [0.000]
+[kpt   0   0   4]     7.3041 [0.000]     9.3982 [0.000]     9.3983 [0.000]     9.3983 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.1004 [2.000]    -6.1004 [2.000]    -2.4303 [2.000]    -2.4303 [2.000]    -2.4303 [2.000]
-[kpt   1   0   1]    -2.4303 [2.000]     1.8213 [2.000]     1.8213 [2.000]     1.8213 [2.000]     1.8213 [2.000]
-[kpt   1   0   2]     2.2685 [2.000]     2.2686 [2.000]     4.0289 [2.000]     4.0289 [2.000]     4.0289 [2.000]
-[kpt   1   0   3]     4.0289 [2.000]     7.7977 [0.000]     7.7977 [0.000]     9.9291 [0.000]     9.9292 [0.000]
-[kpt   1   0   4]    12.0946 [0.000]    12.0959 [0.000]    12.0959 [0.000]    12.0960 [0.000]
+[kpt   1   0   0]    -6.1006 [2.000]    -6.1005 [2.000]    -2.4305 [2.000]    -2.4305 [2.000]    -2.4305 [2.000]
+[kpt   1   0   1]    -2.4304 [2.000]     1.8213 [2.000]     1.8213 [2.000]     1.8213 [2.000]     1.8213 [2.000]
+[kpt   1   0   2]     2.2684 [2.000]     2.2685 [2.000]     4.0289 [2.000]     4.0289 [2.000]     4.0289 [2.000]
+[kpt   1   0   3]     4.0289 [2.000]     7.7976 [0.000]     7.7976 [0.000]     9.9290 [0.000]     9.9291 [0.000]
+[kpt   1   0   4]    12.0958 [0.000]    12.0959 [0.000]    12.0959 [0.000]    12.0960 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -5.0086 [2.000]    -5.0086 [2.000]    -5.0086 [2.000]    -5.0086 [2.000]     0.0247 [2.000]
-[kpt   2   0   1]     0.0247 [2.000]     0.0247 [2.000]     0.0247 [2.000]     1.9531 [2.000]     1.9531 [2.000]
-[kpt   2   0   2]     1.9531 [2.000]     1.9531 [2.000]     4.6439 [2.000]     4.6439 [2.000]     4.6439 [2.000]
-[kpt   2   0   3]     4.6439 [2.000]     9.2517 [0.000]     9.2518 [0.000]     9.2518 [0.000]     9.2520 [0.000]
+[kpt   2   0   0]    -5.0087 [2.000]    -5.0087 [2.000]    -5.0087 [2.000]    -5.0087 [2.000]     0.0246 [2.000]
+[kpt   2   0   1]     0.0246 [2.000]     0.0246 [2.000]     0.0246 [2.000]     1.9531 [2.000]     1.9531 [2.000]
+[kpt   2   0   2]     1.9531 [2.000]     1.9531 [2.000]     4.6439 [2.000]     4.6439 [2.000]     4.6440 [2.000]
+[kpt   2   0   3]     4.6440 [2.000]     9.2517 [0.000]     9.2517 [0.000]     9.2517 [0.000]     9.2519 [0.000]
 [kpt   2   0   4]    11.8631 [0.000]    11.8633 [0.000]    11.8633 [0.000]    11.8633 [0.000]
 
 
@@ -510,141 +510,141 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6738 [2.000]    -4.6738 [2.000]    -4.6738 [2.000]    -4.6738 [2.000]    -1.7148 [2.000]
-[kpt   3   0   1]    -1.7148 [2.000]    -1.7148 [2.000]    -1.7148 [2.000]     4.7821 [2.000]     4.7821 [2.000]
-[kpt   3   0   2]     4.7821 [2.000]     4.7821 [2.000]     4.7821 [2.000]     4.7821 [2.000]     4.7821 [2.000]
-[kpt   3   0   3]     4.7821 [2.000]     8.3849 [0.000]     8.3849 [0.000]     8.3849 [0.000]     8.3853 [0.000]
+[kpt   3   0   0]    -4.6739 [2.000]    -4.6739 [2.000]    -4.6739 [2.000]    -4.6739 [2.000]    -1.7149 [2.000]
+[kpt   3   0   1]    -1.7149 [2.000]    -1.7149 [2.000]    -1.7148 [2.000]     4.7822 [2.000]     4.7822 [2.000]
+[kpt   3   0   2]     4.7822 [2.000]     4.7822 [2.000]     4.7822 [2.000]     4.7822 [2.000]     4.7822 [2.000]
+[kpt   3   0   3]     4.7822 [2.000]     8.3847 [0.000]     8.3847 [0.000]     8.3847 [0.000]     8.3851 [0.000]
 [kpt   3   0   4]    10.1807 [0.000]    10.1809 [0.000]    10.1809 [0.000]    10.1809 [0.000]
 
 
-spinup:  valence band maximum = 6.120197 eV, conduction band minumm = 7.304137 eV
-spinup:  Band gap = 1.183940 eV
+spinup:  valence band maximum = 6.120243 eV, conduction band minumm = 7.304049 eV
+spinup:  Band gap = 1.183806 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000478 seconds
+ Vdd took 0.000458 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.004
-       2     Si          -0.008
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.014
-       6     Si           0.011
-       7     Si           0.008
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.21  scf time:     2.86 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.017
+       5     Si           0.017
+       6     Si           0.013
+       7     Si           0.011
+       8     Si           0.008
+ quench: [md:   0/100  scf:   0/100  step time:   0.70  scf time:     6.06 secs  RMS[dV]: ******** ]
 
 
 average potential <V> = 2.40e-05
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.12255610 eV
-@@ EIGENVALUE SUM     =        0.579482 Ha
+FERMI ENERGY =      6.12267178 eV
+@@ EIGENVALUE SUM     =        0.579478 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.230395 Ha
-@@ VXC                =      -10.294415 Ha
-@@ EXC                =       -8.026699 Ha
-@@ FOCK               =       -1.675287 Ha
-@@ TOTAL ENERGY       =      -31.507428 Ha
+@@ ELECTROSTATIC      =       -2.230454 Ha
+@@ VXC                =      -10.294475 Ha
+@@ EXC                =       -8.026701 Ha
+@@ FOCK               =       -1.675285 Ha
+@@ TOTAL ENERGY       =      -31.507434 Ha
 @@ estimated error    =        1.15e-04 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.23  scf time:     3.09 secs  RMS[dV]: 7.00e-04 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.78  scf time:     6.84 secs  RMS[dV]: 7.01e-04 ]
 
 
 average potential <V> = 2.42e-05
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.12649839 eV
-@@ EIGENVALUE SUM     =        0.582496 Ha
+FERMI ENERGY =      6.12656873 eV
+@@ EIGENVALUE SUM     =        0.582457 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.233833 Ha
-@@ VXC                =      -10.295834 Ha
-@@ EXC                =       -8.027694 Ha
-@@ FOCK               =       -1.675287 Ha
-@@ TOTAL ENERGY       =      -31.507427 Ha
-@@ estimated error    =        2.99e-05 Ha
+@@ ELECTROSTATIC      =       -2.233835 Ha
+@@ VXC                =      -10.295836 Ha
+@@ EXC                =       -8.027657 Ha
+@@ FOCK               =       -1.675285 Ha
+@@ TOTAL ENERGY       =      -31.507431 Ha
+@@ estimated error    =        2.98e-05 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.17  scf time:     3.26 secs  RMS[dV]: 3.96e-04 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.55  scf time:     7.40 secs  RMS[dV]: 4.04e-04 ]
 
 
-average potential <V> = 7.10e-07
+average potential <V> = 7.19e-07
 Davidson converged in 4 steps
 
-FERMI ENERGY =      6.12624803 eV
-@@ EIGENVALUE SUM     =        0.582275 Ha
+FERMI ENERGY =      6.12631463 eV
+@@ EIGENVALUE SUM     =        0.582233 Ha
 @@ ION_ION            =      -33.799517 Ha
 @@ ELECTROSTATIC      =       -2.233587 Ha
-@@ VXC                =      -10.295718 Ha
-@@ EXC                =       -8.027603 Ha
-@@ FOCK               =       -1.675287 Ha
-@@ TOTAL ENERGY       =      -31.507428 Ha
-@@ estimated error    =        4.96e-08 Ha
+@@ VXC                =      -10.295721 Ha
+@@ EXC                =       -8.027567 Ha
+@@ FOCK               =       -1.675285 Ha
+@@ TOTAL ENERGY       =      -31.507431 Ha
+@@ estimated error    =        5.05e-08 Ha
 
 Diagonalization using lapack for step=3  count=3
 
-@@ EIGENVALUE SUM     =        0.582275 Ha
+@@ EIGENVALUE SUM     =        0.582233 Ha
 @@ ION_ION            =      -33.799517 Ha
 @@ ELECTROSTATIC      =       -2.233587 Ha
-@@ VXC                =      -10.295718 Ha
-@@ EXC                =       -8.027603 Ha
-@@ FOCK               =       -1.675287 Ha
-@@ TOTAL ENERGY       =      -31.507428 Ha
-@@ estimated error    =        2.58e-08 Ha
+@@ VXC                =      -10.295721 Ha
+@@ EXC                =       -8.027567 Ha
+@@ FOCK               =       -1.675285 Ha
+@@ TOTAL ENERGY       =      -31.507431 Ha
+@@ estimated error    =        2.73e-08 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   3/100  step time:   0.36  scf time:     3.63 secs  RMS[dV]: 2.19e-05 ]
+ quench: [md:   0/100  scf:   3/100  step time:   1.21  scf time:     8.61 secs  RMS[dV]: 2.20e-05 ]
 
 
- Finished EXX inner loop in   4 scf steps, exx step time =   1.33, vexx_rms = 1.46e-04, exx_delta = 2.03e-04, total energy = -31.507427697 Ha
+ Finished EXX inner loop in   4 scf steps, exx step time =   4.31, vexx_rms = 1.46e-04, exx_delta = 2.03e-04, total energy = -31.507431472 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10041648 eV
-@@ EIGENVALUE SUM     =        0.575029 Ha
+FERMI ENERGY =      6.10043657 eV
+@@ EIGENVALUE SUM     =        0.574940 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.233133 Ha
-@@ VXC                =      -10.295505 Ha
-@@ EXC                =       -8.027435 Ha
-@@ FOCK               =       -1.678671 Ha
+@@ ELECTROSTATIC      =       -2.233074 Ha
+@@ VXC                =      -10.295488 Ha
+@@ EXC                =       -8.027383 Ha
+@@ FOCK               =       -1.678666 Ha
 @@ TOTAL ENERGY       =      -31.510880 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2019.266 Mbps 
-WriteRestart: writing took 0.1 seconds 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1993.161 Mbps 
+WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3189 [2.000]    -2.6201 [2.000]    -2.6201 [2.000]    -2.6200 [2.000]    -2.6200 [2.000]
-[kpt   0   0   1]    -2.6200 [2.000]    -2.6200 [2.000]     2.9080 [2.000]     2.9080 [2.000]     2.9080 [2.000]
+[kpt   0   0   0]    -7.3190 [2.000]    -2.6202 [2.000]    -2.6202 [2.000]    -2.6202 [2.000]    -2.6202 [2.000]
+[kpt   0   0   1]    -2.6202 [2.000]    -2.6202 [2.000]     2.9080 [2.000]     2.9080 [2.000]     2.9080 [2.000]
 [kpt   0   0   2]     2.9080 [2.000]     2.9080 [2.000]     2.9080 [2.000]     6.1004 [2.000]     6.1004 [2.000]
-[kpt   0   0   3]     6.1004 [2.000]     7.3177 [0.000]     7.3177 [0.000]     7.3177 [0.000]     7.3177 [0.000]
-[kpt   0   0   4]     7.3177 [0.000]     9.4108 [0.000]     9.4108 [0.000]     9.4108 [0.000]
+[kpt   0   0   3]     6.1004 [2.000]     7.3176 [0.000]     7.3176 [0.000]     7.3176 [0.000]     7.3176 [0.000]
+[kpt   0   0   4]     7.3176 [0.000]     9.4108 [0.000]     9.4108 [0.000]     9.4108 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0953 [2.000]    -6.0952 [2.000]    -2.4273 [2.000]    -2.4273 [2.000]    -2.4273 [2.000]
-[kpt   1   0   1]    -2.4273 [2.000]     1.8202 [2.000]     1.8202 [2.000]     1.8202 [2.000]     1.8202 [2.000]
-[kpt   1   0   2]     2.2675 [2.000]     2.2675 [2.000]     4.0190 [2.000]     4.0190 [2.000]     4.0191 [2.000]
-[kpt   1   0   3]     4.0191 [2.000]     7.8111 [0.000]     7.8111 [0.000]     9.9382 [0.000]     9.9382 [0.000]
-[kpt   1   0   4]    12.0832 [0.000]    12.0872 [0.000]    12.0874 [0.000]    12.0877 [0.000]
+[kpt   1   0   0]    -6.0954 [2.000]    -6.0954 [2.000]    -2.4275 [2.000]    -2.4275 [2.000]    -2.4274 [2.000]
+[kpt   1   0   1]    -2.4274 [2.000]     1.8201 [2.000]     1.8202 [2.000]     1.8202 [2.000]     1.8202 [2.000]
+[kpt   1   0   2]     2.2674 [2.000]     2.2674 [2.000]     4.0190 [2.000]     4.0190 [2.000]     4.0191 [2.000]
+[kpt   1   0   3]     4.0191 [2.000]     7.8110 [0.000]     7.8110 [0.000]     9.9381 [0.000]     9.9381 [0.000]
+[kpt   1   0   4]    12.0867 [0.000]    12.0870 [0.000]    12.0872 [0.000]    12.0873 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -5.0041 [2.000]    -5.0041 [2.000]    -5.0040 [2.000]    -5.0040 [2.000]     0.0259 [2.000]
-[kpt   2   0   1]     0.0259 [2.000]     0.0260 [2.000]     0.0260 [2.000]     1.9527 [2.000]     1.9527 [2.000]
+[kpt   2   0   0]    -5.0042 [2.000]    -5.0042 [2.000]    -5.0042 [2.000]    -5.0042 [2.000]     0.0258 [2.000]
+[kpt   2   0   1]     0.0258 [2.000]     0.0258 [2.000]     0.0258 [2.000]     1.9527 [2.000]     1.9527 [2.000]
 [kpt   2   0   2]     1.9527 [2.000]     1.9527 [2.000]     4.6316 [2.000]     4.6316 [2.000]     4.6316 [2.000]
-[kpt   2   0   3]     4.6316 [2.000]     9.2629 [0.000]     9.2629 [0.000]     9.2630 [0.000]     9.2630 [0.000]
+[kpt   2   0   3]     4.6317 [2.000]     9.2628 [0.000]     9.2628 [0.000]     9.2629 [0.000]     9.2629 [0.000]
 [kpt   2   0   4]    11.8699 [0.000]    11.8699 [0.000]    11.8699 [0.000]    11.8699 [0.000]
 
 
@@ -652,141 +652,141 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6699 [2.000]    -4.6698 [2.000]    -4.6698 [2.000]    -4.6698 [2.000]    -1.7107 [2.000]
-[kpt   3   0   1]    -1.7107 [2.000]    -1.7107 [2.000]    -1.7107 [2.000]     4.7687 [2.000]     4.7687 [2.000]
+[kpt   3   0   0]    -4.6700 [2.000]    -4.6700 [2.000]    -4.6700 [2.000]    -4.6700 [2.000]    -1.7108 [2.000]
+[kpt   3   0   1]    -1.7108 [2.000]    -1.7108 [2.000]    -1.7108 [2.000]     4.7687 [2.000]     4.7687 [2.000]
 [kpt   3   0   2]     4.7687 [2.000]     4.7687 [2.000]     4.7687 [2.000]     4.7687 [2.000]     4.7687 [2.000]
-[kpt   3   0   3]     4.7687 [2.000]     8.4012 [0.000]     8.4012 [0.000]     8.4012 [0.000]     8.4012 [0.000]
+[kpt   3   0   3]     4.7687 [2.000]     8.4010 [0.000]     8.4010 [0.000]     8.4010 [0.000]     8.4010 [0.000]
 [kpt   3   0   4]    10.1881 [0.000]    10.1881 [0.000]    10.1881 [0.000]    10.1881 [0.000]
 
 
-spinup:  valence band maximum = 6.100416 eV, conduction band minumm = 7.317676 eV
-spinup:  Band gap = 1.217260 eV
+spinup:  valence band maximum = 6.100437 eV, conduction band minumm = 7.317590 eV
+spinup:  Band gap = 1.217153 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000125 seconds
+ Vdd took 0.000981 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.18  scf time:     4.22 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.56  scf time:    10.25 secs  RMS[dV]: ******** ]
 
 
-average potential <V> = 9.58e-06
+average potential <V> = 9.69e-06
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10363287 eV
-@@ EIGENVALUE SUM     =        0.577869 Ha
+FERMI ENERGY =      6.10369754 eV
+@@ EIGENVALUE SUM     =        0.577820 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.236280 Ha
-@@ VXC                =      -10.296868 Ha
-@@ EXC                =       -8.028494 Ha
-@@ FOCK               =       -1.678671 Ha
+@@ ELECTROSTATIC      =       -2.236265 Ha
+@@ VXC                =      -10.296867 Ha
+@@ EXC                =       -8.028454 Ha
+@@ FOCK               =       -1.678666 Ha
+@@ TOTAL ENERGY       =      -31.510884 Ha
+@@ estimated error    =        9.10e-06 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   1/100  step time:   0.99  scf time:    11.23 secs  RMS[dV]: 2.46e-04 ]
+
+
+average potential <V> = 9.18e-06
+Davidson converged in 2 steps
+
+FERMI ENERGY =      6.10679905 eV
+@@ EIGENVALUE SUM     =        0.580602 Ha
+@@ ION_ION            =      -33.799517 Ha
+@@ ELECTROSTATIC      =       -2.239324 Ha
+@@ VXC                =      -10.298113 Ha
+@@ EXC                =       -8.029423 Ha
+@@ FOCK               =       -1.678666 Ha
 @@ TOTAL ENERGY       =      -31.510883 Ha
-@@ estimated error    =        8.94e-06 Ha
+@@ estimated error    =        2.14e-06 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.30  scf time:     4.52 secs  RMS[dV]: 2.43e-04 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.62  scf time:    11.85 secs  RMS[dV]: 1.05e-04 ]
 
 
-average potential <V> = 9.34e-06
-Davidson converged in 2 steps
-
-FERMI ENERGY =      6.10678887 eV
-@@ EIGENVALUE SUM     =        0.580700 Ha
-@@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.239392 Ha
-@@ VXC                =      -10.298136 Ha
-@@ EXC                =       -8.029480 Ha
-@@ FOCK               =       -1.678671 Ha
-@@ TOTAL ENERGY       =      -31.510882 Ha
-@@ estimated error    =        2.17e-06 Ha
-Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.18  scf time:     4.70 secs  RMS[dV]: 1.06e-04 ]
-
-
-average potential <V> = 6.53e-07
+average potential <V> = 5.75e-07
 Davidson converged in 3 steps
 
-FERMI ENERGY =      6.10657866 eV
-@@ EIGENVALUE SUM     =        0.580510 Ha
+FERMI ENERGY =      6.10662123 eV
+@@ EIGENVALUE SUM     =        0.580441 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.239186 Ha
-@@ VXC                =      -10.298062 Ha
-@@ EXC                =       -8.029423 Ha
-@@ FOCK               =       -1.678671 Ha
-@@ TOTAL ENERGY       =      -31.510882 Ha
-@@ estimated error    =        2.88e-08 Ha
+@@ ELECTROSTATIC      =       -2.239149 Ha
+@@ VXC                =      -10.298052 Ha
+@@ EXC                =       -8.029376 Ha
+@@ FOCK               =       -1.678666 Ha
+@@ TOTAL ENERGY       =      -31.510883 Ha
+@@ estimated error    =        2.67e-08 Ha
 
 Diagonalization using lapack for step=3  count=4
 
-@@ EIGENVALUE SUM     =        0.580510 Ha
+@@ EIGENVALUE SUM     =        0.580441 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.239186 Ha
-@@ VXC                =      -10.298062 Ha
-@@ EXC                =       -8.029423 Ha
-@@ FOCK               =       -1.678671 Ha
-@@ TOTAL ENERGY       =      -31.510882 Ha
-@@ estimated error    =        1.04e-08 Ha
+@@ ELECTROSTATIC      =       -2.239149 Ha
+@@ VXC                =      -10.298052 Ha
+@@ EXC                =       -8.029376 Ha
+@@ FOCK               =       -1.678666 Ha
+@@ TOTAL ENERGY       =      -31.510883 Ha
+@@ estimated error    =        9.07e-09 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   3/100  step time:   0.31  scf time:     5.01 secs  RMS[dV]: 1.58e-05 ]
+ quench: [md:   0/100  scf:   3/100  step time:   0.99  scf time:    12.84 secs  RMS[dV]: 1.53e-05 ]
 
 
- Finished EXX inner loop in   4 scf steps, exx step time =   1.39, vexx_rms = 2.80e-05, exx_delta = 6.55e-06, total energy = -31.510882474 Ha
+ Finished EXX inner loop in   4 scf steps, exx step time =   4.20, vexx_rms = 2.80e-05, exx_delta = 6.53e-06, total energy = -31.510882893 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10101611 eV
-@@ EIGENVALUE SUM     =        0.578678 Ha
+FERMI ENERGY =      6.10113498 eV
+@@ EIGENVALUE SUM     =        0.578676 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.238894 Ha
-@@ VXC                =      -10.297959 Ha
-@@ EXC                =       -8.029342 Ha
-@@ FOCK               =       -1.682429 Ha
-@@ TOTAL ENERGY       =      -31.508687 Ha
+@@ ELECTROSTATIC      =       -2.238930 Ha
+@@ VXC                =      -10.297977 Ha
+@@ EXC                =       -8.029318 Ha
+@@ FOCK               =       -1.682422 Ha
+@@ TOTAL ENERGY       =      -31.508690 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2090.839 Mbps 
-WriteRestart: writing took 0.1 seconds 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1412.183 Mbps 
+WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3147 [2.000]    -2.6159 [2.000]    -2.6159 [2.000]    -2.6159 [2.000]    -2.6159 [2.000]
-[kpt   0   0   1]    -2.6159 [2.000]    -2.6159 [2.000]     2.9101 [2.000]     2.9101 [2.000]     2.9102 [2.000]
-[kpt   0   0   2]     2.9102 [2.000]     2.9102 [2.000]     2.9102 [2.000]     6.1010 [2.000]     6.1010 [2.000]
-[kpt   0   0   3]     6.1010 [2.000]     7.3217 [0.000]     7.3217 [0.000]     7.3217 [0.000]     7.3217 [0.000]
-[kpt   0   0   4]     7.3217 [0.000]     9.4159 [0.000]     9.4159 [0.000]     9.4159 [0.000]
+[kpt   0   0   0]    -7.3148 [2.000]    -2.6160 [2.000]    -2.6160 [2.000]    -2.6160 [2.000]    -2.6160 [2.000]
+[kpt   0   0   1]    -2.6160 [2.000]    -2.6160 [2.000]     2.9102 [2.000]     2.9102 [2.000]     2.9102 [2.000]
+[kpt   0   0   2]     2.9102 [2.000]     2.9102 [2.000]     2.9102 [2.000]     6.1011 [2.000]     6.1011 [2.000]
+[kpt   0   0   3]     6.1011 [2.000]     7.3216 [0.000]     7.3216 [0.000]     7.3216 [0.000]     7.3216 [0.000]
+[kpt   0   0   4]     7.3216 [0.000]     9.4159 [0.000]     9.4159 [0.000]     9.4159 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0910 [2.000]    -6.0910 [2.000]    -2.4230 [2.000]    -2.4230 [2.000]    -2.4230 [2.000]
-[kpt   1   0   1]    -2.4230 [2.000]     1.8230 [2.000]     1.8230 [2.000]     1.8230 [2.000]     1.8230 [2.000]
-[kpt   1   0   2]     2.2712 [2.000]     2.2712 [2.000]     4.0210 [2.000]     4.0210 [2.000]     4.0210 [2.000]
-[kpt   1   0   3]     4.0210 [2.000]     7.8157 [0.000]     7.8157 [0.000]     9.9416 [0.000]     9.9417 [0.000]
-[kpt   1   0   4]    11.5905 [0.000]    11.6063 [0.000]    11.6072 [0.000]    11.6108 [0.000]
+[kpt   1   0   0]    -6.0911 [2.000]    -6.0911 [2.000]    -2.4231 [2.000]    -2.4231 [2.000]    -2.4231 [2.000]
+[kpt   1   0   1]    -2.4231 [2.000]     1.8230 [2.000]     1.8230 [2.000]     1.8230 [2.000]     1.8230 [2.000]
+[kpt   1   0   2]     2.2712 [2.000]     2.2712 [2.000]     4.0211 [2.000]     4.0211 [2.000]     4.0211 [2.000]
+[kpt   1   0   3]     4.0211 [2.000]     7.8156 [0.000]     7.8156 [0.000]     9.9416 [0.000]     9.9416 [0.000]
+[kpt   1   0   4]    11.5851 [0.000]    11.5865 [0.000]    11.5873 [0.000]    11.5879 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9998 [2.000]    -4.9998 [2.000]    -4.9998 [2.000]    -4.9998 [2.000]     0.0297 [2.000]
-[kpt   2   0   1]     0.0297 [2.000]     0.0297 [2.000]     0.0297 [2.000]     1.9556 [2.000]     1.9556 [2.000]
-[kpt   2   0   2]     1.9556 [2.000]     1.9556 [2.000]     4.6334 [2.000]     4.6334 [2.000]     4.6334 [2.000]
-[kpt   2   0   3]     4.6334 [2.000]     9.2673 [0.000]     9.2673 [0.000]     9.2673 [0.000]     9.2673 [0.000]
+[kpt   2   0   0]    -4.9999 [2.000]    -4.9999 [2.000]    -4.9999 [2.000]    -4.9999 [2.000]     0.0297 [2.000]
+[kpt   2   0   1]     0.0297 [2.000]     0.0297 [2.000]     0.0297 [2.000]     1.9557 [2.000]     1.9557 [2.000]
+[kpt   2   0   2]     1.9557 [2.000]     1.9557 [2.000]     4.6335 [2.000]     4.6335 [2.000]     4.6335 [2.000]
+[kpt   2   0   3]     4.6335 [2.000]     9.2672 [0.000]     9.2672 [0.000]     9.2672 [0.000]     9.2672 [0.000]
 [kpt   2   0   4]    11.8741 [0.000]    11.8741 [0.000]    11.8741 [0.000]    11.8741 [0.000]
 
 
@@ -794,141 +794,141 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6655 [2.000]    -4.6655 [2.000]    -4.6655 [2.000]    -4.6655 [2.000]    -1.7070 [2.000]
-[kpt   3   0   1]    -1.7070 [2.000]    -1.7070 [2.000]    -1.7070 [2.000]     4.7703 [2.000]     4.7703 [2.000]
-[kpt   3   0   2]     4.7703 [2.000]     4.7703 [2.000]     4.7703 [2.000]     4.7703 [2.000]     4.7703 [2.000]
-[kpt   3   0   3]     4.7703 [2.000]     8.4070 [0.000]     8.4070 [0.000]     8.4070 [0.000]     8.4070 [0.000]
+[kpt   3   0   0]    -4.6656 [2.000]    -4.6656 [2.000]    -4.6656 [2.000]    -4.6656 [2.000]    -1.7071 [2.000]
+[kpt   3   0   1]    -1.7071 [2.000]    -1.7071 [2.000]    -1.7071 [2.000]     4.7704 [2.000]     4.7704 [2.000]
+[kpt   3   0   2]     4.7704 [2.000]     4.7704 [2.000]     4.7704 [2.000]     4.7704 [2.000]     4.7704 [2.000]
+[kpt   3   0   3]     4.7704 [2.000]     8.4068 [0.000]     8.4068 [0.000]     8.4068 [0.000]     8.4068 [0.000]
 [kpt   3   0   4]    10.1919 [0.000]    10.1919 [0.000]    10.1919 [0.000]    10.1919 [0.000]
 
 
-spinup:  valence band maximum = 6.101016 eV, conduction band minumm = 7.321710 eV
-spinup:  Band gap = 1.220694 eV
+spinup:  valence band maximum = 6.101135 eV, conduction band minumm = 7.321632 eV
+spinup:  Band gap = 1.220497 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000133 seconds
+ Vdd took 0.000708 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.18  scf time:     5.61 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.58  scf time:    14.46 secs  RMS[dV]: ******** ]
 
 
-average potential <V> = 2.98e-06
+average potential <V> = 2.89e-06
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10204877 eV
-@@ EIGENVALUE SUM     =        0.579604 Ha
+FERMI ENERGY =      6.10213377 eV
+@@ EIGENVALUE SUM     =        0.579571 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.239912 Ha
-@@ VXC                =      -10.298376 Ha
-@@ EXC                =       -8.029667 Ha
-@@ FOCK               =       -1.682429 Ha
-@@ TOTAL ENERGY       =      -31.508687 Ha
-@@ estimated error    =        6.72e-07 Ha
+@@ ELECTROSTATIC      =       -2.239915 Ha
+@@ VXC                =      -10.298382 Ha
+@@ EXC                =       -8.029633 Ha
+@@ FOCK               =       -1.682422 Ha
+@@ TOTAL ENERGY       =      -31.508690 Ha
+@@ estimated error    =        6.33e-07 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.26  scf time:     5.87 secs  RMS[dV]: 7.31e-05 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.93  scf time:    15.39 secs  RMS[dV]: 7.09e-05 ]
 
 
-average potential <V> = 1.77e-06
+average potential <V> = 1.74e-06
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10265037 eV
-@@ EIGENVALUE SUM     =        0.580146 Ha
+FERMI ENERGY =      6.10272626 eV
+@@ EIGENVALUE SUM     =        0.580104 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240507 Ha
-@@ VXC                =      -10.298617 Ha
-@@ EXC                =       -8.029855 Ha
-@@ FOCK               =       -1.682429 Ha
-@@ TOTAL ENERGY       =      -31.508687 Ha
-@@ estimated error    =        9.85e-08 Ha
+@@ ELECTROSTATIC      =       -2.240501 Ha
+@@ VXC                =      -10.298619 Ha
+@@ EXC                =       -8.029818 Ha
+@@ FOCK               =       -1.682422 Ha
+@@ TOTAL ENERGY       =      -31.508690 Ha
+@@ estimated error    =        9.47e-08 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.20  scf time:     6.08 secs  RMS[dV]: 2.41e-05 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.61  scf time:    15.99 secs  RMS[dV]: 2.37e-05 ]
 
 
-average potential <V> = 1.86e-07
+average potential <V> = 1.66e-07
 Davidson converged in 3 steps
 
-FERMI ENERGY =      6.10270465 eV
-@@ EIGENVALUE SUM     =        0.580194 Ha
+FERMI ENERGY =      6.10277299 eV
+@@ EIGENVALUE SUM     =        0.580146 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240561 Ha
-@@ VXC                =      -10.298642 Ha
-@@ EXC                =       -8.029874 Ha
-@@ FOCK               =       -1.682429 Ha
-@@ TOTAL ENERGY       =      -31.508687 Ha
-@@ estimated error    =        1.76e-09 Ha
+@@ ELECTROSTATIC      =       -2.240547 Ha
+@@ VXC                =      -10.298641 Ha
+@@ EXC                =       -8.029835 Ha
+@@ FOCK               =       -1.682422 Ha
+@@ TOTAL ENERGY       =      -31.508690 Ha
+@@ estimated error    =        1.60e-09 Ha
 
 Diagonalization using lapack for step=3  count=5
 
-@@ EIGENVALUE SUM     =        0.580194 Ha
+@@ EIGENVALUE SUM     =        0.580146 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240561 Ha
-@@ VXC                =      -10.298642 Ha
-@@ EXC                =       -8.029874 Ha
-@@ FOCK               =       -1.682429 Ha
-@@ TOTAL ENERGY       =      -31.508687 Ha
-@@ estimated error    =        2.90e-10 Ha
+@@ ELECTROSTATIC      =       -2.240547 Ha
+@@ VXC                =      -10.298641 Ha
+@@ EXC                =       -8.029835 Ha
+@@ FOCK               =       -1.682422 Ha
+@@ TOTAL ENERGY       =      -31.508690 Ha
+@@ estimated error    =        2.87e-10 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   3/100  step time:   0.34  scf time:     6.42 secs  RMS[dV]: 3.38e-06 ]
+ quench: [md:   0/100  scf:   3/100  step time:   1.05  scf time:    17.04 secs  RMS[dV]: 3.21e-06 ]
 
 
- Finished EXX inner loop in   4 scf steps, exx step time =   1.40, vexx_rms = 5.61e-06, exx_delta = 2.51e-07, total energy = -31.508686924 Ha
+ Finished EXX inner loop in   4 scf steps, exx step time =   4.20, vexx_rms = 5.60e-06, exx_delta = 2.45e-07, total energy = -31.508689906 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10158536 eV
-@@ EIGENVALUE SUM     =        0.579821 Ha
+FERMI ENERGY =      6.10165688 eV
+@@ EIGENVALUE SUM     =        0.579776 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240524 Ha
+@@ ELECTROSTATIC      =       -2.240513 Ha
 @@ VXC                =      -10.298630 Ha
-@@ EXC                =       -8.029865 Ha
-@@ FOCK               =       -1.683366 Ha
-@@ TOTAL ENERGY       =      -31.508090 Ha
+@@ EXC                =       -8.029827 Ha
+@@ FOCK               =       -1.683359 Ha
+@@ TOTAL ENERGY       =      -31.508092 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2288.566 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1805.551 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3135 [2.000]    -2.6148 [2.000]    -2.6148 [2.000]    -2.6148 [2.000]    -2.6148 [2.000]
-[kpt   0   0   1]    -2.6148 [2.000]    -2.6148 [2.000]     2.9109 [2.000]     2.9109 [2.000]     2.9109 [2.000]
-[kpt   0   0   2]     2.9109 [2.000]     2.9109 [2.000]     2.9109 [2.000]     6.1016 [2.000]     6.1016 [2.000]
-[kpt   0   0   3]     6.1016 [2.000]     7.3226 [0.000]     7.3226 [0.000]     7.3226 [0.000]     7.3226 [0.000]
-[kpt   0   0   4]     7.3226 [0.000]     9.4171 [0.000]     9.4171 [0.000]     9.4171 [0.000]
+[kpt   0   0   0]    -7.3137 [2.000]    -2.6149 [2.000]    -2.6149 [2.000]    -2.6149 [2.000]    -2.6149 [2.000]
+[kpt   0   0   1]    -2.6149 [2.000]    -2.6149 [2.000]     2.9110 [2.000]     2.9110 [2.000]     2.9110 [2.000]
+[kpt   0   0   2]     2.9110 [2.000]     2.9110 [2.000]     2.9110 [2.000]     6.1017 [2.000]     6.1017 [2.000]
+[kpt   0   0   3]     6.1017 [2.000]     7.3225 [0.000]     7.3225 [0.000]     7.3225 [0.000]     7.3225 [0.000]
+[kpt   0   0   4]     7.3225 [0.000]     9.4171 [0.000]     9.4171 [0.000]     9.4171 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0899 [2.000]    -6.0899 [2.000]    -2.4218 [2.000]    -2.4218 [2.000]    -2.4218 [2.000]
-[kpt   1   0   1]    -2.4218 [2.000]     1.8238 [2.000]     1.8238 [2.000]     1.8238 [2.000]     1.8238 [2.000]
-[kpt   1   0   2]     2.2723 [2.000]     2.2723 [2.000]     4.0218 [2.000]     4.0218 [2.000]     4.0218 [2.000]
-[kpt   1   0   3]     4.0218 [2.000]     7.8167 [0.000]     7.8167 [0.000]     9.9425 [0.000]     9.9425 [0.000]
-[kpt   1   0   4]    11.2479 [0.000]    11.2536 [0.000]    11.2539 [0.000]    11.2552 [0.000]
+[kpt   1   0   0]    -6.0900 [2.000]    -6.0900 [2.000]    -2.4219 [2.000]    -2.4219 [2.000]    -2.4219 [2.000]
+[kpt   1   0   1]    -2.4219 [2.000]     1.8238 [2.000]     1.8238 [2.000]     1.8238 [2.000]     1.8238 [2.000]
+[kpt   1   0   2]     2.2722 [2.000]     2.2723 [2.000]     4.0218 [2.000]     4.0218 [2.000]     4.0218 [2.000]
+[kpt   1   0   3]     4.0218 [2.000]     7.8167 [0.000]     7.8167 [0.000]     9.9424 [0.000]     9.9424 [0.000]
+[kpt   1   0   4]    11.2518 [0.000]    11.2524 [0.000]    11.2527 [0.000]    11.2529 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9986 [2.000]    -4.9986 [2.000]    -4.9986 [2.000]    -4.9986 [2.000]     0.0308 [2.000]
+[kpt   2   0   0]    -4.9987 [2.000]    -4.9987 [2.000]    -4.9987 [2.000]    -4.9987 [2.000]     0.0308 [2.000]
 [kpt   2   0   1]     0.0308 [2.000]     0.0308 [2.000]     0.0308 [2.000]     1.9565 [2.000]     1.9565 [2.000]
-[kpt   2   0   2]     1.9565 [2.000]     1.9565 [2.000]     4.6342 [2.000]     4.6342 [2.000]     4.6342 [2.000]
-[kpt   2   0   3]     4.6342 [2.000]     9.2683 [0.000]     9.2683 [0.000]     9.2683 [0.000]     9.2683 [0.000]
+[kpt   2   0   2]     1.9565 [2.000]     1.9565 [2.000]     4.6342 [2.000]     4.6343 [2.000]     4.6343 [2.000]
+[kpt   2   0   3]     4.6343 [2.000]     9.2682 [0.000]     9.2682 [0.000]     9.2682 [0.000]     9.2683 [0.000]
 [kpt   2   0   4]    11.8752 [0.000]    11.8752 [0.000]    11.8752 [0.000]    11.8752 [0.000]
 
 
@@ -936,227 +936,227 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6643 [2.000]    -4.6643 [2.000]    -4.6643 [2.000]    -4.6643 [2.000]    -1.7060 [2.000]
-[kpt   3   0   1]    -1.7060 [2.000]    -1.7060 [2.000]    -1.7060 [2.000]     4.7710 [2.000]     4.7710 [2.000]
-[kpt   3   0   2]     4.7710 [2.000]     4.7710 [2.000]     4.7710 [2.000]     4.7710 [2.000]     4.7710 [2.000]
-[kpt   3   0   3]     4.7710 [2.000]     8.4084 [0.000]     8.4084 [0.000]     8.4084 [0.000]     8.4084 [0.000]
+[kpt   3   0   0]    -4.6644 [2.000]    -4.6644 [2.000]    -4.6644 [2.000]    -4.6644 [2.000]    -1.7061 [2.000]
+[kpt   3   0   1]    -1.7061 [2.000]    -1.7061 [2.000]    -1.7061 [2.000]     4.7711 [2.000]     4.7711 [2.000]
+[kpt   3   0   2]     4.7711 [2.000]     4.7711 [2.000]     4.7711 [2.000]     4.7711 [2.000]     4.7711 [2.000]
+[kpt   3   0   3]     4.7711 [2.000]     8.4082 [0.000]     8.4082 [0.000]     8.4082 [0.000]     8.4082 [0.000]
 [kpt   3   0   4]    10.1928 [0.000]    10.1928 [0.000]    10.1928 [0.000]    10.1928 [0.000]
 
 
-spinup:  valence band maximum = 6.101585 eV, conduction band minumm = 7.322632 eV
-spinup:  Band gap = 1.221047 eV
+spinup:  valence band maximum = 6.101657 eV, conduction band minumm = 7.322543 eV
+spinup:  Band gap = 1.220886 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000200 seconds
+ Vdd took 0.001237 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.19  scf time:     7.00 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.56  scf time:    18.65 secs  RMS[dV]: ******** ]
 
 
-average potential <V> = 6.64e-07
+average potential <V> = 6.60e-07
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10181513 eV
-@@ EIGENVALUE SUM     =        0.580027 Ha
+FERMI ENERGY =      6.10188541 eV
+@@ EIGENVALUE SUM     =        0.579981 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240751 Ha
+@@ ELECTROSTATIC      =       -2.240739 Ha
 @@ VXC                =      -10.298721 Ha
-@@ EXC                =       -8.029936 Ha
-@@ FOCK               =       -1.683366 Ha
-@@ TOTAL ENERGY       =      -31.508090 Ha
-@@ estimated error    =        3.12e-08 Ha
+@@ EXC                =       -8.029897 Ha
+@@ FOCK               =       -1.683359 Ha
+@@ TOTAL ENERGY       =      -31.508092 Ha
+@@ estimated error    =        3.09e-08 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.23  scf time:     7.24 secs  RMS[dV]: 1.61e-05 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.82  scf time:    19.46 secs  RMS[dV]: 1.60e-05 ]
 
 
-average potential <V> = 3.45e-07
+average potential <V> = 3.42e-07
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10193287 eV
-@@ EIGENVALUE SUM     =        0.580133 Ha
+FERMI ENERGY =      6.10200221 eV
+@@ EIGENVALUE SUM     =        0.580087 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240867 Ha
+@@ ELECTROSTATIC      =       -2.240854 Ha
 @@ VXC                =      -10.298768 Ha
-@@ EXC                =       -8.029973 Ha
-@@ FOCK               =       -1.683366 Ha
-@@ TOTAL ENERGY       =      -31.508090 Ha
-@@ estimated error    =        3.93e-09 Ha
+@@ EXC                =       -8.029934 Ha
+@@ FOCK               =       -1.683359 Ha
+@@ TOTAL ENERGY       =      -31.508092 Ha
+@@ estimated error    =        3.88e-09 Ha
 
 Diagonalization using lapack for step=2  count=6
 
-@@ EIGENVALUE SUM     =        0.580133 Ha
+@@ EIGENVALUE SUM     =        0.580087 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240867 Ha
+@@ ELECTROSTATIC      =       -2.240854 Ha
 @@ VXC                =      -10.298768 Ha
-@@ EXC                =       -8.029973 Ha
-@@ FOCK               =       -1.683366 Ha
-@@ TOTAL ENERGY       =      -31.508090 Ha
-@@ estimated error    =        1.06e-10 Ha
+@@ EXC                =       -8.029934 Ha
+@@ FOCK               =       -1.683359 Ha
+@@ TOTAL ENERGY       =      -31.508092 Ha
+@@ estimated error    =        1.04e-10 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.27  scf time:     7.51 secs  RMS[dV]: 4.83e-06 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.84  scf time:    20.30 secs  RMS[dV]: 4.80e-06 ]
 
 
- Finished EXX inner loop in   3 scf steps, exx step time =   1.09, vexx_rms = 1.12e-06, exx_delta = 1.03e-08, total energy = -31.508089610 Ha
+ Finished EXX inner loop in   3 scf steps, exx step time =   3.27, vexx_rms = 1.12e-06, exx_delta = 8.96e-09, total energy = -31.508091984 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10173576 eV
-@@ EIGENVALUE SUM     =        0.580082 Ha
+FERMI ENERGY =      6.10180498 eV
+@@ EIGENVALUE SUM     =        0.580035 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240886 Ha
-@@ VXC                =      -10.298777 Ha
-@@ EXC                =       -8.029979 Ha
-@@ FOCK               =       -1.683569 Ha
-@@ TOTAL ENERGY       =      -31.507955 Ha
+@@ ELECTROSTATIC      =       -2.240873 Ha
+@@ VXC                =      -10.298776 Ha
+@@ EXC                =       -8.029940 Ha
+@@ FOCK               =       -1.683562 Ha
+@@ TOTAL ENERGY       =      -31.507958 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2580.112 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1571.626 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3133 [2.000]    -2.6145 [2.000]    -2.6145 [2.000]    -2.6145 [2.000]    -2.6145 [2.000]
-[kpt   0   0   1]    -2.6145 [2.000]    -2.6145 [2.000]     2.9111 [2.000]     2.9111 [2.000]     2.9111 [2.000]
-[kpt   0   0   2]     2.9111 [2.000]     2.9111 [2.000]     2.9111 [2.000]     6.1017 [2.000]     6.1017 [2.000]
-[kpt   0   0   3]     6.1017 [2.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]
-[kpt   0   0   4]     7.3228 [0.000]     9.4174 [0.000]     9.4174 [0.000]     9.4174 [0.000]
+[kpt   0   0   0]    -7.3134 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]
+[kpt   0   0   1]    -2.6146 [2.000]    -2.6146 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
+[kpt   0   0   2]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]     6.1018 [2.000]     6.1018 [2.000]
+[kpt   0   0   3]     6.1018 [2.000]     7.3227 [0.000]     7.3227 [0.000]     7.3227 [0.000]     7.3227 [0.000]
+[kpt   0   0   4]     7.3227 [0.000]     9.4174 [0.000]     9.4174 [0.000]     9.4174 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0896 [2.000]    -6.0896 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]
-[kpt   1   0   1]    -2.4215 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
-[kpt   1   0   2]     2.2726 [2.000]     2.2726 [2.000]     4.0219 [2.000]     4.0219 [2.000]     4.0219 [2.000]
-[kpt   1   0   3]     4.0219 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9427 [0.000]     9.9427 [0.000]
-[kpt   1   0   4]    11.1534 [0.000]    11.1555 [0.000]    11.1556 [0.000]    11.1560 [0.000]
+[kpt   1   0   0]    -6.0897 [2.000]    -6.0897 [2.000]    -2.4217 [2.000]    -2.4217 [2.000]    -2.4217 [2.000]
+[kpt   1   0   1]    -2.4217 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
+[kpt   1   0   2]     2.2725 [2.000]     2.2725 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
+[kpt   1   0   3]     4.0220 [2.000]     7.8169 [0.000]     7.8169 [0.000]     9.9426 [0.000]     9.9426 [0.000]
+[kpt   1   0   4]    11.1533 [0.000]    11.1535 [0.000]    11.1536 [0.000]    11.1537 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]     0.0311 [2.000]
-[kpt   2   0   1]     0.0311 [2.000]     0.0311 [2.000]     0.0311 [2.000]     1.9567 [2.000]     1.9567 [2.000]
+[kpt   2   0   0]    -4.9985 [2.000]    -4.9985 [2.000]    -4.9985 [2.000]    -4.9985 [2.000]     0.0310 [2.000]
+[kpt   2   0   1]     0.0310 [2.000]     0.0310 [2.000]     0.0310 [2.000]     1.9567 [2.000]     1.9567 [2.000]
 [kpt   2   0   2]     1.9567 [2.000]     1.9567 [2.000]     4.6344 [2.000]     4.6344 [2.000]     4.6344 [2.000]
-[kpt   2   0   3]     4.6344 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2686 [0.000]
-[kpt   2   0   4]    11.8754 [0.000]    11.8754 [0.000]    11.8754 [0.000]    11.8754 [0.000]
+[kpt   2   0   3]     4.6344 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]
+[kpt   2   0   4]    11.8754 [0.000]    11.8754 [0.000]    11.8755 [0.000]    11.8755 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -1.7058 [2.000]
-[kpt   3   0   1]    -1.7058 [2.000]    -1.7058 [2.000]    -1.7058 [2.000]     4.7712 [2.000]     4.7712 [2.000]
-[kpt   3   0   2]     4.7712 [2.000]     4.7712 [2.000]     4.7712 [2.000]     4.7712 [2.000]     4.7712 [2.000]
-[kpt   3   0   3]     4.7712 [2.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]
+[kpt   3   0   0]    -4.6642 [2.000]    -4.6642 [2.000]    -4.6642 [2.000]    -4.6642 [2.000]    -1.7059 [2.000]
+[kpt   3   0   1]    -1.7059 [2.000]    -1.7059 [2.000]    -1.7059 [2.000]     4.7713 [2.000]     4.7713 [2.000]
+[kpt   3   0   2]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]
+[kpt   3   0   3]     4.7713 [2.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]
 [kpt   3   0   4]    10.1930 [0.000]    10.1930 [0.000]    10.1930 [0.000]    10.1930 [0.000]
 
 
-spinup:  valence band maximum = 6.101736 eV, conduction band minumm = 7.322817 eV
-spinup:  Band gap = 1.221081 eV
+spinup:  valence band maximum = 6.101805 eV, conduction band minumm = 7.322726 eV
+spinup:  Band gap = 1.220921 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000524 seconds
+ Vdd took 0.000825 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.18  scf time:     8.08 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.59  scf time:    21.94 secs  RMS[dV]: ******** ]
 
 
 average potential <V> = 1.16e-07
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10177569 eV
-@@ EIGENVALUE SUM     =        0.580118 Ha
+FERMI ENERGY =      6.10184499 eV
+@@ EIGENVALUE SUM     =        0.580071 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240926 Ha
-@@ VXC                =      -10.298793 Ha
-@@ EXC                =       -8.029992 Ha
-@@ FOCK               =       -1.683569 Ha
-@@ TOTAL ENERGY       =      -31.507955 Ha
-@@ estimated error    =        1.02e-09 Ha
+@@ ELECTROSTATIC      =       -2.240913 Ha
+@@ VXC                =      -10.298792 Ha
+@@ EXC                =       -8.029953 Ha
+@@ FOCK               =       -1.683562 Ha
+@@ TOTAL ENERGY       =      -31.507958 Ha
+@@ estimated error    =        1.03e-09 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.24  scf time:     8.32 secs  RMS[dV]: 2.81e-06 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.78  scf time:    22.72 secs  RMS[dV]: 2.82e-06 ]
 
 
-average potential <V> = 7.09e-08
+average potential <V> = 7.08e-08
 Davidson converged in 2 steps
 
-FERMI ENERGY =      6.10179970 eV
-@@ EIGENVALUE SUM     =        0.580139 Ha
+FERMI ENERGY =      6.10186897 eV
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240950 Ha
+@@ ELECTROSTATIC      =       -2.240936 Ha
 @@ VXC                =      -10.298802 Ha
-@@ EXC                =       -8.029999 Ha
-@@ FOCK               =       -1.683569 Ha
-@@ TOTAL ENERGY       =      -31.507955 Ha
-@@ estimated error    =        1.62e-10 Ha
+@@ EXC                =       -8.029960 Ha
+@@ FOCK               =       -1.683562 Ha
+@@ TOTAL ENERGY       =      -31.507958 Ha
+@@ estimated error    =        1.61e-10 Ha
 
 Diagonalization using lapack for step=2  count=7
 
-@@ EIGENVALUE SUM     =        0.580139 Ha
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240950 Ha
+@@ ELECTROSTATIC      =       -2.240936 Ha
 @@ VXC                =      -10.298802 Ha
-@@ EXC                =       -8.029999 Ha
-@@ FOCK               =       -1.683569 Ha
-@@ TOTAL ENERGY       =      -31.507955 Ha
-@@ estimated error    =        2.14e-12 Ha
+@@ EXC                =       -8.029960 Ha
+@@ FOCK               =       -1.683562 Ha
+@@ TOTAL ENERGY       =      -31.507958 Ha
+@@ estimated error    =        2.30e-12 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.27  scf time:     8.59 secs  RMS[dV]: 9.42e-07 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.81  scf time:    23.53 secs  RMS[dV]: 9.37e-07 ]
 
 
- Finished EXX inner loop in   3 scf steps, exx step time =   1.09, vexx_rms = 2.23e-07, exx_delta = 3.91e-10, total energy = -31.507955106 Ha
+ Finished EXX inner loop in   3 scf steps, exx step time =   3.24, vexx_rms = 2.22e-07, exx_delta = 5.55e-10, total energy = -31.507957698 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10175743 eV
-@@ EIGENVALUE SUM     =        0.580127 Ha
+FERMI ENERGY =      6.10182692 eV
+@@ EIGENVALUE SUM     =        0.580081 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240951 Ha
-@@ VXC                =      -10.298803 Ha
-@@ EXC                =       -8.030000 Ha
-@@ FOCK               =       -1.683610 Ha
-@@ TOTAL ENERGY       =      -31.507927 Ha
+@@ ELECTROSTATIC      =       -2.240938 Ha
+@@ VXC                =      -10.298802 Ha
+@@ EXC                =       -8.029961 Ha
+@@ FOCK               =       -1.683603 Ha
+@@ TOTAL ENERGY       =      -31.507930 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2270.945 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1583.493 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3132 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]
-[kpt   0   0   1]    -2.6144 [2.000]    -2.6144 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
+[kpt   0   0   0]    -7.3134 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]
+[kpt   0   0   1]    -2.6146 [2.000]    -2.6146 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
 [kpt   0   0   2]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]     6.1018 [2.000]     6.1018 [2.000]
 [kpt   0   0   3]     6.1018 [2.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]
 [kpt   0   0   4]     7.3228 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
@@ -1166,147 +1166,147 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0896 [2.000]    -6.0895 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]
-[kpt   1   0   1]    -2.4215 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
-[kpt   1   0   2]     2.2726 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
-[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9427 [0.000]     9.9427 [0.000]
-[kpt   1   0   4]    11.1191 [0.000]    11.1198 [0.000]    11.1198 [0.000]    11.1200 [0.000]
+[kpt   1   0   0]    -6.0897 [2.000]    -6.0897 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]
+[kpt   1   0   1]    -2.4216 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
+[kpt   1   0   2]     2.2725 [2.000]     2.2725 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
+[kpt   1   0   3]     4.0220 [2.000]     7.8169 [0.000]     7.8169 [0.000]     9.9426 [0.000]     9.9426 [0.000]
+[kpt   1   0   4]    11.1205 [0.000]    11.1206 [0.000]    11.1206 [0.000]    11.1206 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]     0.0311 [2.000]
-[kpt   2   0   1]     0.0311 [2.000]     0.0311 [2.000]     0.0311 [2.000]     1.9568 [2.000]     1.9568 [2.000]
-[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6344 [2.000]     4.6344 [2.000]     4.6344 [2.000]
-[kpt   2   0   3]     4.6344 [2.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]
-[kpt   2   0   4]    11.8754 [0.000]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]
+[kpt   2   0   0]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]     0.0310 [2.000]
+[kpt   2   0   1]     0.0310 [2.000]     0.0310 [2.000]     0.0310 [2.000]     1.9568 [2.000]     1.9568 [2.000]
+[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6345 [2.000]     4.6345 [2.000]     4.6345 [2.000]
+[kpt   2   0   3]     4.6345 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]
+[kpt   2   0   4]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -1.7058 [2.000]
+[kpt   3   0   0]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -1.7058 [2.000]
 [kpt   3   0   1]    -1.7058 [2.000]    -1.7058 [2.000]    -1.7058 [2.000]     4.7713 [2.000]     4.7713 [2.000]
 [kpt   3   0   2]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]
-[kpt   3   0   3]     4.7713 [2.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]
+[kpt   3   0   3]     4.7713 [2.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]
 [kpt   3   0   4]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]
 
 
-spinup:  valence band maximum = 6.101757 eV, conduction band minumm = 7.322850 eV
-spinup:  Band gap = 1.221092 eV
+spinup:  valence band maximum = 6.101827 eV, conduction band minumm = 7.322759 eV
+spinup:  Band gap = 1.220932 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000296 seconds
+ Vdd took 0.000932 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.18  scf time:     9.15 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.58  scf time:    25.18 secs  RMS[dV]: ******** ]
 
 
 average potential <V> = 2.26e-08
 Davidson converged in 3 steps
 
-FERMI ENERGY =      6.10176523 eV
-@@ EIGENVALUE SUM     =        0.580134 Ha
+FERMI ENERGY =      6.10183472 eV
+@@ EIGENVALUE SUM     =        0.580088 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240959 Ha
+@@ ELECTROSTATIC      =       -2.240946 Ha
 @@ VXC                =      -10.298806 Ha
-@@ EXC                =       -8.030002 Ha
-@@ FOCK               =       -1.683610 Ha
-@@ TOTAL ENERGY       =      -31.507927 Ha
-@@ estimated error    =        3.95e-11 Ha
+@@ EXC                =       -8.029963 Ha
+@@ FOCK               =       -1.683603 Ha
+@@ TOTAL ENERGY       =      -31.507930 Ha
+@@ estimated error    =        3.96e-11 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.22  scf time:     9.37 secs  RMS[dV]: 5.46e-07 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.75  scf time:    25.93 secs  RMS[dV]: 5.47e-07 ]
 
 
-average potential <V> = 1.36e-08
+average potential <V> = 1.38e-08
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176982 eV
-@@ EIGENVALUE SUM     =        0.580139 Ha
+FERMI ENERGY =      6.10183937 eV
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240963 Ha
-@@ VXC                =      -10.298808 Ha
-@@ EXC                =       -8.030004 Ha
-@@ FOCK               =       -1.683610 Ha
-@@ TOTAL ENERGY       =      -31.507927 Ha
-@@ estimated error    =        6.14e-12 Ha
+@@ ELECTROSTATIC      =       -2.240950 Ha
+@@ VXC                =      -10.298807 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683603 Ha
+@@ TOTAL ENERGY       =      -31.507930 Ha
+@@ estimated error    =        6.25e-12 Ha
 
 Diagonalization using lapack for step=2  count=8
 
-@@ EIGENVALUE SUM     =        0.580139 Ha
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240963 Ha
-@@ VXC                =      -10.298808 Ha
-@@ EXC                =       -8.030004 Ha
-@@ FOCK               =       -1.683610 Ha
-@@ TOTAL ENERGY       =      -31.507927 Ha
-@@ estimated error    =        1.08e-13 Ha
+@@ ELECTROSTATIC      =       -2.240950 Ha
+@@ VXC                =      -10.298807 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683603 Ha
+@@ TOTAL ENERGY       =      -31.507930 Ha
+@@ estimated error    =        1.03e-13 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.26  scf time:     9.63 secs  RMS[dV]: 1.80e-07 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.76  scf time:    26.69 secs  RMS[dV]: 1.80e-07 ]
 
 
- Finished EXX inner loop in   3 scf steps, exx step time =   1.04, vexx_rms = 4.37e-08, exx_delta = -2.05e-10, total energy = -31.507927187 Ha
+ Finished EXX inner loop in   3 scf steps, exx step time =   3.18, vexx_rms = 4.37e-08, exx_delta = -4.25e-11, total energy = -31.507929908 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176171 eV
-@@ EIGENVALUE SUM     =        0.580136 Ha
+FERMI ENERGY =      6.10183122 eV
+@@ EIGENVALUE SUM     =        0.580090 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240964 Ha
+@@ ELECTROSTATIC      =       -2.240950 Ha
 @@ VXC                =      -10.298808 Ha
-@@ EXC                =       -8.030004 Ha
-@@ FOCK               =       -1.683618 Ha
-@@ TOTAL ENERGY       =      -31.507922 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683611 Ha
+@@ TOTAL ENERGY       =      -31.507925 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2316.654 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1593.384 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3132 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]
-[kpt   0   0   1]    -2.6144 [2.000]    -2.6144 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
+[kpt   0   0   0]    -7.3134 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]
+[kpt   0   0   1]    -2.6146 [2.000]    -2.6146 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
 [kpt   0   0   2]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]     6.1018 [2.000]     6.1018 [2.000]
-[kpt   0   0   3]     6.1018 [2.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]
-[kpt   0   0   4]     7.3229 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
+[kpt   0   0   3]     6.1018 [2.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]
+[kpt   0   0   4]     7.3228 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0895 [2.000]    -6.0895 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]
-[kpt   1   0   1]    -2.4215 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
-[kpt   1   0   2]     2.2726 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
-[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9427 [0.000]     9.9427 [0.000]
-[kpt   1   0   4]    11.1138 [0.000]    11.1143 [0.000]    11.1143 [0.000]    11.1144 [0.000]
+[kpt   1   0   0]    -6.0897 [2.000]    -6.0897 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]
+[kpt   1   0   1]    -2.4216 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
+[kpt   1   0   2]     2.2725 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
+[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9426 [0.000]     9.9426 [0.000]
+[kpt   1   0   4]    11.1151 [0.000]    11.1151 [0.000]    11.1151 [0.000]    11.1151 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]     0.0311 [2.000]
+[kpt   2   0   0]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]     0.0310 [2.000]
 [kpt   2   0   1]     0.0311 [2.000]     0.0311 [2.000]     0.0311 [2.000]     1.9568 [2.000]     1.9568 [2.000]
-[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6344 [2.000]     4.6344 [2.000]     4.6344 [2.000]
-[kpt   2   0   3]     4.6344 [2.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]
+[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6345 [2.000]     4.6345 [2.000]     4.6345 [2.000]
+[kpt   2   0   3]     4.6345 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]
 [kpt   2   0   4]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]
 
 
@@ -1314,125 +1314,125 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -1.7058 [2.000]
+[kpt   3   0   0]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -1.7058 [2.000]
 [kpt   3   0   1]    -1.7058 [2.000]    -1.7058 [2.000]    -1.7058 [2.000]     4.7713 [2.000]     4.7713 [2.000]
 [kpt   3   0   2]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]
-[kpt   3   0   3]     4.7713 [2.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]
+[kpt   3   0   3]     4.7713 [2.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]
 [kpt   3   0   4]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]
 
 
-spinup:  valence band maximum = 6.101762 eV, conduction band minumm = 7.322856 eV
-spinup:  Band gap = 1.221094 eV
+spinup:  valence band maximum = 6.101831 eV, conduction band minumm = 7.322765 eV
+spinup:  Band gap = 1.220934 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000279 seconds
+ Vdd took 0.000282 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.17  scf time:    10.19 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.58  scf time:    28.35 secs  RMS[dV]: ******** ]
 
 
-average potential <V> = 4.33e-09
+average potential <V> = 4.34e-09
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176321 eV
-@@ EIGENVALUE SUM     =        0.580138 Ha
+FERMI ENERGY =      6.10183272 eV
+@@ EIGENVALUE SUM     =        0.580091 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240965 Ha
-@@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030004 Ha
-@@ FOCK               =       -1.683618 Ha
-@@ TOTAL ENERGY       =      -31.507922 Ha
+@@ ELECTROSTATIC      =       -2.240952 Ha
+@@ VXC                =      -10.298808 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683611 Ha
+@@ TOTAL ENERGY       =      -31.507925 Ha
 @@ estimated error    =        1.47e-12 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.17  scf time:    10.36 secs  RMS[dV]: 1.04e-07 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.54  scf time:    28.89 secs  RMS[dV]: 1.04e-07 ]
 
 
 average potential <V> = 2.81e-09
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176417 eV
-@@ EIGENVALUE SUM     =        0.580139 Ha
+FERMI ENERGY =      6.10183368 eV
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240966 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
 @@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683618 Ha
-@@ TOTAL ENERGY       =      -31.507922 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683611 Ha
+@@ TOTAL ENERGY       =      -31.507925 Ha
 @@ estimated error    =        2.40e-13 Ha
 
 Diagonalization using lapack for step=2  count=9
 
-@@ EIGENVALUE SUM     =        0.580139 Ha
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240966 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
 @@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683618 Ha
-@@ TOTAL ENERGY       =      -31.507922 Ha
-@@ estimated error    =        2.57e-15 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683611 Ha
+@@ TOTAL ENERGY       =      -31.507925 Ha
+@@ estimated error    =        2.61e-15 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   2/100  step time:   0.25  scf time:    10.61 secs  RMS[dV]: 3.40e-08 ]
+ quench: [md:   0/100  scf:   2/100  step time:   0.75  scf time:    29.64 secs  RMS[dV]: 3.39e-08 ]
 
 
- Finished EXX inner loop in   3 scf steps, exx step time =   0.99, vexx_rms = 8.26e-09, exx_delta = 2.90e-10, total energy = -31.507921875 Ha
+ Finished EXX inner loop in   3 scf steps, exx step time =   2.92, vexx_rms = 8.25e-09, exx_delta = 1.28e-10, total energy = -31.507924607 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176250 eV
-@@ EIGENVALUE SUM     =        0.580138 Ha
+FERMI ENERGY =      6.10183201 eV
+@@ EIGENVALUE SUM     =        0.580091 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240966 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
 @@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683620 Ha
-@@ TOTAL ENERGY       =      -31.507921 Ha
+@@ EXC                =       -8.029965 Ha
+@@ FOCK               =       -1.683612 Ha
+@@ TOTAL ENERGY       =      -31.507924 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2262.236 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1814.926 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3132 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]
-[kpt   0   0   1]    -2.6144 [2.000]    -2.6144 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
+[kpt   0   0   0]    -7.3134 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]
+[kpt   0   0   1]    -2.6146 [2.000]    -2.6146 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
 [kpt   0   0   2]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]     6.1018 [2.000]     6.1018 [2.000]
-[kpt   0   0   3]     6.1018 [2.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]
-[kpt   0   0   4]     7.3229 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
+[kpt   0   0   3]     6.1018 [2.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]
+[kpt   0   0   4]     7.3228 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0895 [2.000]    -6.0895 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]
-[kpt   1   0   1]    -2.4215 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
-[kpt   1   0   2]     2.2726 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
-[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9427 [0.000]     9.9427 [0.000]
-[kpt   1   0   4]    11.1113 [0.000]    11.1116 [0.000]    11.1117 [0.000]    11.1117 [0.000]
+[kpt   1   0   0]    -6.0897 [2.000]    -6.0897 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]
+[kpt   1   0   1]    -2.4216 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
+[kpt   1   0   2]     2.2725 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
+[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9426 [0.000]     9.9426 [0.000]
+[kpt   1   0   4]    11.1122 [0.000]    11.1122 [0.000]    11.1123 [0.000]    11.1123 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]     0.0311 [2.000]
+[kpt   2   0   0]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]     0.0310 [2.000]
 [kpt   2   0   1]     0.0311 [2.000]     0.0311 [2.000]     0.0311 [2.000]     1.9568 [2.000]     1.9568 [2.000]
-[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6344 [2.000]     4.6344 [2.000]     4.6344 [2.000]
-[kpt   2   0   3]     4.6344 [2.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]
+[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6345 [2.000]     4.6345 [2.000]     4.6345 [2.000]
+[kpt   2   0   3]     4.6345 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]
 [kpt   2   0   4]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]
 
 
@@ -1440,110 +1440,110 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -1.7058 [2.000]
+[kpt   3   0   0]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -1.7058 [2.000]
 [kpt   3   0   1]    -1.7058 [2.000]    -1.7058 [2.000]    -1.7058 [2.000]     4.7713 [2.000]     4.7713 [2.000]
 [kpt   3   0   2]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]
-[kpt   3   0   3]     4.7713 [2.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]
+[kpt   3   0   3]     4.7713 [2.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]
 [kpt   3   0   4]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]
 
 
-spinup:  valence band maximum = 6.101762 eV, conduction band minumm = 7.322857 eV
-spinup:  Band gap = 1.221094 eV
+spinup:  valence band maximum = 6.101832 eV, conduction band minumm = 7.322766 eV
+spinup:  Band gap = 1.220934 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000324 seconds
+ Vdd took 0.000286 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.19  scf time:    11.20 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.57  scf time:    31.26 secs  RMS[dV]: ******** ]
 
 
 average potential <V> = 6.78e-10
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176273 eV
-@@ EIGENVALUE SUM     =        0.580138 Ha
+FERMI ENERGY =      6.10183224 eV
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240966 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
 @@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683620 Ha
-@@ TOTAL ENERGY       =      -31.507921 Ha
-@@ estimated error    =        3.76e-14 Ha
+@@ EXC                =       -8.029966 Ha
+@@ FOCK               =       -1.683612 Ha
+@@ TOTAL ENERGY       =      -31.507924 Ha
+@@ estimated error    =        3.72e-14 Ha
 
 Diagonalization using lapack for step=1  count=10
 
-@@ EIGENVALUE SUM     =        0.580138 Ha
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240966 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
 @@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683620 Ha
-@@ TOTAL ENERGY       =      -31.507921 Ha
+@@ EXC                =       -8.029966 Ha
+@@ FOCK               =       -1.683612 Ha
+@@ TOTAL ENERGY       =      -31.507924 Ha
 @@ estimated error    =        1.01e-14 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.28  scf time:    11.48 secs  RMS[dV]: 1.65e-08 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.74  scf time:    32.00 secs  RMS[dV]: 1.65e-08 ]
 
 
- EXX outer loop: switching Vexx to double precision FFTs (vexx_rms 8.26e-09)
- Finished EXX inner loop in   2 scf steps, exx step time =   0.92, vexx_rms = 1.89e-09, exx_delta = 3.30e-08, total energy = -31.507920832 Ha
+ EXX outer loop: switching Vexx to double precision FFTs (vexx_rms 8.25e-09)
+ Finished EXX inner loop in   2 scf steps, exx step time =   2.62, vexx_rms = 1.95e-09, exx_delta = 3.57e-08, total energy = -31.507923564 Ha
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176254 eV
-@@ EIGENVALUE SUM     =        0.580138 Ha
+FERMI ENERGY =      6.10183205 eV
+@@ EIGENVALUE SUM     =        0.580091 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240967 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
 @@ VXC                =      -10.298809 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683620 Ha
-@@ TOTAL ENERGY       =      -31.507921 Ha
+@@ EXC                =       -8.029966 Ha
+@@ FOCK               =       -1.683612 Ha
+@@ TOTAL ENERGY       =      -31.507923 Ha
 @@ estimated error    =   ****************
 Charge density mixing: Broyden
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2178.681 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1705.696 Mbps 
 WriteRestart: writing took 0.0 seconds 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   0   0]    -7.3132 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]
-[kpt   0   0   1]    -2.6144 [2.000]    -2.6144 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
+[kpt   0   0   0]    -7.3134 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]
+[kpt   0   0   1]    -2.6146 [2.000]    -2.6146 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
 [kpt   0   0   2]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]     6.1018 [2.000]     6.1018 [2.000]
-[kpt   0   0   3]     6.1018 [2.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]
-[kpt   0   0   4]     7.3229 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
+[kpt   0   0   3]     6.1018 [2.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]
+[kpt   0   0   4]     7.3228 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   0   0]    -6.0895 [2.000]    -6.0895 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]
-[kpt   1   0   1]    -2.4215 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
-[kpt   1   0   2]     2.2726 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
-[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9427 [0.000]     9.9427 [0.000]
-[kpt   1   0   4]    11.1098 [0.000]    11.1101 [0.000]    11.1102 [0.000]    11.1102 [0.000]
+[kpt   1   0   0]    -6.0897 [2.000]    -6.0897 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]
+[kpt   1   0   1]    -2.4216 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
+[kpt   1   0   2]     2.2725 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
+[kpt   1   0   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9426 [0.000]     9.9426 [0.000]
+[kpt   1   0   4]    11.1106 [0.000]    11.1106 [0.000]    11.1106 [0.000]    11.1106 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   0   0]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]     0.0311 [2.000]
+[kpt   2   0   0]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]     0.0310 [2.000]
 [kpt   2   0   1]     0.0311 [2.000]     0.0311 [2.000]     0.0311 [2.000]     1.9568 [2.000]     1.9568 [2.000]
-[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6344 [2.000]     4.6344 [2.000]     4.6344 [2.000]
-[kpt   2   0   3]     4.6344 [2.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]
+[kpt   2   0   2]     1.9568 [2.000]     1.9568 [2.000]     4.6345 [2.000]     4.6345 [2.000]     4.6345 [2.000]
+[kpt   2   0   3]     4.6345 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]
 [kpt   2   0   4]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]
 
 
@@ -1551,101 +1551,101 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   0   0]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -1.7058 [2.000]
+[kpt   3   0   0]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -1.7058 [2.000]
 [kpt   3   0   1]    -1.7058 [2.000]    -1.7058 [2.000]    -1.7058 [2.000]     4.7713 [2.000]     4.7713 [2.000]
 [kpt   3   0   2]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]
-[kpt   3   0   3]     4.7713 [2.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]
+[kpt   3   0   3]     4.7713 [2.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]
 [kpt   3   0   4]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]
 
 
-spinup:  valence band maximum = 6.101763 eV, conduction band minumm = 7.322857 eV
-spinup:  Band gap = 1.221094 eV
+spinup:  valence band maximum = 6.101832 eV, conduction band minumm = 7.322767 eV
+spinup:  Band gap = 1.220934 eV
 
 Total charge in supercell =      32.00000000
 
- Vdd took 0.000382 seconds
+ Vdd took 0.000776 seconds
 
 
 VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
 
       Ion  Species      Charge
-       1     Si          -0.005
-       2     Si          -0.009
-       3     Si          -0.012
-       4     Si          -0.015
-       5     Si           0.015
-       6     Si           0.011
-       7     Si           0.009
-       8     Si           0.006
- quench: [md:   0/100  scf:   0/100  step time:   0.19  scf time:    12.12 secs  RMS[dV]: ******** ]
+       1     Si          -0.007
+       2     Si          -0.011
+       3     Si          -0.014
+       4     Si          -0.018
+       5     Si           0.017
+       6     Si           0.014
+       7     Si           0.011
+       8     Si           0.009
+ quench: [md:   0/100  scf:   0/100  step time:   0.57  scf time:    33.89 secs  RMS[dV]: ******** ]
 
 
-average potential <V> = 1.56e-10
+average potential <V> = 1.57e-10
 Davidson converged in 1 steps
 
-FERMI ENERGY =      6.10176259 eV
-@@ EIGENVALUE SUM     =        0.580138 Ha
+FERMI ENERGY =      6.10183210 eV
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240967 Ha
-@@ VXC                =      -10.298810 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683620 Ha
-@@ TOTAL ENERGY       =      -31.507921 Ha
-@@ estimated error    =        2.35e-15 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
+@@ VXC                =      -10.298809 Ha
+@@ EXC                =       -8.029966 Ha
+@@ FOCK               =       -1.683612 Ha
+@@ TOTAL ENERGY       =      -31.507923 Ha
+@@ estimated error    =        2.38e-15 Ha
 
 Diagonalization using lapack for step=1  count=11
 
-@@ EIGENVALUE SUM     =        0.580138 Ha
+@@ EIGENVALUE SUM     =        0.580092 Ha
 @@ ION_ION            =      -33.799517 Ha
-@@ ELECTROSTATIC      =       -2.240967 Ha
-@@ VXC                =      -10.298810 Ha
-@@ EXC                =       -8.030005 Ha
-@@ FOCK               =       -1.683620 Ha
-@@ TOTAL ENERGY       =      -31.507921 Ha
-@@ estimated error    =        7.65e-16 Ha
+@@ ELECTROSTATIC      =       -2.240953 Ha
+@@ VXC                =      -10.298809 Ha
+@@ EXC                =       -8.029966 Ha
+@@ FOCK               =       -1.683612 Ha
+@@ TOTAL ENERGY       =      -31.507923 Ha
+@@ estimated error    =        7.52e-16 Ha
 Charge density mixing: Broyden
- quench: [md:   0/100  scf:   1/100  step time:   0.25  scf time:    12.37 secs  RMS[dV]: 4.01e-09 ]
+ quench: [md:   0/100  scf:   1/100  step time:   0.75  scf time:    34.64 secs  RMS[dV]: 3.98e-09 ]
 
 
  EXX outer loop converged: vexx_rms below exx_convergence_criterion
- Finished EXX outer loop in   9 exx steps, elapsed time =  12.78, vexx_rms = 5.71e-10, exx_delta = -4.41e-13, total energy = -31.507920704 Ha
+ Finished EXX outer loop in   9 exx steps, elapsed time =  35.94, vexx_rms = 5.74e-10, exx_delta = 5.60e-13, total energy = -31.507923442 Ha
 
- Convergence criterion reached: potential RMS (4.01e-09) is lower than threshold (1.00e-07)
+ Convergence criterion reached: potential RMS (3.98e-09) is lower than threshold (1.00e-07)
 
 potential convergence has been achieved. stopping ...
 
-[   0   2    2       14 ] common_prototypes1.h: 
-final total energy from eig sum =     -31.50792070 Ha
+[   0   2    2       38 ] common_prototypes1.h: 
+final total energy from eig sum =     -31.50792344 Ha
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
 
-[kpt   0   2   0]    -7.3132 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]    -2.6144 [2.000]
-[kpt   0   2   1]    -2.6144 [2.000]    -2.6144 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
+[kpt   0   2   0]    -7.3134 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]    -2.6146 [2.000]
+[kpt   0   2   1]    -2.6146 [2.000]    -2.6146 [2.000]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]
 [kpt   0   2   2]     2.9112 [2.000]     2.9112 [2.000]     2.9112 [2.000]     6.1018 [2.000]     6.1018 [2.000]
-[kpt   0   2   3]     6.1018 [2.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]     7.3229 [0.000]
-[kpt   0   2   4]     7.3229 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
+[kpt   0   2   3]     6.1018 [2.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]     7.3228 [0.000]
+[kpt   0   2   4]     7.3228 [0.000]     9.4175 [0.000]     9.4175 [0.000]     9.4175 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  1]:       0.000000      0.000000      0.500000
 
-[kpt   1   2   0]    -6.0895 [2.000]    -6.0895 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]    -2.4215 [2.000]
-[kpt   1   2   1]    -2.4215 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
-[kpt   1   2   2]     2.2726 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
-[kpt   1   2   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9427 [0.000]     9.9427 [0.000]
-[kpt   1   2   4]    11.1092 [0.000]    11.1095 [0.000]    11.1095 [0.000]    11.1096 [0.000]
+[kpt   1   2   0]    -6.0897 [2.000]    -6.0897 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]    -2.4216 [2.000]
+[kpt   1   2   1]    -2.4216 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]     1.8240 [2.000]
+[kpt   1   2   2]     2.2725 [2.000]     2.2726 [2.000]     4.0220 [2.000]     4.0220 [2.000]     4.0220 [2.000]
+[kpt   1   2   3]     4.0220 [2.000]     7.8170 [0.000]     7.8170 [0.000]     9.9426 [0.000]     9.9426 [0.000]
+[kpt   1   2   4]    11.1099 [0.000]    11.1099 [0.000]    11.1099 [0.000]    11.1100 [0.000]
 
 
 
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0.500000
 
-[kpt   2   2   0]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]    -4.9983 [2.000]     0.0311 [2.000]
+[kpt   2   2   0]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]    -4.9984 [2.000]     0.0310 [2.000]
 [kpt   2   2   1]     0.0311 [2.000]     0.0311 [2.000]     0.0311 [2.000]     1.9568 [2.000]     1.9568 [2.000]
-[kpt   2   2   2]     1.9568 [2.000]     1.9568 [2.000]     4.6344 [2.000]     4.6344 [2.000]     4.6344 [2.000]
-[kpt   2   2   3]     4.6344 [2.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]     9.2686 [0.000]
+[kpt   2   2   2]     1.9568 [2.000]     1.9568 [2.000]     4.6345 [2.000]     4.6345 [2.000]     4.6345 [2.000]
+[kpt   2   2   3]     4.6345 [2.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]     9.2685 [0.000]
 [kpt   2   2   4]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]    11.8755 [0.000]
 
 
@@ -1653,15 +1653,15 @@ KOHN SHAM EIGENVALUES [eV] AT K-POINT [  2]:       0.000000      0.500000      0
 
 KOHN SHAM EIGENVALUES [eV] AT K-POINT [  3]:       0.500000      0.500000      0.500000
 
-[kpt   3   2   0]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -4.6640 [2.000]    -1.7058 [2.000]
+[kpt   3   2   0]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -4.6641 [2.000]    -1.7058 [2.000]
 [kpt   3   2   1]    -1.7058 [2.000]    -1.7058 [2.000]    -1.7058 [2.000]     4.7713 [2.000]     4.7713 [2.000]
 [kpt   3   2   2]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]     4.7713 [2.000]
-[kpt   3   2   3]     4.7713 [2.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]     8.4087 [0.000]
+[kpt   3   2   3]     4.7713 [2.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]     8.4085 [0.000]
 [kpt   3   2   4]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]    10.1931 [0.000]
 
 
-spinup:  valence band maximum = 6.101763 eV, conduction band minumm = 7.322857 eV
-spinup:  Band gap = 1.221094 eV
+spinup:  valence band maximum = 6.101832 eV, conduction band minumm = 7.322767 eV
+spinup:  Band gap = 1.220934 eV
 
 Total charge in supercell =      32.00000000
 
@@ -1673,55 +1673,55 @@ SUM FORCE =     0.000000000000      0.000000000000      0.000000000000
   Charge analysis using: Voronoi Deformation Density
 
 @ION  Ion  Species       X           Y           Z       Charge  Mag       FX          FY         FZ      Movable
-@ION    1    Si      0.0000000   0.0000000   0.0000000   -0.005  0.000   0.0000000   0.0000000  -0.0000000  1 1 1
-@ION    2    Si      5.1000000   5.1000000   0.0000000   -0.009  0.000  -0.0000000  -0.0000000  -0.0000000  1 1 1
-@ION    3    Si      0.0000000   5.1000000   5.1000000   -0.012  0.000   0.0000000  -0.0000000   0.0000000  1 1 1
-@ION    4    Si      5.1000000   0.0000000   5.1000000   -0.015  0.000  -0.0000000   0.0000000   0.0000000  1 1 1
-@ION    5    Si      2.5500000   2.5500000   2.5500000    0.015  0.000   0.0000000   0.0000000   0.0000000  1 1 1
-@ION    6    Si      7.6500000   7.6500000   2.5500000    0.011  0.000  -0.0000000  -0.0000000   0.0000000  1 1 1
-@ION    7    Si      2.5500000   7.6500000   7.6500000    0.009  0.000   0.0000000  -0.0000000  -0.0000000  1 1 1
-@ION    8    Si      7.6500000   2.5500000   7.6500000    0.006  0.000  -0.0000000   0.0000000  -0.0000000  1 1 1
+@ION    1    Si      0.0000000   0.0000000   0.0000000   -0.007  0.000  -0.0000000  -0.0000000   0.0000000  1 1 1
+@ION    2    Si      5.1000000   5.1000000   0.0000000   -0.011  0.000   0.0000000   0.0000000   0.0000000  1 1 1
+@ION    3    Si      0.0000000   5.1000000   5.1000000   -0.014  0.000  -0.0000000   0.0000000  -0.0000000  1 1 1
+@ION    4    Si      5.1000000   0.0000000   5.1000000   -0.018  0.000   0.0000000  -0.0000000  -0.0000000  1 1 1
+@ION    5    Si      2.5500000   2.5500000   2.5500000    0.017  0.000  -0.0000000  -0.0000000  -0.0000000  1 1 1
+@ION    6    Si      7.6500000   7.6500000   2.5500000    0.014  0.000   0.0000000   0.0000000  -0.0000000  1 1 1
+@ION    7    Si      2.5500000   7.6500000   7.6500000    0.011  0.000  -0.0000000   0.0000000   0.0000000  1 1 1
+@ION    8    Si      7.6500000   2.5500000   7.6500000    0.009  0.000   0.0000000  -0.0000000   0.0000000  1 1 1
 
  mean FX      =   0.00000000 Ha/a0
  mean FY      =   0.00000000 Ha/a0
  mean FZ      =   0.00000000 Ha/a0
 
- max FX       =   0.00000000 Ha/a0   (ion 1)
- max FY       =   0.00000000 Ha/a0   (ion 5)
- max FZ       =   0.00000000 Ha/a0   (ion 1)
+ max FX       =   0.00000000 Ha/a0   (ion 5)
+ max FY       =   0.00000000 Ha/a0   (ion 1)
+ max FZ       =   0.00000000 Ha/a0   (ion 5)
  max F[x,y,z] =   0.00000000 Ha/a0
- max |F|      =   0.00000000 Ha/a0   (ion 1)
+ max |F|      =   0.00000000 Ha/a0   (ion 5)
 
- volume and energy per atom =        19.65685015       -107.17176813 eV
+ volume and energy per atom =        19.65685015       -107.17177745 eV
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2321.212 Mbps 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1443.944 Mbps 
 WriteRestart: writing took 0.0 seconds 
 WriteRestart: Restart file Waves/wave.out opened...
-WriteData: total size of each of the 4 files = 4.5 Mb
-WriteData: writing took 0.0 seconds, writing speed 2688.903 Mbps 
-WriteRestart: writing took 0.1 seconds 
+WriteData: total size of each of the 2 files = 9.0 Mb
+WriteData: writing took 0.0 seconds, writing speed 1635.635 Mbps 
+WriteRestart: writing took 0.0 seconds 
 
 
 --------TIMING INFORMATION FOR Processor owned the most atoms----------------
                                         Total time               Per SCF/step
 
-1-TOTAL                                            13.90                6.95
+1-TOTAL                                            38.28               19.14
 -----------------------------------------------------------------------------
-  1-TOTAL: Init                                     0.91                0.45
-  1-TOTAL: run                                     12.99                6.49
+  1-TOTAL: Init                                     1.96                0.98
+  1-TOTAL: run                                     36.32               18.16
   ---------------------------------------------------------------------------
-    1-TOTAL: run: Force                             0.05                0.03
-    1-TOTAL: run: Scf steps                         7.71                3.85
+    1-TOTAL: run: Force                             0.26                0.13
+    1-TOTAL: run: Scf steps                        24.64               12.32
 
-2-Force                                             0.05                0.03
+2-Force                                             0.26                0.13
 -----------------------------------------------------------------------------
   2-Force: core correction                          0.00                0.00
   2-Force: corrections                              0.00                0.00
-  2-Force: ion-ion                                  0.01                0.01
-  2-Force: local                                    0.02                0.01
-  2-Force: non-local                                0.02                0.01
-  2-Force: non-local-betaxpsi                       0.01                0.00
+  2-Force: ion-ion                                  0.11                0.06
+  2-Force: local                                    0.07                0.03
+  2-Force: non-local                                0.08                0.04
+  2-Force: non-local-betaxpsi                       0.02                0.01
   2-Force: non-local-get gamma                      0.00                0.00
   2-Force: non-local-nlforce_par_Q                  0.00                0.00
   2-Force: non-local-nlforce_par_gamma              0.00                0.00
@@ -1730,141 +1730,139 @@ WriteRestart: writing took 0.1 seconds
   2-Force: non-local-veff grad                      0.00                0.00
   2-Force: symmetrization                           0.00                0.00
 
-2-Init                                              0.91                0.45
+2-Init                                              1.96                0.98
 -----------------------------------------------------------------------------
-  2-Init: KpointClass                               0.39                0.19
-  2-Init: LcaoGetPsi                                0.01                0.01
-  2-Init: LcaoGetRho                                0.08                0.04
-  2-Init: ReinitIonicPotentials                     0.03                0.02
-  2-Init: betaxpsi                                  0.01                0.00
-  2-Init: exchange/correlation                      0.03                0.01
-  2-Init: hartree                                   0.01                0.00
+  2-Init: KpointClass                               0.53                0.26
+  2-Init: LcaoGetPsi                                0.03                0.01
+  2-Init: LcaoGetRho                                0.22                0.11
+  2-Init: ReinitIonicPotentials                     0.08                0.04
+  2-Init: betaxpsi                                  0.02                0.01
+  2-Init: exchange/correlation                      0.07                0.03
+  2-Init: hartree                                   0.03                0.02
   2-Init: normalization                             0.00                0.00
-  2-Init: radial potentials                         0.11                0.05
-  2-Init: subdiag                                   0.02                0.01
-  2-Init: weights                                   0.00                0.00
+  2-Init: radial potentials                         0.29                0.14
+  2-Init: subdiag                                   0.08                0.04
+  2-Init: weights                                   0.01                0.01
 
-2-Scf steps                                         7.71                3.85
+2-Scf steps                                        24.64               12.32
 -----------------------------------------------------------------------------
-  2-Scf steps: Davidson                             3.10                1.55
-  2-Scf steps: GetNewRho                            0.83                0.42
-  2-Scf steps: Hartree                              0.25                0.13
-  2-Scf steps: MixRho                               0.22                0.11
-  2-Scf steps: exchange/correlation                 2.19                1.09
+  2-Scf steps: Davidson                            10.76                5.38
+  2-Scf steps: GetNewRho                            2.65                1.32
+  2-Scf steps: Hartree                              1.04                0.52
+  2-Scf steps: MixRho                               0.95                0.47
+  2-Scf steps: exchange/correlation                 5.04                2.52
 
-3-ReinitIonicPotentials                             0.03                0.02
+3-ReinitIonicPotentials                             0.08                0.04
 -----------------------------------------------------------------------------
-  3-ReinitIonicPotentials: GetNlop                  0.00                0.00
-  3-ReinitIonicPotentials: GetWeight                0.02                0.01
+  3-ReinitIonicPotentials: GetNlop                  0.01                0.01
+  3-ReinitIonicPotentials: GetWeight                0.04                0.02
   3-ReinitIonicPotentials: get_QI                   0.00                0.00
   3-ReinitIonicPotentials: get_qqq                  0.00                0.00
-  3-ReinitIonicPotentials: init_nuc                 0.01                0.00
+  3-ReinitIonicPotentials: init_nuc                 0.03                0.02
 
-4-Diagonalization                                   0.19                0.09
+4-Diagonalization                                   0.69                0.35
 -----------------------------------------------------------------------------
-  4-Diagonalization: Eigensolver                    0.00                0.00
-  4-Diagonalization: Hpsi                           0.14                0.07
-  4-Diagonalization: Update orbitals                0.02                0.01
+  4-Diagonalization: Eigensolver                    0.01                0.00
+  4-Diagonalization: Hpsi                           0.52                0.26
+  4-Diagonalization: Update orbitals                0.08                0.04
   4-Diagonalization: dsygvx/zhegvx/folded           0.00                0.00
-  4-Diagonalization: lapack                         0.00                0.00
-  4-Diagonalization: matrix setup/reduce            0.03                0.02
+  4-Diagonalization: lapack                         0.01                0.00
+  4-Diagonalization: matrix setup/reduce            0.08                0.04
 
-5-Functional                                        2.21                1.11
+5-Functional                                        5.09                2.54
 -----------------------------------------------------------------------------
-  5-Functional: 1ocal                               0.22                0.11
-  5-Functional: Exx ACE                             0.06                0.03
+  5-Functional: 1ocal                               0.48                0.24
+  5-Functional: Exx ACE                             0.28                0.14
   5-Functional: Exx barriers                        0.00                0.00
-  5-Functional: Exx gfac                            0.04                0.02
-  5-Functional: Exx init                            1.00                0.50
-  5-Functional: Exx potential                       3.56                1.78
-  5-Functional: Exx potential fft                   2.80                1.40
-  5-Functional: Exx read and rotate q               0.14                0.07
-  5-Functional: Exx remap and reduce                0.06                0.03
-  5-Functional: Exx save vexx                       0.01                0.01
-  5-Functional: Exx share q states                  0.34                0.17
-  5-Functional: Exx writewfs                        0.12                0.06
-  5-Functional: FFT filter                          0.17                0.09
-  5-Functional: grad                                1.82                0.91
+  5-Functional: Exx gfac                            0.15                0.07
+  5-Functional: Exx init                            0.01                0.01
+  5-Functional: Exx potential                      10.58                5.29
+  5-Functional: Exx potential fft                   9.35                4.67
+  5-Functional: Exx read and rotate q               0.37                0.18
+  5-Functional: Exx remap and reduce                0.15                0.07
+  5-Functional: Exx save vexx                       0.04                0.02
+  5-Functional: Exx share q states                  0.25                0.13
+  5-Functional: Exx writewfs                        0.05                0.02
+  5-Functional: FFT filter                          0.70                0.35
+  5-Functional: grad                                3.90                1.95
   ---------------------------------------------------------------------------
-    5-Functional: grad: apply gradient              0.06                0.03
-    5-Functional: grad: apply laplacian             0.02                0.01
-    5-Functional: grad: gcx                         1.69                0.84
-    5-Functional: grad: others                      0.01                0.01
+    5-Functional: grad: apply gradient              0.52                0.26
+    5-Functional: grad: gcx                         3.19                1.59
   5-Functional: mmap                                0.00                0.00
   5-Functional: nonlocal                            0.00                0.00
 
-6-Davidson                                          3.10                1.55
+6-Davidson                                         10.76                5.38
 -----------------------------------------------------------------------------
-  6-Davidson: Betaxpsi                              0.36                0.18
-  6-Davidson: apply hamiltonian                     0.93                0.47
-  6-Davidson: diagonalization                       0.04                0.02
-  6-Davidson: generate residuals                    0.15                0.07
-  6-Davidson: matrix setup/reduce                   0.34                0.17
-  6-Davidson: normalization                         0.02                0.01
-  6-Davidson: orthogonalization                     0.17                0.09
-  6-Davidson: precondition                          0.88                0.44
-  6-Davidson: refresh h_psi and s_psi               0.01                0.00
+  6-Davidson: Betaxpsi                              0.97                0.48
+  6-Davidson: apply hamiltonian                     3.63                1.82
+  6-Davidson: diagonalization                       0.06                0.03
+  6-Davidson: generate residuals                    0.59                0.29
+  6-Davidson: matrix setup/reduce                   0.89                0.44
+  6-Davidson: normalization                         0.09                0.04
+  6-Davidson: orthogonalization                     0.46                0.23
+  6-Davidson: precondition                          3.42                1.71
+  6-Davidson: refresh h_psi and s_psi               0.03                0.01
   6-Davidson: reset hr,sr,vr                        0.00                0.00
-  6-Davidson: rotate orbitals                       0.10                0.05
+  6-Davidson: rotate orbitals                       0.39                0.20
 
-AppNls                                              0.34                0.17
+AppNls                                              1.33                0.66
 -----------------------------------------------------------------------------
   AppNls: data_rearrange                            0.00                0.00
   ---------------------------------------------------------------------------
     AppNls: data_rearrange: alloc and zeros           0.00                0.00
     AppNls: data_rearrange: dnm                     0.00                0.00
     AppNls: data_rearrange: sint                    0.00                0.00
-  AppNls: nv                                        0.26                0.13
+  AppNls: nv                                        1.07                0.53
   AppNls: nv_work                                   0.00                0.00
 
-App_gradient                                        0.07                0.04
+App_gradient                                        0.45                0.23
 
-Init                                                0.52                0.26
+Init                                                1.43                0.71
 
-Init Voronoi                                        0.08                0.04
+Init Voronoi                                        0.23                0.11
 -----------------------------------------------------------------------------
-  MgridOrtho:                                       0.17                0.09
-  MgridOrtho: 1st stage                             0.17                0.09
-  MgridOrtho: 1st stage allreduce                   0.02                0.01
-  MgridOrtho: 1st stage gemm                        0.08                0.04
-  MgridOrtho: 1st stage update                      0.07                0.03
+  MgridOrtho:                                       0.46                0.23
+  MgridOrtho: 1st stage                             0.46                0.23
+  MgridOrtho: 1st stage allreduce                   0.01                0.00
+  MgridOrtho: 1st stage gemm                        0.21                0.10
+  MgridOrtho: 1st stage update                      0.24                0.12
 
-Mix rho                                             0.22                0.11
+Mix rho                                             0.95                0.47
 -----------------------------------------------------------------------------
-  Mix rho: Broyden                                  0.20                0.10
+  Mix rho: Broyden                                  0.89                0.44
 
-Orbital                                             0.00                0.00
+Orbital                                             0.01                0.00
 -----------------------------------------------------------------------------
-  Orbital: phase and set                            0.00                0.00
-  Orbital: proj cal                                 0.00                0.00
+  Orbital: phase and set                            0.01                0.00
+  Orbital: proj cal                                 0.01                0.00
 
-Prolong tradeimages                                 0.00                0.00
+Prolong tradeimages                                 0.01                0.00
 -----------------------------------------------------------------------------
   VhDriver: filter                                  0.00                0.00
 
-VhPfft                                              0.24                0.12
+VhPfft                                              1.02                0.51
 -----------------------------------------------------------------------------
-  VhPfft: fft                                       0.23                0.11
+  VhPfft: fft                                       0.97                0.49
 
-Weight                                              0.00                0.00
+Weight                                              0.01                0.00
 -----------------------------------------------------------------------------
-  fft3d: 1d ffts                                    0.08                0.04
-  fft3d: remap                                      0.66                0.33
+  fft3d: 1d ffts                                    0.39                0.19
+  fft3d: remap                                      2.57                1.29
   ---------------------------------------------------------------------------
-    fft3d: remap: pack                              0.13                0.06
-    fft3d: remap: unpack                            0.26                0.13
-    fft3d: remap: wait                              0.27                0.13
+    fft3d: remap: pack                              0.42                0.21
+    fft3d: remap: unpack                            1.11                0.55
+    fft3d: remap: wait                              1.03                0.52
 
-radial beta                                         0.08                0.04
+radial beta                                         0.20                0.10
 
-rmg_reduce                                          0.11                0.05
+rmg_reduce                                          0.17                0.09
 
 
 ------------------------- TIMING INFORMATION FOR THREADS  -------------------
 
                                            Min            Max            Avg
-Prolong tradeimages                0.13           0.13           0.13
+Prolong tradeimages                0.31           0.31           0.31
 -----------------------------------------------------------------------------
 
-rmg_reduce                         0.11           0.11           0.11
+rmg_reduce                         0.10           0.10           0.10
 -----------------------------------------------------------------------------
