@@ -687,19 +687,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Max radius of atomic orbitals to be used in LDA+U projectors. ",
             "ldaU_range must lie in the range (1.0, 12.0). Resetting to the default value of 9.0. ", LDAU_OPTIONS);
 
-    If.RegisterInputKey("potential_acceleration_constant_step", &lc.potential_acceleration_constant_step, 0.0, 4.0, 1.0, 
+    If.RegisterInputKey("potential_acceleration_constant_step", &lc.potential_acceleration_constant_step, 0.0, 4.0, 0.0, 
             CHECK_AND_FIX, OPTIONAL, 
-            "When set to a non-zero value this parameter causes RMG to "
-            "perform a band by band update of the self-consistent potential "
-            "during the course of an SCF step when the multigrid kohn_sham_solver "
-            "is chosen. This means that updates to the lower energy orbitals "
-            "are incorporated into the SCF potential seen by the higher energy orbitals "
-            "as soon as they are computed. This can lead to faster convergence "
-            "and better stability for many systems. The option should only be used "
-            "with Linear mixing. Even when the davidson solver is chosen this parameter "
-            "may be used since the first few steps with davidson usually uses the "
-            "multigrid solver.",
-            "potential_acceleration_constant_step must lie in the range (0.0, 4.0). Resetting to the default value of 1.0. ", MIXING_OPTIONS);
+            "Deprecated and ignored: potential acceleration is always off and the option will be "
+            "removed. It applied a band by band update of the self-consistent potential in the "
+            "CPU multigrid solver only (not in the GPU solver or with davidson). ",
+            "potential_acceleration_constant_step must lie in the range (0.0, 4.0). It is deprecated and ignored. ", MIXING_OPTIONS);
 
     Ri::ReadVector<double> def_laser_pulse({{1.0,10.0,10.0}});
     Ri::ReadVector<double> laser_pulse;
@@ -2010,12 +2003,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     lc.occ_width *= eV_Ha;
 
-    // Potential acceleration must be disabled if freeze_occupied is true
-    if(Verify ("freeze_occupied", true, InputMap) ) {
-        lc.potential_acceleration_constant_step = 0.0;
-        if(pct.worldrank == 0)
-            std::cout << "You have set freeze_occupied=true so potential acceleration is disabled." << std::endl;
-    }
+    // Potential acceleration is deprecated and always off. It was only applied by the CPU multigrid
+    // solver, while the total energy (GetTe) added its correction term whenever the step was nonzero,
+    // including in GPU runs where nothing had filled the accelerated potentials, and with the blocked
+    // multigrid sweep (more than one block of non_local_block_size states) it deadlocked. Its default
+    // of 1.0 was kept whenever charge_mixing_type was set to Linear.
+    if(lc.potential_acceleration_constant_step > 0.0 && pct.worldrank == 0)
+        std::cout << "potential_acceleration_constant_step is deprecated and ignored: potential acceleration is off." << std::endl;
+    lc.potential_acceleration_constant_step = 0.0;
 
     if(Verify ("ldaU_mode", "Simple", InputMap) ) {
         lc.charge_broyden_order = 5;
@@ -2023,12 +2018,6 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             std::cout << "Broyden history automatically set to 5 when ldaU is enabled." << std::endl;
     }
 
-    // Potential acceleration is disabled for Pulay or Broyden mixing
-    if(Verify("charge_mixing_type","Pulay", InputMap) || Verify("charge_mixing_type","Broyden", InputMap)) {
-        lc.potential_acceleration_constant_step = 0.0;
-        if(pct.worldrank == 0)
-            std::cout << "You have selected Pulay or Broyden mixing so potential acceleration is disabled." << std::endl;
-    }
 
     // Debug code
     //for(auto it = InputMap.begin();it != InputMap.end(); ++it) {
