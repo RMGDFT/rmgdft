@@ -1192,12 +1192,17 @@ extern std::vector<SPECIES> Species;
 // Within an SCF loop the switch is one-way (ct.mg_double_latched), so the precision does not flip
 // back and forth near the threshold. Quench clears the latch at the start of every SCF loop, so each
 // EXX inner loop and each ionic or MD step starts again in single precision.
+// Neither test is used in the first step of an SCF loop: there ct.rms compares the potential with one
+// built from the same density (it is ~0, the log prints ******** for it) and there is no energy change
+// yet. Testing ct.rms in step 0 latched double precision at once for every SCF loop, whatever
+// preconditioner_threshold was, and the whole run went through the multigrid solver in 64 bit.
 inline bool MgUseDoublePrecision(void)
 {
     if(ct.BerryPhase) return true;
     if(ct.mg_double_latched) return true;
+    if(ct.scf_steps == 0) return false;
     bool dbl = (ct.rms < ct.preconditioner_thr) ||
-               (ct.scf_steps > 0 && (std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < ct.preconditioner_thr);
+               ((std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < ct.preconditioner_thr);
     if(dbl) ct.mg_double_latched = true;
     return dbl;
 }
