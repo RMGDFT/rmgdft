@@ -58,6 +58,29 @@ template Kpoint<double>::Kpoint(KSTRUCT &kpin, int, MPI_Comm, rmg::grid *, Trade
 template Kpoint<std::complex <double> >::Kpoint(KSTRUCT &kpin, int, MPI_Comm, rmg::grid *, TradeImages *, Lattice *, std::unordered_map<std::string, InputKey *>& ControlMap);
 template void Kpoint<double>::set_pool(double *pool);
 template void Kpoint<std::complex <double> >::set_pool(std::complex<double> *pool);
+// Warn (once) when the input gives fewer unoccupied states than the default rule: 10 or 20% of the occupied
+// states, whichever is larger, and at least the estimate from the atomic configurations. With the multigrid
+// solver the unoccupied states are a buffer for the ones that matter and, through random_unoccupied_start,
+// what lets the solver find states the atomic orbitals miss; with few of them the SCF can be slower and in
+// metals or high symmetry cells converge to a wrong, higher energy state.
+static void WarnFewUnoccupied(int given, int rule, int rec, const char *source)
+{
+    static bool done = false;          // init_states runs for every k-point
+    int def = std::max(rule, rec);
+    if(done || given >= def || pct.imgpe != 0) return;
+    done = true;
+    if(ct.kohn_sham_solver != MULTIGRID_SOLVER) return;
+    rmg::printlog("WARNING: %s gives %d unoccupied states, fewer than the default of %d. With the multigrid solver "
+                  "fewer unoccupied states can slow the SCF and, in metals or high symmetry cells, let it converge "
+                  "to a wrong (higher energy) state. The default number of unoccupied states is the most reliable.\n",
+                  source, given, def);
+    if(given < 8)
+        rmg::printlog("WARNING: with fewer than 8 unoccupied states the multigrid solver has very few states with "
+                      "which to find states that the LCAO start misses.\n");
+    if(!ct.random_unoccupied_start)
+        rmg::printlog("WARNING: random_unoccupied_start is off.\n");
+}
+
 template void Kpoint<double>::init_states(void);
 template void Kpoint<std::complex <double> >::init_states(void);
 template int Kpoint<double>::get_nstates(void);
@@ -222,20 +245,14 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
             rmg::error("num_of_states_spin_up not equal to num_states_spin_down, you are wasting memory address for extra STATE structures !");
         }
 
-        // The state count given in the occupation string is used as it is. The estimate from the atomic
-        // configurations (OrbitalProfile) is only reported when it suggests more unoccupied states.
+        // The state count given in the occupation string is used as it is; a warning is printed when it
+        // gives fewer unoccupied states than the default rule (below).
         double divisor = 2.0 / ct.noncoll_factor;
         int total_occ_states = std::round(ct.nel / divisor);
         int given_unocc = num_states_spf[0] - total_occ_states;
-        static bool unocc_note_done = false;     // init_states runs for every k-point
-        if(given_unocc < P.rec_unoccupied && pct.imgpe == 0 && !unocc_note_done)
-        {
-            unocc_note_done = true;
-            rmg::printlog("NOTE: the occupation string gives %d states with about %d unoccupied. The estimate from the "
-                          "atomic configurations is %d unoccupied states; with fewer the multigrid solver can converge "
-                          "more slowly. Using the given count.\n", num_states_spf[0], given_unocc, P.rec_unoccupied);
-        }
         ct.background_charge = ct.nel - ct.ionic_charge;
+        WarnFewUnoccupied(given_unocc, std::max(10, int(ct.nel * 0.5 * 0.2)), P.rec_unoccupied,
+                          "the occupation string (states_count_and_occupation)");
 
     }
     else     /* in case no fixed occupations available, calculate number of states */
@@ -252,6 +269,11 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
             // to run; with 32 it needed 15 or 16).
             ct.num_unocc_states = std::max(10, int(ct.nel * 0.5 * 0.2) );
             ct.num_unocc_states = std::max(ct.num_unocc_states, P.rec_unoccupied);
+        }
+        else
+        {
+            WarnFewUnoccupied(ct.num_unocc_states, std::max(10, int(ct.nel * 0.5 * 0.2)), P.rec_unoccupied,
+                              "unoccupied_states_per_kpoint");
         }
 
 

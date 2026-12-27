@@ -77,8 +77,8 @@ kpoint_is_shift = "0 0 0 "
 #occupations_type = "Fermi Dirac"
 occupations_type = "MethfesselPaxton"
 
-states_count_and_occupation_spin_up = "48 1.0 8 0.0"
-states_count_and_occupation_spin_down = "48 1.0 8 0.0"
+states_count_and_occupation_spin_up = "48 1.0 10 0.0"
+states_count_and_occupation_spin_down = "48 1.0 10 0.0"
 
 
 # Specify the output wavefunction file.
@@ -249,8 +249,8 @@ O        0.000000       0.000000       0.500000    1    0.0
 O        0.000000       0.500000       0.000000    1    0.0
 O        0.500000       0.000000       0.000000    1    0.0
 O        0.500000       0.500000       0.500000    1    0.0
-Ni        0.000000        0.000000        0.000000    1    0.25
-Ni        0.500000        0.500000        0.000000    1    0.25
-Ni        0.000000        0.500000        0.500000    1   -0.25
-Ni        0.500000        0.000000        0.500000    1   -0.25
+Ni        0.000000        0.000000        0.000000    1    0.15
+Ni        0.500000        0.500000        0.000000    1    0.15
+Ni        0.000000        0.500000        0.500000    1   -0.15
+Ni        0.500000        0.000000        0.500000    1   -0.15
 "

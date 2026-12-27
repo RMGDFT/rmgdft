@@ -1238,6 +1238,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("use_rmm_diis", &lc.use_rmm_diis, true,
             "Flag indicating whether or not to use the RMM-DIIS algorithm in the mulgrid solver.", KS_SOLVER_OPTIONS);
 
+    If.RegisterInputKey("random_unoccupied_start", &lc.random_unoccupied_start, true,
+            "Multigrid solver with an LCAO start: after the initial subspace diagonalization the upper half "
+            "of the unoccupied states (at least 8) is replaced by smooth random states. The multigrid solver "
+            "converges each state to the eigenvector nearest its start, and in metals and high symmetry cells "
+            "the atomic orbitals can miss states, which the SCF then never finds or finds late (a 32 atom Cu "
+            "cell converged 0.22 Ha too high). Occupied states and the lower unoccupied states keep their LCAO "
+            "start. Not used with davidson, for restarts or for band structure runs. ", KS_SOLVER_OPTIONS);
+
 #if SYCL_ENABLED
     const bool batch_default = true;
 #else

@@ -22,6 +22,7 @@
 
 
 
+#include <algorithm>
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -43,6 +44,7 @@
 #include "rmg_error.h"
 #include "Kpoint.h"
 #include "Subdiag.h"
+#include "RandomStart.h"
 #include "Functional.h"
 #include "GpuAlloc.h"
 #include "blas_driver.h"
@@ -933,6 +935,62 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
         if(potential_acceleration) {
             MPI_Alloc_mem(ct.dvh_size * sizeof(double), MPI_INFO_NULL, &Kptr[kpt]->dvh);
         }
+    }
+
+    // Multigrid solver with an LCAO start: replace the upper half of the unoccupied states (at least 8 of
+    // them, or all if there are fewer) with smooth random states. After the initial diagonalization the
+    // states are eigenvectors sorted by energy and Fill has set the occupations, so only states above the
+    // highest one with any occupation are replaced; the occupied ones (and the density) and the lower
+    // unoccupied ones keep the LCAO start. The multigrid solver (RMM-DIIS) converges each state to the
+    // eigenvector nearest its start; when the atomic orbitals represent some low states poorly (an occupied
+    // 4-fold group in a 32 atom Cu cell at gamma) the SCF then never finds them, or finds them late through
+    // the extra states and has to reconverge (0.22 Ha too high). Random states overlap every eigenvector.
+    // Replacing all the unoccupied states slowed systems whose lowest empty states matter early (NiO64 PBE
+    // quench 26 SCF steps instead of 13); with the upper half: Cu32 25 steps at the correct energy, AlN32 20,
+    // NiO64 15 (default numbers of unoccupied states). With a quarter the results were within a step.
+    if(ct.random_unoccupied_start && (ct.kohn_sham_solver == MULTIGRID_SOLVER) && (ct.runflag != RESTART) &&
+       ((ct.runflag == LCAO_START) || (ct.runflag == MODIFIED_LCAO_START)) && (ct.forceflag != BAND_STRUCTURE))
+    {
+        int ncomp = ct.noncoll_factor;
+        int NXG = get_NX_GRID(), NYG = get_NY_GRID(), NZG = get_NZ_GRID();
+        int PX0 = get_PX0_GRID(), PY0 = get_PY0_GRID(), PZ0 = get_PZ0_GRID();
+        int PXO = get_PX_OFFSET(), PYO = get_PY_OFFSET(), PZO = get_PZ_OFFSET();
+        double vol = Rmg_L.get_omega() / ((double)NXG * (double)NYG * (double)NZG);
+        int replaced = 0, lowest = -1;
+        for (int kpt = 0; kpt < ct.num_kpts_pe; kpt++)
+        {
+            Kpoint<OrbitalType> *kptr = Kptr[kpt];
+            int first = kptr->nstates;
+            while(first > 0 && kptr->Kstates[first - 1].occupation[0] <= 1.0e-8) first--;
+            int nunocc = kptr->nstates - first;
+            int nrep = std::min(nunocc, std::max(8, (nunocc + 1) / 2));
+            first = kptr->nstates - nrep;
+            if(nrep == 0) continue;
+            // Purely local generation; one reduction for all the norms. The k-point index is in the stream
+            // so k-points get different states.
+            std::vector<double> norm2(nrep);
+#pragma omp parallel for schedule(dynamic)
+            for(int i = 0; i < nrep; i++)
+                norm2[i] = rmg_random_start::fill_state(kptr->Kstates[first + i].psi, NXG, NYG, NZG, PX0, PY0, PZ0,
+                                                        PXO, PYO, PZO, ncomp, first + i, 5 + kpt + pct.kstart);
+            MPI_Allreduce(MPI_IN_PLACE, norm2.data(), nrep, MPI_DOUBLE, MPI_SUM, kptr->grid_comm);
+            for(int i = 0; i < nrep; i++)
+            {
+                double sc = (norm2[i] > 0.0) ? 1.0 / std::sqrt(norm2[i] * vol) : 1.0;
+                OrbitalType *psi = kptr->Kstates[first + i].psi;
+                for(int idx = 0; idx < P0_BASIS * ncomp; idx++) psi[idx] *= sc;
+            }
+            replaced = std::max(replaced, nrep);
+            lowest = (lowest < 0) ? first : std::min(lowest, first);
+        }
+        rmg::printlog("Starting orbitals: %d unoccupied states (from state %d up) replaced by smooth random states "
+                      "after the initial diagonalization (random_unoccupied_start).\n", replaced, lowest);
+    }
+    else if(!ct.random_unoccupied_start && (ct.kohn_sham_solver == MULTIGRID_SOLVER) && (ct.runflag != RESTART) &&
+            ((ct.runflag == LCAO_START) || (ct.runflag == MODIFIED_LCAO_START)) && (ct.forceflag != BAND_STRUCTURE))
+    {
+        rmg::printlog("NOTE: random_unoccupied_start is off; with an LCAO start the multigrid solver can miss states "
+                      "that the atomic orbitals represent poorly (metals, high symmetry cells).\n");
     }
 
     int fnum = fileno(ct.logfile);

@@ -583,6 +583,10 @@ public:
     /* Use RMM-DIIS? */
     bool use_rmm_diis;
 
+    /* Multigrid solver with an LCAO start: after the initial diagonalization the unoccupied states are
+       replaced by smooth random states (Init, RandomStart.h). */
+    bool random_unoccupied_start;
+
     /* Use blocked diagonalization */
     bool use_block_diag;
 
