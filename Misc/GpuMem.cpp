@@ -336,6 +336,9 @@ int gpuMemcpy(void *dst, const void *src, size_t sizeBytes, int kind)
 // Support for gpu_sycl_runtime.h: the default stream is ct.sycl_Q, and the queues made by
 // gpuStreamCreate are kept so that gpuDeviceSynchronize can wait for all of them.
 #include <mutex>
+#include <unordered_map>
+#include <vector>
+#include <cstdint>
 #include <set>
 namespace {
 std::mutex sycl_queue_mutex;
@@ -361,6 +364,29 @@ void rmg_sycl_wait_all(void)
     std::lock_guard<std::mutex> lock(sycl_queue_mutex);
     for(auto q : sycl_queues) q->wait_and_throw();
 }
+// Device copies of large kernel arguments (gpu_sycl::to_kernel_arg). The stencil tables of the GPU
+// multigrid solver change rarely, so one device copy per distinct content is kept for the whole run;
+// a lookup costs a hash and a compare of the bytes.
+namespace gpu_sycl {
+const void *cached_device_copy(const void *h, size_t n, sycl::queue &q)
+{
+    static std::mutex m;
+    static std::unordered_map<uint64_t, std::vector<std::pair<std::vector<unsigned char>, void *>>> cache;
+    const unsigned char *b = static_cast<const unsigned char *>(h);
+    uint64_t key = 1469598103934665603ULL ^ (uint64_t)n;
+    for(size_t i = 0; i < n; i++) key = (key ^ b[i]) * 1099511628211ULL;
+    std::lock_guard<std::mutex> lock(m);
+    auto &bucket = cache[key];
+    for(auto &e : bucket)
+        if(e.first.size() == n && std::memcmp(e.first.data(), b, n) == 0) return e.second;
+    void *d = sycl::malloc_device(n, q);
+    if(!d) rmg::error("Error allocating device memory for a kernel argument. Terminating.");
+    q.memcpy(d, h, n).wait();
+    bucket.emplace_back(std::vector<unsigned char>(b, b + n), d);
+    return d;
+}
+}
+
 // Free device memory needs the Level Zero sysman interface (ZES_ENABLE_SYSMAN=1); without it half
 // of the global memory is reported as free.
 int gpuMemGetInfo(size_t *free_bytes, size_t *total_bytes)

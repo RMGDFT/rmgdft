@@ -39,6 +39,7 @@
 #include <sycl/sycl.hpp>
 #include <cstddef>
 #include <cstring>
+#include <type_traits>
 
 #ifndef gpuError_t
 #define gpuError_t int
@@ -236,14 +237,56 @@ inline idx3 block_dim(void) { auto it = item(); return {(unsigned)it.get_local_r
 inline idx3 grid_dim(void) { auto it = item(); return {(unsigned)it.get_group_range(2), (unsigned)it.get_group_range(1), (unsigned)it.get_group_range(0)}; }
 inline void sync_threads(void) { sycl::group_barrier(item().get_group()); }
 
+// Kernel arguments larger than this go to the kernel through device memory: Intel GPUs limit the
+// kernel arguments to about 2 KB, while CUDA and HIP pass the stencil tables (2.7 to 4.7 KB) by value.
+constexpr size_t big_arg_bytes = 512;
+template <class T> struct big_arg { const T *p; };
+// Device copy of n bytes at h, kept for the rest of the run and shared by equal contents (GpuMem.cpp).
+const void *cached_device_copy(const void *h, size_t n, sycl::queue &q);
+template <class T> inline auto to_kernel_arg(const T &a, sycl::queue &q)
+{
+    if constexpr (sizeof(T) > big_arg_bytes)
+    {
+        static_assert(std::is_trivially_copyable_v<T>, "large kernel arguments must be trivially copyable");
+        return big_arg<T>{static_cast<const T *>(cached_device_copy(&a, sizeof(T), q))};
+    }
+    else
+        return a;
+}
+template <class T> inline const T &from_kernel_arg(const T &a) { return a; }
+template <class T> inline const T &from_kernel_arg(const big_arg<T> &a) { return *a.p; }
+
 // Runs k(args...) in every work item. The arguments are evaluated on the host and copied into the
-// kernel by value (a lambda capture of the call would capture this in member functions).
+// kernel by value (a lambda capture of the call would capture this in member functions); large ones
+// are read from device memory (kernels take them as GPU_BIG_ARG, a const reference in SYCL builds).
 template <class K, class... A> inline void launch(gpuStream_t s, dim3 g, dim3 b, K k, A... args)
 {
     if(g.x == 0 || g.y == 0 || g.z == 0) return;
+    sycl::queue &q = gpu_sycl_queue(s);
     sycl::range<3> local(b.z, b.y, b.x);
     sycl::range<3> global((size_t)g.z * b.z, (size_t)g.y * b.y, (size_t)g.x * b.x);
-    gpu_sycl_queue(s).parallel_for(sycl::nd_range<3>(global, local), [=](sycl::nd_item<3>) { k(args...); });
+    auto submit = [&](auto... kargs) {
+        q.parallel_for(sycl::nd_range<3>(global, local), [=](sycl::nd_item<3>) { k(from_kernel_arg(kargs)...); });
+    };
+    submit(to_kernel_arg(args, q)...);
+}
+// A queue that lives for the whole run, for objects that are made and destroyed often (the exact
+// exchange objects are made for every Vexx call) but keep oneMKL DFT descriptors committed to it.
+inline gpuStream_t persistent_queue(int which)
+{
+    static gpuStream_t q[4] = {nullptr, nullptr, nullptr, nullptr};
+    if(!q[which]) gpuStreamCreate(&q[which]);
+    return q[which];
+}
+
+// Number of transforms of the oneMKL DFT descriptor used for a batch of nb transforms: the next
+// power of two, at most max_nb. Committing a descriptor compiles its kernels (seconds on PVC), so
+// a partial batch reuses one of a few sizes and runs some extra transforms on unused buffer slots.
+inline int dft_batch_count(int nb, int max_nb)
+{
+    int p = 1;
+    while(p < nb) p <<= 1;
+    return (p < max_nb) ? p : max_nb;
 }
 } // namespace gpu_sycl
 
@@ -254,6 +297,8 @@ template <class K, class... A> inline void launch(gpuStream_t s, dim3 g, dim3 b,
 #define __syncthreads() gpu_sycl::sync_threads()
 
 #define GPU_STRIP(...) __VA_ARGS__
+// Kernel parameter of a large by-value argument (see gpu_sycl::big_arg_bytes).
+#define GPU_BIG_ARG(...) const __VA_ARGS__ &
 
 // Statically sized shared memory of a block.
 #define GPU_SHARED_ARRAY(T, name, N) \

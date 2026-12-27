@@ -41,6 +41,9 @@
 #include "gpu_launch.h"
 #if SYCL_ENABLED
 #include <mkl_version.h>
+#include <mutex>
+#include <tuple>
+#include <vector>
 #endif
 
 namespace {
@@ -412,7 +415,12 @@ ExxGpuRing::ExxGpuRing(int nx_in, int ny_in, int nz_in,
 
     try
     {
+#if SYCL_ENABLED
+        // The descriptors are kept for the whole run (see get_plans) and stay committed to this queue.
+        stream = gpu_sycl::persistent_queue(0);
+#else
         gpuStreamCreateWithFlags(&stream, gpuStreamNonBlocking);
+#endif
         rmg::error(gpuMalloc((void **)&d_outer, (size_t)maxrows * ob));
         rmg::error(gpuMalloc((void **)&d_acc, (size_t)maxrows * ob));
         rmg::error(gpuMalloc((void **)&d_w, nocc * sizeof(double)));
@@ -609,12 +617,25 @@ ExxGpuRing::Plans &ExxGpuRing::get_plans(int nb)
 
     Plans pl;
 #if SYCL_ENABLED
+    // Committed descriptors are kept for the whole run: a new ExxGpuRing is made for every Vexx call
+    // and committing compiles the DFT kernels. Callers pass sizes from gpu_sycl::dft_batch_count.
+    static std::mutex m;
+    // Never freed: destroying descriptors at exit, after the SYCL runtime, is not safe.
+    static auto &cache = *new std::vector<std::tuple<int, int, int, int, bool, Plans>>;
+    std::lock_guard<std::mutex> lock(m);
+    for(auto &c : cache)
+        if(std::get<0>(c) == nx && std::get<1>(c) == ny && std::get<2>(c) == nz && std::get<3>(c) == nb && std::get<4>(c) == single)
+        {
+            plans.emplace_back(nb, std::get<5>(c));
+            return plans.back().second;
+        }
     if(single)
         pl.fs = make_r2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE,
                                     oneapi::mkl::dft::domain::REAL>>(nx, ny, nz, nb, *stream);
     else
         pl.fd = make_r2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE,
                                     oneapi::mkl::dft::domain::REAL>>(nx, ny, nz, nb, *stream);
+    cache.emplace_back(nx, ny, nz, nb, single, pl);
     plans.emplace_back(nb, pl);
     return plans.back().second;
 #else
@@ -694,7 +715,11 @@ void ExxGpuRing::add_block(const double *d_jblock, int j0, int nbj, int i0, int 
     for(int k0 = 0; k0 < total; k0 += batch)
     {
         int nb = std::min(batch, total - k0);
+#if SYCL_ENABLED
+        Plans &pl = get_plans(gpu_sycl::dft_batch_count(nb, batch));
+#else
         Plans &pl = get_plans(nb);
+#endif
         dim3 grid(grid_blocks(pbasis), nb);
         dim3 cgrid(grid_blocks(npacked), nb);
         dim3 agrid(grid_blocks(pbasis));
@@ -984,7 +1009,11 @@ void ExxGpuRing::release(void)
     d_fftwork = d_work = nullptr;
     d_w = d_acc = d_outer = nullptr;
     fftwork_size = 0;
+#if SYCL_ENABLED
+    if(stream) stream->wait();   // the persistent queue is not destroyed
+#else
     if(stream) rmg::error(gpuStreamDestroy(stream));
+#endif
     stream = nullptr;
 }
 

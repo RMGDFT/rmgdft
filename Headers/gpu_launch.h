@@ -17,4 +17,8 @@
     #ifndef GPU_SHARED_ARRAY
     #define GPU_SHARED_ARRAY(T, name, N) __shared__ T name[N]
     #endif
+    // Kernel parameter of a large argument: by value here, a const reference to a device copy in SYCL.
+    #ifndef GPU_BIG_ARG
+    #define GPU_BIG_ARG(...) __VA_ARGS__
+    #endif
 #endif

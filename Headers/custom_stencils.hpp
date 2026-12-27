@@ -252,7 +252,7 @@ HIP_GLOBAL void apply_shifted_hamiltonian_noncoll_kernel(
     const FieldT *HIP_RESTRICT u, FieldT *HIP_RESTRICT Au,
     const float *HIP_RESTRICT vloc, const float *HIP_RESTRICT eigvals, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>)
         stencil) {
     using WeightT = typename PrecisionTraits<FieldT>::WeightT;
 
@@ -322,7 +322,7 @@ HIP_GLOBAL void apply_shifted_hamiltonian_kernel(
     const FieldT *HIP_RESTRICT u, FieldT *HIP_RESTRICT Au,
     const float *HIP_RESTRICT vloc, const float *HIP_RESTRICT eigvals, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>)
         stencil) {
     using WeightT = typename PrecisionTraits<FieldT>::WeightT;
 
@@ -410,7 +410,7 @@ HIP_GLOBAL void fine_residual_and_downcast_kernel(
     const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT eigvals,
     typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
     WaveT *HIP_RESTRICT r_wave, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168> stencil) {
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168>) stencil) {
     using RealT = typename PrecisionTraits<WaveT>::RealT;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
     int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
@@ -499,7 +499,7 @@ HIP_GLOBAL void fine_residual_and_downcast_noncoll_kernel(
     const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT eigvals,
     typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
     WaveT *HIP_RESTRICT r_wave, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168> stencil) {
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168>) stencil) {
     using RealT = typename PrecisionTraits<WaveT>::RealT;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
 

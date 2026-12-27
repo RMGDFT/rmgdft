@@ -38,6 +38,11 @@
 #include "rmgtypedefs.h"
 #include "rmg_error.h"
 #include "gpu_launch.h"
+#if SYCL_ENABLED
+#include <mutex>
+#include <tuple>
+#include <vector>
+#endif
 
 namespace {
 
@@ -322,7 +327,12 @@ ExxGpuKpoint::ExxGpuKpoint(int nx_in, int ny_in, int nz_in, int ncomp_in, int ma
 
     try
     {
+#if SYCL_ENABLED
+        // The descriptors are kept for the whole run (see get_plans) and stay committed to this queue.
+        stream = gpu_sycl::persistent_queue(1);
+#else
         gpuStreamCreateWithFlags(&stream, gpuStreamNonBlocking);
+#endif
         rmg::error(gpuMalloc((void **)&d_psiq, (size_t)maxocc * orb));
         rmg::error(gpuMalloc((void **)&d_psii, (size_t)maxrows * orb));
         rmg::error(gpuMalloc((void **)&d_acc, (size_t)maxrows * orb));
@@ -399,7 +409,11 @@ void ExxGpuKpoint::release(void)
     d_w = d_acc = d_psii = d_psiq = nullptr;
     h_stage = nullptr;
     fftwork_size = 0;
+#if SYCL_ENABLED
+    if(stream) stream->wait();   // the persistent queue is not destroyed
+#else
     if(stream) rmg::error(gpuStreamDestroy(stream));
+#endif
     stream = nullptr;
 }
 
@@ -407,17 +421,35 @@ void ExxGpuKpoint::release(void)
 // the same plan, executed nb times.
 ExxGpuKpoint::Plans &ExxGpuKpoint::get_plans(int nb)
 {
+#if SYCL_ENABLED
+    // A few descriptor sizes only (committing compiles the DFT kernels); a partial batch runs extra
+    // transforms on unused slots of d_work, which holds batch transforms.
+    int key = batched ? gpu_sycl::dft_batch_count(nb, batch) : 1;
+#else
     int key = batched ? nb : 1;
+#endif
     for(auto &e : plans) if(e.first == key) return e.second;
 
     Plans pl;
 #if SYCL_ENABLED
+    // Committed descriptors are kept for the whole run: a new ExxGpuKpoint is made for every Vexx call.
+    // Never freed: destroying descriptors at exit, after the SYCL runtime, is not safe.
+    static std::mutex m;
+    static auto &cache = *new std::vector<std::tuple<int, int, int, int, bool, Plans>>;
+    std::lock_guard<std::mutex> lock(m);
+    for(auto &c : cache)
+        if(std::get<0>(c) == nx && std::get<1>(c) == ny && std::get<2>(c) == nz && std::get<3>(c) == key && std::get<4>(c) == single)
+        {
+            plans.emplace_back(key, std::get<5>(c));
+            return plans.back().second;
+        }
     if(single)
         pl.fs = make_c2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE,
                                     oneapi::mkl::dft::domain::COMPLEX>>(nx, ny, nz, key, *stream);
     else
         pl.fd = make_c2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE,
                                     oneapi::mkl::dft::domain::COMPLEX>>(nx, ny, nz, key, *stream);
+    cache.emplace_back(nx, ny, nz, key, single, pl);
     plans.emplace_back(key, pl);
     return plans.back().second;
 #else
