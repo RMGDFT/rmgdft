@@ -67,6 +67,12 @@ void CheckConvergence(double *vxc, double *vh, double * vxc_old, double * vh_old
     dvh_max = rmg::max_all<double>(dvh_max, pct.grid_comm); 
     dvxc_max = rmg::max_all<double>(dvxc_max, pct.grid_comm); 
 
+    // grid_comm only spans one spin channel. All spins have to make the same
+    // decision about convergence or the run deadlocks when one finishes first.
+    drho_max = rmg::max_all<double>(drho_max, pct.spin_comm);
+    dvh_max = rmg::max_all<double>(dvh_max, pct.spin_comm);
+    dvxc_max = rmg::max_all<double>(dvxc_max, pct.spin_comm);
+
 
     ct.rms = fabs(dvh_max) + fabs(dvxc_max);
 
