@@ -7,9 +7,9 @@ RMG uses [Cmake](http://www.cmake.org) to manage the build process.[Cmake](http:
 * Microsoft windows using the Windows Subsystem for Linux layer.
 
 ### Minimum prerequisites
-* Cmake v3.1 (earlier versions may work but have not been extensively tested)
+* Cmake v3.17 or newer.
 * Hardware platform with a 64 bit architecture.
-* C++ compiler that supports the C++17 standard. GCC versions 7 and higher are known to work.
+* C++ compiler that supports the C++20 standard.
 * Boost libraries. Versions 1.61 and higher.
 * Blas libraries.
 * Message passing (MPI) library that supports MPI_THREAD_SERIALIZED.
@@ -51,6 +51,7 @@ to<BR>
 ### Testing
 After you have built the rmg-cpu executable you can run system level tests by executing.<BR>
 `make test`<BR>
+The test groups can be selected when cmake is run: `-DRMG_TESTS_RMG`, `-DRMG_TESTS_ON` and `-DRMG_TESTS_NEGF` are on by default, and the TDDFT tests (`-DRMG_TESTS_TDDFT=ON`) are off by default because the TDDFT code is still experimental.<BR>
 In order to successfully complete all of the tests your machine should have at least 16 GBytes of RAM. The test script will try to use as many CPU cores as your test machine has up to a maximum of 24. On a 24 core Ryzen threadripper it takes around 8 minutes to complete all of the tests.
  
 ### Troubleshooting
@@ -58,47 +59,23 @@ If your platform supports modules you may not have the correct set of modules lo
 If you run into problems you can ask for help at the [issue tracker.](https://github.com/RMGDFT/rmgdft/issues?q=is%3Aopen+is%3Aissue+label%3A%22Build+instructions%22)<BR>
 
 ### System specific: Frontier at ORNL
-As of 07/09/23 the following module and cmake command works on Frontier<BR><BR>
-`module load cmake`<BR>
-`module load PrgEnv-gnu/8.3.3`<BR>
-`module load bzip2`<BR>
-`module load boost/1.79.0`<BR>
+The script `frontier_rocm7.2.sh` in the top level directory builds the GPU versions of RMG with ROCm 7.2, Cray MPICH 9.1 and ELPA on Frontier. It loads the following modules<BR><BR>
+`module load PrgEnv-gnu/8.7.0`<BR>
+`module load cpe/26.03`<BR>
+`module load cray-mpich/9.1.0`<BR>
+`module load rocm/7.2.0`<BR>
+`module load craype-accel-amd-gfx90a`<BR>
+`module load craype-x86-trento`<BR>
+`module load boost/1.88.0`<BR>
 `module load cray-fftw`<BR>
 `module load cray-hdf5-parallel`<BR>
-`module load craype-accel-amd-gfx90a`<BR>
-`module load rocm/5.4.3`<BR>
-`export MPICH_GPU_SUPPORT_ENABLED=0`<BR>
-`cmake -DRMG_HIP_ENABLED=1 ..`<BR>
-`make -j32 rmg-gpu`<BR><BR>
-As of 02/13/24 the following may be used to build the develop branch of RMG using ROCM 6.0 on Frontier<BR><BR>
-`module load cmake`<BR>
-`module load PrgEnv-gnu-amd/8.5.0`<BR>
-`module load bzip2`<BR>
-`module load boost/1.79.0`<BR>
-`module load cray-fftw`<BR>
-`module load cray-hdf5-parallel`<BR>
-`module load craype-accel-amd-gfx90a`<BR>
-`module load amd-mixed/6.0.0`<BR>
-`export MPICH_GPU_SUPPORT_ENABLED=0`<BR>
-`cmake -DRMG_HIP_ENABLED=1 ..`<BR>
-`make -j32 rmg-gpu`<BR>
+`export MPICH_GPU_SUPPORT_ENABLED=1`<BR><BR>
+and runs cmake with<BR><BR>
+`cmake -DRMG_HIP_ENABLED=1 -DHIP_PATH=/opt/rocm-7.2.0 -DCRAY_HOST=1 -DUSE_ELPA_LIBS=1 -DRMG_GPU_AWARE_MPI=1 ..`<BR><BR>
+With `-DUSE_ELPA_LIBS=1` the location of an ELPA build has to be added to `CMAKE_PREFIX_PATH` (see the script). `frontier_rocm7.2.job` is an example job script.<BR>
 
-### System specific: Summit at ORNL
-As of 7/11/23 the following environment, module and cmake command work on Summit<BR> 
-`export FC=/sw/summit/gcc/9.1.0-alpha+20190716/bin/gfortran`<BR>
-`export CC=/sw/summit/gcc/9.1.0-alpha+20190716/bin/gcc`<BR>
-`export CXX=/sw/summit/gcc/9.1.0-alpha+20190716/bin/g++`<BR>
-`export BLA_VENDOR=OpenBLAS`<BR>
-`module load gcc`<BR>
-`module load boost`<BR>
-`module load openblas/0.3.15-omp`<BR>
-`module load cuda`<BR>
-`module load fftw`<BR>
-`module load hdf5`<BR>
-`module load cmake/3.20.2`<BR>
-`module load bzip2`<BR>
-`cmake -DRMG_CUDA_ENABLED=1 -DUSE_INTERNAL_SCALAPACK=1 ..`<BR>
-`make -j32 rmg-gpu`<BR>
+### System specific: Aurora at ALCF
+The script `install_rmgdft_aurora.sh` in the top level directory builds RMG with oneAPI and SYCL GPU support on Aurora (`bash install_rmgdft_aurora.sh --gpu`, `--cpu` or `--both`).<BR>
 
 ### System specific: NERSC machine Perlmutter
 As of 07/09/23 the following module and cmake command works on Perlmutter<BR><BR>
