@@ -149,6 +149,9 @@ void FoldedSpectrumOrtho(int n, int eig_start, int eig_stop, int *fs_eigcounts, 
 #else
     RT1 = new RmgTimer("4-Diagonalization: fs: Gram-cholesky");
     dpotrf(cuplo, &n, C, &n, &info);
+    // A failed factorization (overlap of the eigenvectors not positive definite, e.g. a missing
+    // eigenvector) would go on to divide by zero below and fill the orbitals with NaN.
+    if(info) rmg::error("Folded spectrum: Cholesky factorization of the eigenvector overlap failed.");
     delete(RT1);
 #endif
 
