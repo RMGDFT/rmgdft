@@ -1,0 +1,89 @@
+# Description of run.
+# A 32 atom cell of bulk copper at gamma is not physically accurate but
+# provides a good test of convergence properties for the mulgrid solver
+# because of degenerate states near the Fermi level.
+description="Bulk copper 32 atom cell"
+localize_projectors="false"
+localize_localpp="false"
+wavefunction_grid="48 48 48"
+occupations_type = "Fermi Dirac"
+charge_density_mixing="0.25"
+test_energy = "-5842.95715891"
+test_energy_tolerance = "5.0e-7"
+test_steps = "25"
+test_steps_tolerance = "2"
+output_wave_function_file = "/dev/null"
+
+# The normal process is to set thread counts via environment variables
+# but since the tests run in a batch via CTest we set some of them in
+# the input files.
+omp_threads_per_node = "1"
+rmg_threads_per_node = "1"
+
+# Units for bravais_lattice_type and atoms
+crds_units=
+"Bohr"
+#"Angstrom"
+
+# Lattice constants 
+bravais_lattice_type="Orthorhombic Primitive"
+# Lattice constants 
+a_length="13.65"
+b_length="13.65"
+c_length="13.65"
+
+start_mode="LCAO Start"
+#start_mode="Random Start"
+#start_mode="Restart From File"
+
+calculation_mode="Quench Electrons"
+#calculation_mode="Relax Structure"
+
+kohn_sham_solver="multigrid"
+#kohn_sham_solver="davidson"
+max_scf_steps="150"
+write_data_period="50"
+subdiag_driver="lapack"
+
+# Criterion used to judge SCF convergency 
+#energy_convergence_criterion="1.0e-10"
+#rms_convergence_criterion = "1.0e-10"
+
+atomic_coordinate_type="Cell Relative"
+
+# List  atomic symbol, coordinates, and movable flag (1 == movable) 
+# symbol and coordinates are required, moveable is optional, default is 1
+atoms = "
+Cu    0.06250000    0.06250000    0.06250000    1
+Cu    0.06250000    0.31250000    0.31250000    1
+Cu    0.31250000    0.06250000    0.31250000    1
+Cu    0.31250000    0.31250000    0.06250000    1
+Cu    0.06250000    0.06250000    0.56250000    1
+Cu    0.06250000    0.31250000    0.81250000    1
+Cu    0.31250000    0.06250000    0.81250000    1
+Cu    0.31250000    0.31250000    0.56250000    1
+Cu    0.06250000    0.56250000    0.06250000    1
+Cu    0.06250000    0.81250000    0.31250000    1
+Cu    0.31250000    0.56250000    0.31250000    1
+Cu    0.31250000    0.81250000    0.06250000    1
+Cu    0.06250000    0.56250000    0.56250000    1
+Cu    0.06250000    0.81250000    0.81250000    1
+Cu    0.31250000    0.56250000    0.81250000    1
+Cu    0.31250000    0.81250000    0.56250000    1
+Cu    0.56250000    0.06250000    0.06250000    1
+Cu    0.56250000    0.31250000    0.31250000    1
+Cu    0.81250000    0.06250000    0.31250000    1
+Cu    0.81250000    0.31250000    0.06250000    1
+Cu    0.56250000    0.06250000    0.56250000    1
+Cu    0.56250000    0.31250000    0.81250000    1
+Cu    0.81250000    0.06250000    0.81250000    1
+Cu    0.81250000    0.31250000    0.56250000    1
+Cu    0.56250000    0.56250000    0.06250000    1
+Cu    0.56250000    0.81250000    0.31250000    1
+Cu    0.81250000    0.56250000    0.31250000    1
+Cu    0.81250000    0.81250000    0.06250000    1
+Cu    0.56250000    0.56250000    0.56250000    1
+Cu    0.56250000    0.81250000    0.81250000    1
+Cu    0.81250000    0.56250000    0.81250000    1
+Cu    0.81250000    0.81250000    0.56250000    1
+"
