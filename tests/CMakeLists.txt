@@ -17,7 +17,7 @@ MESSAGE(STATUS "Tests will use ${num_proc} cores. If this will overload your mac
 # Test groups. The TDDFT code is still experimental (results depend on how well the unoccupied
 # states are converged), so its tests are only built on request: -DRMG_TESTS_TDDFT=ON.
 option(RMG_TESTS_RMG   "Build the RMG (real-space grid) tests" ON)
-option(RMG_TESTS_TDDFT "Build the TDDFT tests (experimental code, for developers)" OFF)
+option(RMG_TESTS_TDDFT "Build the TDDFT tests (experimental code, for developers)" ON)
 option(RMG_TESTS_ON    "Build the RMG_ON (localized orbital) tests" ON)
 option(RMG_TESTS_NEGF  "Build the NEGF tests" ON)
 
