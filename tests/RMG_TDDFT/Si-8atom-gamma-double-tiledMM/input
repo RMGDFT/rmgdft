@@ -18,12 +18,16 @@ Emin = "0.00000000"
 #spin_polarization = "true"
 
 
+omp_threads_per_node = "1"
+rmg_threads_per_node = "1"
+
+
 kohn_sham_solver    ="multigrid"
 kohn_sham_solver    ="davidson"
 subdiag_driver = "scalapack"
 max_scf_steps = "100"
 tddft_mode = "vector potential"
-unoccupied_states_per_kpoint = "16"
+unoccupied_states_per_kpoint = "64"
 electric_field_tddft = "0.001 0 0 "
 tddft_time_step = "0.20000000"
 
