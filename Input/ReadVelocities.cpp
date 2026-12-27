@@ -41,7 +41,7 @@ void ReadVelocities(char *cfile, CONTROL& lc, std::unordered_map<std::string, In
 
     If.RegisterInputKey("ionic_velocities", &VelocityArray, "",
                      CHECK_AND_FIX, OPTIONAL,
-                     "Ionic velocitys.\n",
+                     "Ionic velocities.\n",
                      "");
     
     

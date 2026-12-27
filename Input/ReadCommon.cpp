@@ -181,7 +181,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("pseudopotential", NULL , "",
                      CHECK_AND_FIX, OPTIONAL,
-                     "External pseudopotentials may be specfied with this input key. The format uses the atomic symbol followed by the pseudopotential file name.    pseudopotential = \"Ni Ni.UPF  O O.UPF\"", 
+                     "External pseudopotentials may be specified with this input key. The format uses the atomic symbol followed by the pseudopotential file name.    pseudopotential = \"Ni Ni.UPF  O O.UPF\"", 
                      "", PSEUDO_OPTIONS);
 
     If.RegisterInputKey("Hubbard_U", NULL , "",
@@ -197,8 +197,8 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("input_tddft_file", &Infile_tddft, "Waves/wave_tddft.out",
                      CHECK_AND_FIX, OPTIONAL,
-                     "Input file/path to  read wavefunctions and other binary data from on a restart. ", 
-                     "", CONTROL_OPTIONS);
+                     "Input file/path to read TDDFT restart data from (restart_tddft). ",
+                     "", CONTROL_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("exx_integrals_filepath", &ExxIntfile, "afqmc_rmg",
                      CHECK_AND_FIX, OPTIONAL,
@@ -222,33 +222,35 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("output_tddft_file", &Outfile_tddft, "Waves/wave_tddft.out",
                      CHECK_AND_FIX, OPTIONAL,
-                     "Output file/path to store wavefunctions and other binary data. ", 
-                     "", CONTROL_OPTIONS);
+                     "Output file/path for TDDFT restart data. ",
+                     "", CONTROL_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("tddft_mode", NULL, &lc.tddft_mode, "electric field",
                      CHECK_AND_TERMINATE, OPTIONAL,tddft_mode, 
-                     "TDDFT mode ", 
-                     "either 'electric field', 'point charge' or 'vector potential'", TDDFT_OPTIONS);
+                     "Perturbation that drives the TDDFT run: electric field (see electric_field_tddft), point charge "
+                     "(see tddft_qpos and tddft_qgau), vector potential (see tddft_laser_pulse_para) or EH pair "
+                     "(an electron-hole pair excitation, see tddft_ehpair). ",
+                     "tddft_mode must be 'electric field', 'point charge', 'vector potential' or 'EH pair'. Terminating. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("restart_tddft", &lc.restart_tddft, false, 
-                        "restart TDDFT", TDDFT_OPTIONS);
+                        "restart TDDFT", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_gpu", &lc.tddft_gpu, true, 
-                        "use gpu for ELYDYN or not", TDDFT_OPTIONS);
+                        "Use the GPU for the TDDFT electron dynamics.", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_predictor", &lc.tddft_predictor, false, 
-                        "tddft predictor", TDDFT_OPTIONS);
+                        "tddft predictor", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_tiledMM", &lc.tddft_tiledMM, false, 
-                        "use TiledM distribution for TDDFT matrix", TDDFT_OPTIONS);
+                        "use TiledM distribution for TDDFT matrix", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_laser_pulse", &lc.tddft_laser_pulse, false, 
-                        "use laser pulse in TDDFT", TDDFT_OPTIONS);
+                        "use laser pulse in TDDFT", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_floatprecision", &lc.tddft_floatprecision, false, 
-                        "use floatprecision for TDDFT matrix update", TDDFT_OPTIONS);
+                        "use floatprecision for TDDFT matrix update", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_noscf", &lc.tddft_noscf, false, 
-                        "TDDFT run read data directly from the last scf job", TDDFT_OPTIONS);
+                        "TDDFT run read data directly from the last scf job", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_energy", &lc.tddft_energy, false, 
-                        "flag to calculate total energy at each tddft step", TDDFT_OPTIONS);
+                        "flag to calculate total energy at each tddft step", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("stress", &lc.stress, false, 
-                        "flag to control stress cacluation", CONTROL_OPTIONS);
+                        "Compute the stress tensor.", CONTROL_OPTIONS);
 
     If.RegisterInputKey("cell_relax", &lc.cell_relax, false, 
                         "flag to control unit cell relaxation", CONTROL_OPTIONS);
@@ -257,7 +259,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Flag that improves davidson convergence for hard cases. Defaults to true but can be disabled for well behaved systems enabling higher performance.", CONTROL_OPTIONS);
 
     If.RegisterInputKey("davidson_2stage_ortho", &lc.davidson_2stage_ortho, false, 
-            "Flag to futher improve davidson convergence for hard cases. Experimental. ", CONTROL_OPTIONS|EXPERIMENTAL_OPTION);
+            "Flag to further improve davidson convergence for hard cases. Experimental. ", CONTROL_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("processor_grid", &ProcessorGrid, &DefProcessorGrid, 3, OPTIONAL, 
                      "Three-D (x,y,z) layout of the MPI processes. ", 
@@ -268,25 +270,27 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
                      "You must specify a triplet of (X,Y,Z) dimensions for the wavefunction grid. ", CELL_OPTIONS);
 
     If.RegisterInputKey("dipole_correction", &DipoleCorrection, &DefDipoleCorrection, 3, OPTIONAL, 
-                     "(1,1,1) for molecule, dipole correction in all directions.  ", 
-                     "(0,0,0) means no correction by default, (1,0,0) or others have not programed ");
+                     "Dipole correction: 1 1 1 applies it in all directions (isolated molecules); the default 0 0 0 applies none. "
+                     "Other combinations are not implemented. ",
+                     "dipole_correction needs three integers. ");
 
     If.RegisterInputKey("cell_movable", &Cell_movable, &DefCell_movable, 9, OPTIONAL, 
-                     "9 numbers to control cell relaxation  ", 
-                     "0 0 0 0 0 0 0 0 0 by default, no cell relax ", CELL_OPTIONS);
+                     "Nine flags (0 or 1), one for each Cartesian component of the three lattice vectors, selecting which may "
+                     "change in a cell relaxation (cell_relax). If all are 0 (the default), every non-zero component may change. ",
+                     "cell_movable needs nine integers. ", CELL_OPTIONS);
 
     If.RegisterInputKey("ldos_start_grid", &ldos_start_grid, &def_ldos_start_grid, 3, OPTIONAL, 
-                     "a grid point for starting ldos caclualtion", 
+                     "Grid point (ix0, iy0, iz0) where the LDOS line starts. ", 
                      "You must specify a triplet of grid index ix0, iy0, iz0 . ", CELL_OPTIONS);
     If.RegisterInputKey("ldos_end_grid", &ldos_end_grid, &def_ldos_end_grid, 3, OPTIONAL, 
-                     "a ending grid point for ldos caclualtion", 
+                     "Grid point (ix1, iy1, iz1) where the LDOS line ends. ", 
                      "You must specify a triplet of grid index ix1, iy1, iz1 . ", CELL_OPTIONS);
 
     If.RegisterInputKey("sts_start_grid", &sts_start_grid, &def_ldos_start_grid, 3, OPTIONAL, 
-                     "a grid point for starting sts caclualtion", 
+                     "Grid point (ix0, iy0, iz0) where the STS line starts. ", 
                      "You must specify a triplet of grid index ix0, iy0, iz0 . ", CELL_OPTIONS);
     If.RegisterInputKey("sts_end_grid", &sts_end_grid, &def_ldos_end_grid, 3, OPTIONAL, 
-                     "a ending grid point for sts caclualtion", 
+                     "Grid point (ix1, iy1, iz1) where the STS line ends. The start and end points must form a line on the real space grid. ", 
                      "You must specify a triplet of grid index ix1, iy1, iz1 . start and end points must form a line on real space grids ", CELL_OPTIONS);
 
     If.RegisterInputKey("kpoint_mesh", &kpoint_mesh, &def_kpoint_mesh, 3, OPTIONAL, 
@@ -305,18 +309,22 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("vdw_corr", NULL, &lc.vdw_corr, "None",
                      CHECK_AND_TERMINATE, OPTIONAL, vdw_corr,
-                     "Type of vdw correction  ", 
-                     "Only Grimme D2 is implemented now ", CONTROL_OPTIONS);
+                     "Van der Waals correction: None, DFT-D2 (Grimme-D2 is the same) or DFT-D3 (variant set by dftd3_version). ",
+                     "vdw_corr must be None, DFT-D2, Grimme-D2 or DFT-D3. Terminating. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("dftd3_version", &lc.dftd3_version, 2, 6, 3, 
             CHECK_AND_FIX, OPTIONAL, 
-            "Grimme's DFT-D3 versions,", 
-            "version 2: DFT-D2, version 3: DFT-D3 zero damp, version 4: DFT-D3 BJ damp. ", MISC_OPTIONS);
+            "Variant of Grimme's correction used with vdw_corr DFT-D3: 2 DFT-D2, 3 DFT-D3 with zero damping, "
+            "4 DFT-D3 with Becke-Johnson damping, 5 and 6 the modified zero and Becke-Johnson damping of "
+            "Sherrill and coworkers (zerom, bjm). ",
+            "dftd3_version must lie in the range (2,6). Resetting to the default value of 3. ", MISC_OPTIONS);
 
     If.RegisterInputKey("start_mode", NULL, &lc.runflag, "LCAO Start",
                      CHECK_AND_TERMINATE, OPTIONAL, start_mode,
-                     "Type of run. ", 
-                     "start_mode must be one of  \"Random Start\", \"Restart From File\", or \"LCAO Start\". Terminating. ", CONTROL_OPTIONS);
+                     "How the wavefunctions are initialized. LCAO Start (the default) uses the atomic orbitals of the "
+                     "pseudopotentials, Random Start random wavefunctions, and Restart From File reads the files "
+                     "named by input_wave_function_file. The TDDFT start modes are experimental. ",
+                     "start_mode is not one of the allowed values. Terminating. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("atomic_orbital_type", NULL, &ct.atomic_orbital_type, "delocalized",
                      CHECK_AND_TERMINATE, OPTIONAL, atomic_orbital_type,
@@ -325,13 +333,16 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("internal_pseudo_type", NULL, &ct.internal_pseudo_type, "sg15",
                      CHECK_AND_TERMINATE, OPTIONAL, internal_pseudo_type,
-                     "Internal pseudopotential type. Choices are sg15, ultrasoft, pd_precision, pd_standard, nc_accuracy, nc_default or all_electron ", 
+                     "Internal pseudopotential type. Choices are sg15, ultrasoft, pd_precision, pd_standard, nc_accuracy, nc_standard, nc_default or all_electron.  ", 
                      "internal pseudopotential type not found. ", PSEUDO_OPTIONS);
 
     If.RegisterInputKey("subdiag_driver", NULL, &lc.subdiag_driver, "auto",
                      CHECK_AND_FIX, OPTIONAL, subdiag_driver,
-                     "Driver type used for subspace diagonalization of the eigenvectors. ", 
-                     "subdiag_driver must be lapack, scalapack, cusolver or auto. Resetting to auto. ", DIAG_OPTIONS);
+                     "Driver for the subspace diagonalization. auto (the default) selects cusolver in CUDA builds, and "
+                     "otherwise lapack for fewer than 128 states and elpa (when RMG is built with ELPA) or scalapack "
+                     "for more. rocsolver uses the GPU in HIP builds. magma and elpa fall back to auto when RMG "
+                     "was not built with them. ",
+                     "subdiag_driver is not one of the allowed values. Resetting to auto. ", DIAG_OPTIONS);
 
     If.RegisterInputKey("kohn_sham_solver", NULL, &lc.kohn_sham_solver, "multigrid",
                      CHECK_AND_FIX, OPTIONAL, kohn_sham_solver,
@@ -358,13 +369,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("poisson_solver", NULL, &lc.poisson_solver, "pfft",
                      CHECK_AND_FIX, OPTIONAL, poisson_solver,
-                     "poisson solver. ", 
+                     "Solver for the Hartree potential: pfft (FFT based, the default) or multigrid. ",  
                      "poisson_solver must be multigrid or pfft. Resetting to pfft. ", POISSON_OPTIONS);
 
     If.RegisterInputKey("kpoint_units", NULL, &lc.kpoint_units, "Reciprocal lattice",
                      CHECK_AND_FIX, OPTIONAL, kpoint_units,
-                     "kpoint units for reading kpoint ", 
-                     "kpoint units When read kpoints or in bandstrcuture kpoints", CELL_OPTIONS);
+                     "Units of the k-points given with kpoints and kpoints_bandstructure: Reciprocal lattice (fractions of the "
+                     "reciprocal lattice vectors) or 2pi/alat. ",
+                     "kpoint_units must be Reciprocal lattice or 2pi/alat. Resetting to Reciprocal lattice. ", CELL_OPTIONS);
 
     If.RegisterInputKey("crds_units", NULL, NULL, "Bohr",
                      CHECK_AND_FIX, OPTIONAL, crds_units,
@@ -373,7 +385,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("lattice_units", NULL, NULL, "Bohr",
                      CHECK_AND_FIX, OPTIONAL, lattice_units,
-                     "Units for the lattice vectors ", 
+                     "Units for the lattice vectors: Bohr, Angstrom or Alat. ",  
                      "lattice vectors' unit  must be specified in either Bohr or Angstrom, or Alat. ", CELL_OPTIONS);
 
     If.RegisterInputKey("charge_mixing_type", NULL, &lc.charge_mixing_type, "Auto",
@@ -381,13 +393,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 "RMG supports Broyden, Pulay and Linear mixing. "
 "When the davidson Kohn-Sham solver is selected Broyden or "
 "Pulay are preferred. For the multigrid solver Broyden is "
-"usually the best choice. With hybrid functionals and slot-vector "
-"exchange (exx_ace off) the inner EXX loops always use linear mixing.",
-                     "charge_mixing_type must be either \"Broyden\", \"Linear\" or \"Pulay\". Terminating. ", MIXING_OPTIONS);
+"usually the best choice. Auto (the default) selects Broyden. With hybrid "
+"functionals and slot-vector exchange (exx_ace off) the inner EXX loops always use linear mixing.",
+                     "charge_mixing_type must be \"Auto\", \"Broyden\", \"Linear\" or \"Pulay\". Terminating. ", MIXING_OPTIONS);
     
     If.RegisterInputKey("ldau_mixing_type", NULL, &lc.ldau_mixing_type, "Linear",
                      CHECK_AND_TERMINATE, OPTIONAL, charge_mixing_type,
-"RMG supports Pulay and Linear mixing for DFT+U occupation mixing ",
+"Mixing of the DFT+U occupations: Linear (the default) or Pulay. Broyden and Auto, accepted because the "
+"choices are shared with charge_mixing_type, also use Pulay. ",
                      "ldau_mixing_type must be either \"Linear\" or \"Pulay\". Terminating. ", MIXING_OPTIONS);
 
     If.RegisterInputKey("charge_analysis", NULL, &lc.charge_analysis_type, "Voronoi",
@@ -397,8 +410,8 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     
     If.RegisterInputKey("charge_analysis_period", &lc.charge_analysis_period, 0, 500, 10,
                      CHECK_AND_FIX, OPTIONAL,
-                     "How often to  perform and write out charge analysis.",
-                     "charge_analysis_write_period must lie in the range (1,500). Resetting to the default value of 0. ", OUTPUT_OPTIONS);
+                     "How often (in SCF steps) to perform and write out the charge analysis. 0 turns it off. ",
+                     "charge_analysis_period must lie in the range (0,500). Resetting to the default value of 10. ", OUTPUT_OPTIONS);
     
     If.RegisterInputKey("dipole_moment", &lc.dipole_moment, false, 
                         "Turns on calculation of dipole moment for the entire cell.");
@@ -426,7 +439,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("z_average_output_mode", NULL, &lc.zaverage, "None",
                      CHECK_AND_TERMINATE, OPTIONAL, z_average_output_mode,
-                     "z_average_output_mode. ", 
+                     "Write averages over the xy planes along z: None, the potential and charge density, or the wave functions. ",  
                      "z_average_output_mode not supported. Terminating. ");
 
     If.RegisterInputKey("atomic_coordinate_type", NULL, &lc.crd_flag, "Absolute",
@@ -462,7 +475,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("md_nose_oscillation_frequency_THz", &lc.nose.fNose, 0.0, DBL_MAX, 15.59,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Oscillation frequency (THz) of the Nose-Hoover thermostats. ",
             "md_nose_oscillation_frequency_THz must be a positive real number.", MD_OPTIONS);
 
     If.RegisterInputKey("energy_output_units", &EnergyOutputType, &lc.energy_output_units, "Hartrees",
@@ -488,12 +501,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("dos_broading", &lc.gaus_broad, 0.0, 1.0, 0.1,
             CHECK_AND_FIX, OPTIONAL,
-            "For DOS with Gaussian broading method",
-            "in unit of eV ", OCCUPATION_OPTIONS);
+            "Gaussian broadening in eV for the density of states with dos_method Gaussian. ",
+            "dos_broading must lie in the range (0.0,1.0). Resetting to the default value of 0.1. ", OCCUPATION_OPTIONS);
 
     If.RegisterInputKey("dos_method", NULL, &lc.dos_flag, "tetrahedra",
             CHECK_AND_TERMINATE, OPTIONAL, dos_method,
-            "tetrahedra or gauss smearing method for DOS calculation ",
+            "Method for the density of states: tetrahedra (see tetra_method) or Gaussian (see dos_broading). ",
             "dos_method not supported. Terminating. ", OCCUPATION_OPTIONS);
 
     If.RegisterInputKey("occupations_type", NULL, &lc.occ_flag, "Fermi Dirac",
@@ -533,13 +546,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("ExxCholMax", &lc.exxchol_max, 1, 64, 8, 
             CHECK_AND_FIX, OPTIONAL, 
-            "maximum number of Exx integral cholesky vectors ", 
-            "exxchol_max * num_states ");
+            "Maximum number of Cholesky vectors for the exact exchange integrals, in units of the number of states. ",
+            "ExxCholMax must lie in the range (1,64). Resetting to the default value of 8. ");
 
     If.RegisterInputKey("exx_fraction", &lc.exx_fraction, -1.0, 1.0, -1.0,
             CHECK_AND_FIX, OPTIONAL,
-            "when hybrid functional is used, the fraction of Exx",
-            "when the value is negative, it is defined from Functionals ", XC_OPTIONS);
+            "Fraction of exact exchange in a hybrid functional. A negative value (the default) uses the fraction defined by the functional. ",
+            "exx_fraction must lie in the range (-1.0,1.0). Resetting to the default value of -1.0. ", XC_OPTIONS);
 
     If.RegisterInputKey("charge_pulay_Gspace", &lc.charge_pulay_Gspace, true, 
             "if set true, charge density mixing the residual in G space ", MIXING_OPTIONS);
@@ -556,7 +569,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "if set true, charge density is printed out in cube format ");
 
     If.RegisterInputKey("cube_vh", &lc.cube_vh, false, 
-            "if set true, hatree potential is printed out in cube format ");
+            "if set true, hartree potential is printed out in cube format ");
 
     If.RegisterInputKey("cube_pot", &lc.cube_vh, false, 
             "if set true, total potential is printed out in cube format ");
@@ -565,7 +578,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("cube_states_list", &states_list, "",
             CHECK_AND_FIX, OPTIONAL,
-            "plot the states listed here", "");
+            "List of states to write in cube format. ", "");
 
     If.RegisterInputKey("exx_int_flag", &lc.exx_int_flag, false, 
             "If set true, calculate the exact exchange integrals. ");
@@ -589,21 +602,21 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "If set true, spinorbit coupling calculation. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("AFM", &lc.AFM, false, 
-            "If true, anti-feromagnetic will be forced by symmetry operation if possible. ", CONTROL_OPTIONS);
+            "If true, antiferromagnetic order will be forced by symmetry operation if possible. ", CONTROL_OPTIONS);
    
     If.RegisterInputKey("a_length", &celldm[0], 0.0, DBL_MAX, 0.0, 
             CHECK_AND_TERMINATE, OPTIONAL, 
-            "First lattice constant. ", 
+            "First lattice constant, used with bravais_lattice_type (see lattice_units for the units). ", 
             "a_length must be a positive number. Terminating. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("b_length", &celldm[1], 0.0, DBL_MAX, 0.0, 
             CHECK_AND_TERMINATE, OPTIONAL, 
-            "Second lattice constant. ", 
+            "Second lattice constant, used with bravais_lattice_type (see lattice_units for the units). ", 
             "b_length must be a positive number. Terminating. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("c_length", &celldm[2], 0.0, DBL_MAX, 0.0, 
             CHECK_AND_TERMINATE, OPTIONAL, 
-            "Third lattice constant. ", 
+            "Third lattice constant, used with bravais_lattice_type (see lattice_units for the units). ", 
             "c_length must be a positive number. Terminating. ", CONTROL_OPTIONS);
 
 
@@ -622,8 +635,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("filter_factor", &lc.filter_factor, 0.06, 1.0, 1.0, 
             CHECK_AND_TERMINATE, OPTIONAL, 
-            "Filtering factor. ", 
-            "filter_factor must lie in the range (0.1, 1.0). Terminating. ", PSEUDO_OPTIONS|EXPERT_OPTION);
+            "Fraction of the largest |G|^2 of the wavefunction grid (inscribed sphere) kept when filtering in G space. "
+            "1.0 (the default) keeps them all. ",
+            "filter_factor must lie in the range (0.06, 1.0). Terminating. ", PSEUDO_OPTIONS|EXPERT_OPTION);
 
     // Default of zero is OK because this means to try to set it automatically later on.
     // The max value of 128 covers any possible hardware scenario I can imagine currently but might
@@ -635,8 +649,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("fd_allocation_limit", &lc.fd_allocation_limit, 1024, 262144, 65536, 
             CHECK_AND_FIX, OPTIONAL, 
-            "Allocation sizes in finite difference routines less than this value are stack "
-            "rather than heap based. ", 
+            "Not used in this version. ", 
             "fd_allocation_limit must lie in the range 1024 to 262144. ", PERF_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("rmg_threads_per_node", &lc.MG_THREADS_PER_NODE, 0, 64, 0, 
@@ -662,7 +675,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "of the davidson diagonalization step scales as the cube of the number of "
             "eigenvectors the optimal value based on the fastest time to solution "
             "depends on the number of orbitals. If not specified explicitly or set "
-            "to 0 RMG uses the following algorithm to set the value. "
+            "to 0 or 1 RMG uses the following algorithm to set the value. "
             " & &"
             "Number of orbitals <= 600 davidson_multiplier= \"4\"&"
             "600 < Number of orbitals <= 900    davidson_multiplier = \"3\"&"
@@ -670,7 +683,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             " &"
             "For very large problems the N^3 scaling makes even a factor of 2 "
             "prohibitively costly and the multigrid solver is a better choice. ",
-            "davidson_multiplier must be in the range (2 <= davidson_multiplier <= 6).", KS_SOLVER_OPTIONS);
+            "davidson_multiplier must be in the range (0 <= davidson_multiplier <= 6).", KS_SOLVER_OPTIONS);
 
     If.RegisterInputKey("davidson_max_steps", &lc.david_max_steps, 5, 20, 8, 
             CHECK_AND_FIX, OPTIONAL, 
@@ -684,7 +697,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("ldaU_radius", &lc.ldaU_radius, 1.0, 12.0, 9.0, 
             CHECK_AND_FIX, OPTIONAL, 
-            "Max radius of atomic orbitals to be used in LDA+U projectors. ",
+            "Not used in this version. ",
             "ldaU_range must lie in the range (1.0, 12.0). Resetting to the default value of 9.0. ", LDAU_OPTIONS);
 
     If.RegisterInputKey("potential_acceleration_constant_step", &lc.potential_acceleration_constant_step, 0.0, 4.0, 0.0, 
@@ -697,13 +710,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     Ri::ReadVector<double> def_laser_pulse({{1.0,10.0,10.0}});
     Ri::ReadVector<double> laser_pulse;
     If.RegisterInputKey("tddft_laser_pulse_para", &laser_pulse, &def_laser_pulse, 3, OPTIONAL,
-            "Components of the vector potential for laser pulse.  ",
-            "omega in units of eV, t0, tau (atomic units), E(t) = E_0 *cos(omega*t)exp[-(t-t0)^2/tau^2], E_0: defined from tddft_electric_field", TDDFT_OPTIONS);
+            "Laser pulse parameters omega (eV), t0 and tau (atomic units) for tddft_laser_pulse: "
+            "E(t) = E_0 cos(omega t) exp[-(t-t0)^2/tau^2], with E_0 from electric_field_tddft. ",
+            "tddft_laser_pulse_para needs three values: omega, t0 and tau. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("tddft_time_step", &lc.tddft_time_step, 0.0, DBL_MAX, 0.2, 
             CHECK_AND_TERMINATE, OPTIONAL,
-            "TDDFT time step for use in TDDFT mode ",
-            "tddft_time_step is in atomic unit ", MD_OPTIONS);
+            "Time step of the TDDFT propagation in atomic units. ",
+            "tddft_time_step must be a positive number. Terminating. ", MD_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("ionic_time_step", &lc.iondt, 0.0, DBL_MAX, 50.0, 
             CHECK_AND_TERMINATE, OPTIONAL,
@@ -713,7 +727,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("ionic_time_step_increase", &lc.iondt_inc, 1.0, 3.0, 1.1,
             CHECK_AND_FIX, OPTIONAL,
             "Factor by which ionic timestep is increased when dynamic timesteps are enabled. ",
-            "ionic_time_step_increase must lie in the range (1.0,1.1). Resetting to the default value of 1.1. ", MD_OPTIONS);
+            "ionic_time_step_increase must lie in the range (1.0,3.0). Resetting to the default value of 1.1. ", MD_OPTIONS);
 
     If.RegisterInputKey("ionic_time_step_decrease", &lc.iondt_dec, 0.0, 1.0, 0.5,
             CHECK_AND_FIX, OPTIONAL,
@@ -727,27 +741,30 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("qmc_nband", &lc.qmc_nband, 0, INT_MAX, 0, 
             CHECK_AND_FIX, OPTIONAL, 
-            "The number of band used in rmg-qmcpack interface. ", 
-            "By default without this input, it will be set to number of states. ", CONTROL_OPTIONS);
+            "Number of bands written for the QMCPACK interface. 0 (the default) writes all states. ",
+            "qmc_nband must be 0 or larger. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("unoccupied_states_per_kpoint", &lc.num_unocc_states, -INT_MAX, INT_MAX, -1, 
             CHECK_AND_FIX, OPTIONAL, 
-            "The number of unoccupied orbitals. A value that is 15-20% of the number of occupied orbitals generally works well.", 
-            "if Unoccupied_states_per_kpoint < 0, it will be set to 20% of the number of occupied states or 10, whichever is larger, "
-            "and at least to an estimate from the atomic configurations that allows for empty d and f shells", OCCUPATION_OPTIONS);
+            "Number of unoccupied states per k-point. The default (-1, or any negative value) uses 20% of the number "
+            "of occupied states or 10, whichever is larger, and at least an estimate from the atomic configurations "
+            "that allows for empty d and f shells. RMG prints a warning when fewer are given; the multigrid solver "
+            "converges more reliably with enough unoccupied states, especially for metals. ",
+            "unoccupied_states_per_kpoint must be an integer. ", OCCUPATION_OPTIONS);
 
     If.RegisterInputKey("state_block_size", &lc.state_block_size, 1, INT_MAX, 64, 
             CHECK_AND_FIX, OPTIONAL, 
-            "State block size used in nlforce. Larger values require more memory but can ", 
-            "be faster. For best results the value should be 2^n. ", PERF_OPTIONS|EXPERT_OPTION);
+            "State block size used in nlforce. Larger values require more memory but can "
+            "be faster. For best results the value should be 2^n. ",
+            "state_block_size must be a positive integer. Resetting to the default value of 64. ", PERF_OPTIONS|EXPERT_OPTION);
 
 
     If.RegisterInputKey("extra_random_lcao_states", &lc.extra_random_lcao_states, 0, INT_MAX, 0, 
             CHECK_AND_TERMINATE, OPTIONAL, 
             "LCAO (Linear Combination of Atomic Orbitals) is the default startup method "
-            "for RMG. The atomic orbitals are obtained from the pseudpotentials but in some "
+            "for RMG. The atomic orbitals are obtained from the pseudopotentials but in some "
             "cases better convergence may be obtained by adding extra random wavefunctions "
-            "in addition to the atomic orbitals.", 
+            "in addition to the atomic orbitals. See also random_unoccupied_start.",  
             "extra_random_lcao_states must be greater than 0. Terminating. ", DIAG_OPTIONS);
 
     If.RegisterInputKey("subdiag_groups", &lc.subdiag_groups, 1, 16, 1,
@@ -782,18 +799,18 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     std::string stm_bias_str;
     If.RegisterInputKey("STM_bias", &stm_bias_str, "-1.0 1.0",
             CHECK_AND_FIX, OPTIONAL,
-            "Bias (in unit of Volt)  for STM calculation  ",
-            "integrate density in energy window EF->EF+bias ", CONTROL_OPTIONS);
+            "Bias values (V) for the STM calculation; the density is integrated over the energy window EF to EF+bias. ",
+            "", CONTROL_OPTIONS);
     std::string stm_height_str;
     If.RegisterInputKey("STM_height", &stm_height_str, "2.0 4.0",
             CHECK_AND_FIX, OPTIONAL,
-            "Height range for STM calculation  ",
-            "vaccum must be along z direction, height is above the maximum z coordinate ", CONTROL_OPTIONS);
+            "Height range for the STM calculation, measured above the largest z coordinate of the atoms. The vacuum must be along z. ",
+            "", CONTROL_OPTIONS);
 
     If.RegisterInputKey("occupation_number_mixing", &lc.occ_mix, 0.0, 1.0, 1.0,
             CHECK_AND_FIX, OPTIONAL,
             "Mixing parameter for orbital occupations when not using fixed occupations. ",
-            "occupation_number_mixing must lie in the range (0.0,1.0). Resetting to the default value of 0.3. ", OCCUPATION_OPTIONS);
+            "occupation_number_mixing must lie in the range (0.0,1.0). Resetting to the default value of 1.0. ", OCCUPATION_OPTIONS);
 
     If.RegisterInputKey("afd_cfac", &lc.afd_cfac, 0.0, 10.0, 0.0,
             CHECK_AND_FIX, OPTIONAL,
@@ -816,8 +833,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("MP_order", &lc.mp_order, 0, 5, 2, 
             CHECK_AND_FIX, OPTIONAL, 
-            "Order of Methefessel Paxton occupation. ", 
-            "0 means simple error function as distribution ", OCCUPATION_OPTIONS);
+            "Order of the Methfessel-Paxton occupation function (occupations_type MethfesselPaxton). 0 gives the "
+            "Gaussian (error function) distribution. ",
+            "MP_order must lie in the range (0,5). Resetting to the default value of 2. ", OCCUPATION_OPTIONS);
 
     If.RegisterInputKey("period_of_diagonalization", &lc.diag, 0, INT_MAX, 1, 
             CHECK_AND_FIX, OPTIONAL, 
@@ -827,12 +845,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("max_scf_steps", &lc.max_scf_steps, 0, INT_MAX, 100,
             CHECK_AND_FIX, OPTIONAL, 
             "Maximum number of self consistent steps to perform. Inner loop for hybrid functionals. ", 
-            "max_scf_steps must be greater than 0. Resetting to the default value of 500 ", CONTROL_OPTIONS);
+            "max_scf_steps must be greater than 0. Resetting to the default value of 100 ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("freeze_ldaU_steps", &lc.freeze_ldaU_steps, 1, INT_MAX, 500,
             CHECK_AND_FIX, OPTIONAL, 
-            "freeze the ldaU occupations ns_occ after this step. ", 
-            "freeze_ldaU_steps must be greater than 1. Resetting to the default value of 20 ", CONTROL_OPTIONS);
+            "Freeze the DFT+U occupations ns_occ after this SCF step. ", 
+            "freeze_ldaU_steps must be greater than 1. Resetting to the default value of 500 ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("max_exx_steps", &lc.max_exx_steps, 1, INT_MAX, 100,
             CHECK_AND_FIX, OPTIONAL, 
@@ -843,12 +861,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("tddft_steps", &lc.tddft_steps, 0, INT_MAX, 2000,
             CHECK_AND_FIX, OPTIONAL, 
             "Maximum number of tddft steps to perform. ", 
-            "tddft steps must be greater than 0. Resetting to the default value of 2000 ", TDDFT_OPTIONS);
+            "tddft steps must be greater than 0. Resetting to the default value of 2000 ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("tddft_start_state", &lc.tddft_start_state, 0, INT_MAX, 0,
             CHECK_AND_FIX, OPTIONAL, 
-            "the starting state to use in tddft dynamics ", 
-            "those states not including in the TDDFT will have a fixed occupations and contribute to the charge density never changes during TDDFT", TDDFT_OPTIONS);
+            "First state propagated in the TDDFT dynamics. Lower states keep fixed occupations and "
+            "their contribution to the charge density does not change during the TDDFT run. ",
+            "tddft_start_state must be 0 or larger. Resetting to 0. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("charge_pulay_order", &lc.charge_pulay_order, 1, 10, 5,
             CHECK_AND_FIX, OPTIONAL,
@@ -862,13 +881,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("ldau_pulay_scale", &lc.ldau_pulay_scale, 0.0, 1.0, 1.00,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Mixing factor applied to the residual in Pulay mixing of the DFT+U occupations. ",
             "ldau_pulay_scale must lie in the range (0.0,1.0). Resetting to the default value of 1.00 ", MIXING_OPTIONS);
 
     If.RegisterInputKey("unoccupied_tol_factor", &lc.unoccupied_tol_factor, 1.0, 100000.0, 1000.0,
             CHECK_AND_FIX, OPTIONAL,
             "When using the Davidson Kohn-Sham solver unoccupied states are converged to a less stringent tolerance than occupied orbitals with the ratio set by this parameter.",
-            "unoccupied_tol_factor must lie in the range (0.000001,100000.0). Resetting to the default value of 1000.0 ", KS_SOLVER_OPTIONS|EXPERT_OPTION);
+            "unoccupied_tol_factor must lie in the range (1.0,100000.0). Resetting to the default value of 1000.0 ", KS_SOLVER_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("charge_pulay_refresh", &lc.charge_pulay_refresh, 1, INT_MAX, 100,
             CHECK_AND_FIX, OPTIONAL,
@@ -891,7 +910,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("write_data_period", &lc.checkpoint, -5, 50000, -1,
             CHECK_AND_FIX, OPTIONAL,
-            "How often to write checkpoint files during the initial quench in units of SCF steps. During structural relaxations of molecular dynamics checkpoints are written each ionic step.",
+            "How often to write checkpoint files during the initial quench in units of SCF steps. 0 or a negative "
+            "value (the default -1) means every 5 steps (500 for TDDFT). During structural relaxations or molecular "
+            "dynamics checkpoints are written each ionic step.",
             "", CONTROL_OPTIONS);
 
     If.RegisterInputKey("write_eigvals_period", &lc.write_eigvals_period, 1, 100, 5,
@@ -956,18 +977,19 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             CHECK_AND_FIX, OPTIONAL,
             "Atomic forces may be computed to varying degrees of accuracy depending "
             "on the requirements of a specific problem. A value of 0 implies highest "
-            "accuracy which is obtained by using FFTs in place of finite differencing. ",
-            "kohn_sham_fd_order must lie in the range (4,12). Resetting to the default value of 8. ", MD_OPTIONS);
+            "accuracy which is obtained by using FFTs in place of finite differencing. A value "
+            "other than 0 must equal kohn_sham_fd_order, otherwise FFTs (0) are used. ",
+            "force_grad_order must lie in the range (0,12). Resetting to the default value of 8. ", MD_OPTIONS);
 
     If.RegisterInputKey("kohn_sham_coarse_time_step", &lc.eig_parm.sb_step, 0.0, 1.2, 1.0,
             CHECK_AND_FIX, OPTIONAL,
             "Time step to use in the kohn-sham multigrid solver on the coarse levels. ",
-            "kohn_sham_coarse_time_step must lie in the range (0.5,1.2). Resetting to the default value of 1.0. ", KS_SOLVER_OPTIONS|EXPERT_OPTION);
+            "kohn_sham_coarse_time_step must lie in the range (0.0,1.2). Resetting to the default value of 1.0. ", KS_SOLVER_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("kohn_sham_time_step", &lc.eig_parm.gl_step, 0.0, 2.0, 0.66,
             CHECK_AND_FIX, OPTIONAL,
-            "Smoothing timestep to use on the fine grid in the the kohn-sham multigrid preconditioner. ",
-            "kohn_sham_time_step must lie in the range (0.4,2.0). Resetting to the default value of 0.66. ", KS_SOLVER_OPTIONS|EXPERT_OPTION);
+            "Smoothing timestep to use on the fine grid in the kohn-sham multigrid preconditioner. ",
+            "kohn_sham_time_step must lie in the range (0.0,2.0). Resetting to the default value of 0.66. ", KS_SOLVER_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("kohn_sham_mg_timestep", &lc.eig_parm.mg_timestep, 0.0, 2.0, 1.0,
             CHECK_AND_FIX, OPTIONAL,
@@ -1006,12 +1028,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("kohn_sham_mg_levels", &lc.eig_parm.levels, -1, 6, -1,
             CHECK_AND_FIX, OPTIONAL,
-            "Number of multigrid levels to use in the kohn-sham multigrid preconditioner. ",
+            "Number of multigrid levels to use in the kohn-sham multigrid preconditioner. -1 (the default) selects it automatically. ",
             "kohn_sham_mg_levels must lie in the range (-1,6) where -1=automatic. Resetting to the default value of automatic (-1). ", KS_SOLVER_OPTIONS);
 
     If.RegisterInputKey("poisson_mg_levels", &lc.poi_parm.levels, -1, 6, -1,
             CHECK_AND_FIX, OPTIONAL,
-            "Number of multigrid levels to use in the hartree multigrid solver. ",
+            "Number of multigrid levels to use in the hartree multigrid solver. -1 (the default) selects it automatically. ",
             "poisson_mg_levels must lie in the range (-1,6) where -1=automatic. Resetting to the default value of automatic (-1). ",
             POISSON_OPTIONS);
 
@@ -1044,37 +1066,37 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("dynamic_time_delay", &lc.relax_steps_delay, 5, 5, 5,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Internal: steps before the dynamic ionic time step may increase. Fixed at 5. ",
             "", MD_OPTIONS);
 
     If.RegisterInputKey("dynamic_time_counter", &lc.relax_steps_counter, 0, 0 , 0,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Internal: dynamic time step counter written to restart files. Not for user input. ",
             "", MD_OPTIONS);
 
     If.RegisterInputKey("scf_steps_offset", &lc.scf_steps, 0, 0, 0,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Internal step counter. Not for user input. ",
             "");
 
     If.RegisterInputKey("total_scf_steps_offset", &lc.total_scf_steps, 0, 0, 0,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Internal step counter. Not for user input. ",
             "");
 
     If.RegisterInputKey("md_steps_offset", &lc.md_steps, 0, 0, 0,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Internal step counter. Not for user input. ",
             "");
 
     If.RegisterInputKey("nccl_num_nodes", &pelc.nccl_num_nodes, 1, INT_MAX, 1,
             CHECK_AND_FIX, OPTIONAL,
-            "number of nodes used in nccl operations",
-            "1: only do nccl within the node", CONTROL_OPTIONS|EXPERT_OPTION);
+            "Number of nodes in each NCCL communicator. 1 (the default) uses NCCL only within a node. ",
+            "nccl_num_nodes must be a positive integer. Resetting to 1. ", CONTROL_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("coalesce_factor", &pelc.coalesce_factor, 1, 24, 4,
             CHECK_AND_FIX, OPTIONAL,
-            "Grid coalescing factor.",
+            "Number of MPI ranks whose grids are combined with coalesce_type partial. ",
             "coalesce_factor must lie in the range (1,24). Resetting to default value of 4.", CONTROL_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("coalesce_type", NULL, &lc.coalesce_type, "auto",
@@ -1111,7 +1133,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("resta_beta", &lc.resta_beta, 0.0, 1000.0, 0.0,
             CHECK_AND_FIX, OPTIONAL,
             "Beta parameter for resta charge density preconditioning. The default value "
-            "of 0.0 means the value should be autmatically determined. ",
+            "of 0.0 means the value is determined automatically. ",
             "resta_beta must lie between (0.0, 1000.0). Resetting to the default value of 0.0. ", MIXING_OPTIONS);
 
     If.RegisterInputKey("folded_spectrum_width", &lc.folded_spectrum_width, 0.10, 1.0, 0.3,
@@ -1133,8 +1155,8 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     //RMG2BGW options
     If.RegisterInputKey("use_symmetry", &lc.is_use_symmetry, 0, 2, 2, 
             CHECK_AND_FIX, OPTIONAL,
-            "0: never use symmetry, 1: always use symmetry, ", 
-            "2: For non-gamma point, use symmetry, for gamma point, don't use symmetry", CELL_OPTIONS);
+            "0: never use symmetry, 1: always use symmetry, 2 (the default): use symmetry except for gamma point calculations. ",
+            "use_symmetry must be 0, 1 or 2. Resetting to 2. ", CELL_OPTIONS);
 
     If.RegisterInputKey("frac_symmetry", &lc.frac_symm, true, 
             "For supercell calculation, one can disable the fractional translation symmetry", CELL_OPTIONS);
@@ -1236,7 +1258,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 #endif
 
     If.RegisterInputKey("use_rmm_diis", &lc.use_rmm_diis, true,
-            "Flag indicating whether or not to use the RMM-DIIS algorithm in the mulgrid solver.", KS_SOLVER_OPTIONS);
+            "Flag indicating whether or not to use the RMM-DIIS algorithm in the multigrid solver.", KS_SOLVER_OPTIONS);
 
     If.RegisterInputKey("random_unoccupied_start", &lc.random_unoccupied_start, true,
             "Multigrid solver with an LCAO start: after the initial subspace diagonalization the upper half "
@@ -1311,7 +1333,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("read_serial_restart", &lc.read_serial_restart, false,
             "Directs RMG to read from serial restart files. Normally used when changing "
-            "the sprocessor topology used during a restart run ", CONTROL_OPTIONS);
+            "the processor topology used during a restart run ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("write_qmcpack_restart", &lc.write_qmcpack_restart, false,
             "If true then a QMCPACK restart file is written as well as a serial restart file.", CONTROL_OPTIONS);
@@ -1373,7 +1395,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("flush_output", &lc.flush_output, false,
             "If set to true SCF output is immediately flushed to stdout "
-            "which can be useful for debuggin but can degrade performance. ", CONTROL_OPTIONS);
+            "which can be useful for debugging but can degrade performance. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("folded_spectrum", &lc.use_folded_spectrum, false, 
             "When the number of eigenvectors is large using folded_spectrum is "
@@ -1405,7 +1427,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "large problems these can account for a significant fraction of the "
             "total run time. In most cases using the asynchronous MPI versions "
             "of the functions is faster but this is not true for all platforms "
-            "and in that casesetting this flag to false can improve performance.", PERF_OPTIONS);
+            "and in that case setting this flag to false can improve performance.", PERF_OPTIONS);
 
     If.RegisterInputKey("mpi_queue_mode", &lc.mpi_queue_mode, true, 
             "Use mpi queue mode.", PERF_OPTIONS);
@@ -1428,24 +1450,24 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "relax_max_force must be a positive value. Resetting to default value of 2.5e-03. ", MD_OPTIONS);
 
     If.RegisterInputKey("md_randomize_velocity", &lc.nose.randomvel, true,
-            "The initial ionic velocities for a molecular dyanamics run are randomly initialized to the target temperature.", MD_OPTIONS);
+            "The initial ionic velocities for a molecular dynamics run are randomly initialized to the target temperature.", MD_OPTIONS);
 
     If.RegisterInputKey("rms_convergence_criterion", &lc.thr_rms, 0.0, 1.0e-3, 1.0e-7,
             CHECK_AND_FIX, OPTIONAL,
             "The RMS value of the change in the total potential from step to step "
             "where we assume self consistency has been achieved.",
-            "rms_convergence_criterion must lie in the range (1.0e-04,1.0e-14). Resetting to default value of 1.0e-7. ", CONTROL_OPTIONS);
+            "rms_convergence_criterion must lie in the range (0.0,1.0e-3). Resetting to default value of 1.0e-7. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("stress_convergence_criterion", &lc.thr_stress, 0.0, 5.0e+1, 0.5,
             CHECK_AND_FIX, OPTIONAL,
-            "The stress criteria ",
-            "stress_convergence_criterion must lie in the range (1.0e-04,50). Resetting to default value of 0.5. ", CONTROL_OPTIONS);
+            "Cell relaxations are converged when every movable stress tensor component (see cell_movable) is below this value in kbar. ",
+            "stress_convergence_criterion must lie in the range (0.0,50). Resetting to default value of 0.5. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("energy_convergence_criterion", &lc.thr_energy, 1.0e-20, 1.0e-7, 1.0e-10,
             CHECK_AND_FIX, OPTIONAL,
             "The RMS value of the estimated change in the total energy per step where we assume self "
             "consistency has been achieved. ",
-            "rms_convergence_criterion must lie in the range (1.0e-07,1.0e-20). Resetting to default value of 1.0e-10. ", CONTROL_OPTIONS);
+            "energy_convergence_criterion must lie in the range (1.0e-20,1.0e-7). Resetting to default value of 1.0e-10. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("energy_convergence_count", &lc.energy_convergence_count, 1, 10, 2,
             CHECK_AND_FIX, OPTIONAL,
@@ -1536,17 +1558,16 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "switch is one-way; every new SCF loop (each EXX inner loop, each ionic or MD step) starts again in "
             "single precision. Larger values switch earlier (more double precision work, more robust near "
             "convergence); very small values keep the whole run in single precision.",
-            "preconditioner_threshold must lie in the range (1.0e-9,1.0e-1). Resetting to default value of 1.0e-1. ", PERF_OPTIONS|EXPERT_OPTION);
+            "preconditioner_threshold must lie in the range (1.0e-14,1.0e-1). Resetting to default value of 1.0e-10. ", PERF_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("gw_residual_convergence_criterion", &lc.gw_threshold, 1.0e-14, 4.0e-4, 1.0e-6,
             CHECK_AND_FIX, OPTIONAL,
             "The max value of the residual for unoccupied orbitals when performing a GW calculation. ",
-            "gw_residual_convergence_criterion must lie in the range (4.0e-04,1.0e-14). Resetting to default value of 4.0e-04. ", MISC_OPTIONS|EXPERIMENTAL_OPTION);
+            "gw_residual_convergence_criterion must lie in the range (1.0e-14,4.0e-4). Resetting to default value of 1.0e-6. ", MISC_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("gw_residual_fraction", &lc.gw_residual_fraction, 0.0, 1.0, 0.90,
             CHECK_AND_FIX, OPTIONAL,
-            "The residual value specified by gw_residual_convergence_criterion is applied "
-            "to this fraction of the total spectrum. ",
+            "Not used in this version. ",
             "gw_residual_fraction must lie in the range (0.0,1.0). Resetting to default value of 0.90. ", MISC_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("hartree_rms_ratio", &lc.hartree_rms_ratio, 1000.0, DBL_MAX, 100000.0,
@@ -1557,29 +1578,32 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     Ri::ReadVector<double> def_tddft_qpos({{0.0,0.0,0.0}});
     Ri::ReadVector<double> tddft_qpos;
     If.RegisterInputKey("tddft_qpos", &tddft_qpos, &def_tddft_qpos, 3, OPTIONAL,
-            "cartesian coordinate of the point charge for tddft",
-            "You must specify a triplet of (X,Y,Z) dimensions. ", TDDFT_OPTIONS);
+            "Cartesian coordinates of the point charge for tddft_mode point charge. ",
+            "You must specify a triplet of (X,Y,Z) dimensions. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     Ri::ReadVector<int> def_tddft_ehpair({{0,0,0,1}});
     Ri::ReadVector<int> tddft_ehpair;
     If.RegisterInputKey("tddft_ehpair", &tddft_ehpair, &def_tddft_ehpair, 4, OPTIONAL,
-            "information for excitation in tddft",
-            "the three ints are kpoint, vbm - ?, cbm + ? . [0,0,0] means ehpair at first kpoint  from vbm to cbm", TDDFT_OPTIONS);
+            "Electron-hole pair excited for tddft_mode EH pair: the k-point, the state counted down from the "
+            "valence band maximum and the state counted up from the conduction band minimum. 0 0 0 excites "
+            "from the valence band maximum to the conduction band minimum at the first k-point. ",
+            "tddft_ehpair needs the k-point and the valence and conduction band offsets. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("tddft_qgau", &lc.tddft_qgau, 0.0, DBL_MAX, 1.0,
             CHECK_AND_FIX, OPTIONAL,
-            "Gaussian parameter for point charge to Gaussian charge",
-            "", TDDFT_OPTIONS);
+            "Width parameter of the Gaussian charge that replaces the point charge of tddft_mode point charge. ",
+            "", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("BerryPhase", &lc.BerryPhase, false, 
-            "turn on/off Berry Phase calcualtion ", CONTROL_OPTIONS);
+            "Turn on the Berry phase calculation. ", CONTROL_OPTIONS);
     If.RegisterInputKey("BerryPhaseCycle", &lc.BerryPhaseCycle, 1, 10, 1,
             CHECK_AND_FIX, OPTIONAL,
             "Berry Phase loop without updating rho and potentials", 
             "", CONTROL_OPTIONS);
     If.RegisterInputKey("BerryPhaseDirection", &lc.BerryPhase_dir, 0, 2, 2,
             CHECK_AND_FIX, OPTIONAL,
-            "Berry Phase direction: it will be efield direction when efield is non zero", 
-            "for 0 efield Berry Phase calculation, direction needs to be defined, default the third recip lattice", CONTROL_OPTIONS);
+            "Berry phase direction (reciprocal lattice vector 0, 1 or 2). With a non-zero electric_field the field "
+            "direction is used instead. ",
+            "BerryPhaseDirection must be 0, 1 or 2. Resetting to 2. ", CONTROL_OPTIONS);
     Ri::ReadVector<double> def_electric_field({{0.0,0.0,0.0}});
     Ri::ReadVector<double> electric_field;
     If.RegisterInputKey("electric_field", &electric_field, &def_electric_field, 3, OPTIONAL,
@@ -1588,18 +1612,20 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     Ri::ReadVector<double> electric_field_tddft;
     If.RegisterInputKey("electric_field_tddft", &electric_field_tddft, &def_electric_field, 3, OPTIONAL,
-            "the electric field for TDDFT in reciprocal lattice direction and unit of Ha/bohr ",
-            "You must specify a triplet of (X,Y,Z) dimensions for the electric field vector. only one can be non-zero ");
+            "Electric field for TDDFT along the reciprocal lattice directions in Ha/bohr. Only one component can be non-zero. ",
+            "You must specify a triplet of (X,Y,Z) dimensions for the electric field vector. Only one can be non-zero. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("Emin", &lc.Emin, -100.0, 100.0, -6.0,
             CHECK_AND_TERMINATE, OPTIONAL,
-            "",
-            "");
+            "Lower end (eV, relative to the Fermi level) of the energy window for the projected density of states "
+            "and the LDOS and STS output. E_POINTS sets the number of points. ",
+            "Emin must lie in the range (-100,100). Terminating. ");
 
     If.RegisterInputKey("Emax", &lc.Emax, -100.0, 100.0, 0.0,
             CHECK_AND_TERMINATE, OPTIONAL,
-            "",
-            "");
+            "Upper end (eV, relative to the Fermi level) of the energy window for the projected density of states "
+            "and the LDOS and STS output (see Emin). ",
+            "Emax must lie in the range (-100,100). Terminating. ");
 
     If.RegisterInputKey("lambda_multiplier", &lc.lambda_mul, 1.0, 2.0, 1.25,
             CHECK_AND_TERMINATE, OPTIONAL,
@@ -1608,7 +1634,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("energy_cutoff_parameter", &lc.cparm, 0.6, 1.0, 0.8,
             CHECK_AND_FIX, OPTIONAL,
-            "",
+            "Not used in this version. ",
             "energy_cutoff_parameter must be in the range (0.6,1.0). Resetting to default value of 0.8. ", PSEUDO_OPTIONS|EXPERT_OPTION);
 
     std::string Occup, Occdown;
@@ -1644,25 +1670,25 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "calculate epsilon_2 in DFT level without local field correction", CONTROL_OPTIONS);
     If.RegisterInputKey("num_wanniers", &lc.num_wanniers, 0, INT_MAX, 0, 
             CHECK_AND_FIX, OPTIONAL, 
-            "number of wannier functions to be used in wannier90 ", 
-            "wannier90 is an open source package ");
+            "Number of Wannier functions for the wannier90 interface. ",
+            "num_wanniers must be 0 or larger. ");
 
     If.RegisterInputKey("wannier90_scdm_mu", &lc.wannier90_scdm_mu, -DBL_MAX, DBL_MAX, 0.0,
             CHECK_AND_FIX, OPTIONAL,
-            "when wannier90 is used to build wannier functions, the energy window parameter",
-            "it usually is around Fermi energy ", CONTROL_OPTIONS);
+            "Center of the SCDM energy window for the wannier90 interface, usually near the Fermi energy. ",
+            "", CONTROL_OPTIONS);
     If.RegisterInputKey("wannier90_scdm_sigma", &lc.wannier90_scdm_sigma, 0.0, DBL_MAX, 1.0,
             CHECK_AND_FIX, OPTIONAL,
-            "when wannier90 is used to build wannier functions, the energy window parameter",
-            "it is used for Gaussian or erfc filtering the band ");
+            "Width of the SCDM energy window (Gaussian or erfc filter of the bands) for the wannier90 interface. ",
+            "");
     If.RegisterInputKey("wannier90_scdm", &lc.wannier90_scdm, -INT_MAX, 2, 0,
             CHECK_AND_FIX, OPTIONAL,
-            "use scdm method to set the trial wannier functions ",
-            "0: isolated, 1: gaussian, 2: erfc ");
+            "SCDM method for the trial Wannier functions: 0 isolated, 1 Gaussian, 2 erfc. ",
+            "wannier90_scdm must be 0, 1 or 2. ");
 
     If.RegisterInputKey("tetra_method", NULL, &lc.tetra_method, "Bloechl",
             CHECK_AND_TERMINATE, OPTIONAL, tetra_method,
-            "tetrahedron method to use ",
+            "Tetrahedron method for occupations_type Tetrahedron and dos_method tetrahedra. ",
             "tetra_method must be one of  \"Bloechl\", \"Linear\", or \"Optimized\". Terminating. ",
             OCCUPATION_OPTIONS);
 
