@@ -20,7 +20,7 @@
  *
 */
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 
 // k-point exact exchange rows on the GPU. One source for both backends, as ExxGpuGamma.hip.cpp:
 // device memory, copies and streams use RMG's gpu* wrappers (GpuAlloc.h) and names (rmgtypedefs.h),
@@ -37,10 +37,12 @@
 #include "GpuAlloc.h"
 #include "rmgtypedefs.h"
 #include "rmg_error.h"
+#include "gpu_launch.h"
 
 namespace {
 
-#if HIP_ENABLED
+#if SYCL_ENABLED
+#elif HIP_ENABLED
 void fftk_check(rocfft_status st, const char *what)
 {
     if(st != rocfft_status_success)
@@ -192,7 +194,21 @@ __global__ void kp_accumulate_rows(const R *__restrict__ data, const double *__r
     }
 }
 
-#if HIP_ENABLED
+#if SYCL_ENABLED
+// Batched in-place complex transforms on an nx*ny*nz grid (z fastest, as the orbitals), unnormalised in
+// both directions as the cuFFT and rocFFT plans. oneMKL keeps its own work area.
+template <typename D> std::shared_ptr<D> make_c2c_descriptor(int nx, int ny, int nz, int nb, sycl::queue &q)
+{
+    auto d = std::make_shared<D>(std::vector<std::int64_t>{nx, ny, nz});
+    std::int64_t dist = (std::int64_t)nx * ny * nz;
+    d->set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, (std::int64_t)nb);
+    d->set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, dist);
+    d->set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, dist);
+    // In place: the default placement.
+    d->commit(q);
+    return d;
+}
+#elif HIP_ENABLED
 // Batched in-place complex transforms on an nx*ny*nz grid (z fastest, as the orbitals).
 void create_c2c_plans(int nx, int ny, int nz, bool single, int nb,
                       rocfft_plan &f, rocfft_plan &b, size_t &work_size)
@@ -297,7 +313,7 @@ ExxGpuKpoint::ExxGpuKpoint(int nx_in, int ny_in, int nz_in, int ncomp_in, int ma
     if(maxocc <= 0 || ncomp <= 0) throw std::runtime_error("ExxGpuKpoint: no occupied orbitals");
     size_t orb = 2 * (size_t)ncomp * npts * sizeof(double);
 
-#if HIP_ENABLED
+#if HIP_ENABLED || SYCL_ENABLED
     batched = smooth_2357(nx) && smooth_2357(ny) && smooth_2357(nz);
 #else
     batched = true;
@@ -351,7 +367,10 @@ void ExxGpuKpoint::release(void)
     if(stream) gpuStreamSynchronize(stream);
     for(auto &e : plans)
     {
-#if HIP_ENABLED
+#if SYCL_ENABLED
+        e.second.fs.reset();
+        e.second.fd.reset();
+#elif HIP_ENABLED
         if(e.second.f) rocfft_plan_destroy(e.second.f);
         if(e.second.b) rocfft_plan_destroy(e.second.b);
 #else
@@ -392,6 +411,16 @@ ExxGpuKpoint::Plans &ExxGpuKpoint::get_plans(int nb)
     for(auto &e : plans) if(e.first == key) return e.second;
 
     Plans pl;
+#if SYCL_ENABLED
+    if(single)
+        pl.fs = make_c2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE,
+                                    oneapi::mkl::dft::domain::COMPLEX>>(nx, ny, nz, key, *stream);
+    else
+        pl.fd = make_c2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE,
+                                    oneapi::mkl::dft::domain::COMPLEX>>(nx, ny, nz, key, *stream);
+    plans.emplace_back(key, pl);
+    return plans.back().second;
+#else
     size_t ws = 0;
     create_c2c_plans(nx, ny, nz, single, key, pl.f, pl.b, ws);
 #if CUDA_ENABLED
@@ -427,6 +456,7 @@ ExxGpuKpoint::Plans &ExxGpuKpoint::get_plans(int nb)
     }
 #endif
     return plans.back().second;
+#endif
 }
 
 void ExxGpuKpoint::fft_forward(Plans &pl, int nb)
@@ -436,7 +466,10 @@ void ExxGpuKpoint::fft_forward(Plans &pl, int nb)
     for(int e = 0; e < nexec; e++)
     {
         void *buf = (void *)((char *)d_work + (size_t)e * step);
-#if HIP_ENABLED
+#if SYCL_ENABLED
+        if(single) oneapi::mkl::dft::compute_forward(*pl.fs, (std::complex<float> *)buf);
+        else       oneapi::mkl::dft::compute_forward(*pl.fd, (std::complex<double> *)buf);
+#elif HIP_ENABLED
         void *bufs[1] = {buf};
         fftk_check(rocfft_execute(pl.f, bufs, nullptr, info), "forward execute");
 #else
@@ -453,7 +486,10 @@ void ExxGpuKpoint::fft_inverse(Plans &pl, int nb)
     for(int e = 0; e < nexec; e++)
     {
         void *buf = (void *)((char *)d_work + (size_t)e * step);
-#if HIP_ENABLED
+#if SYCL_ENABLED
+        if(single) oneapi::mkl::dft::compute_backward(*pl.fs, (std::complex<float> *)buf);
+        else       oneapi::mkl::dft::compute_backward(*pl.fd, (std::complex<double> *)buf);
+#elif HIP_ENABLED
         void *bufs[1] = {buf};
         fftk_check(rocfft_execute(pl.b, bufs, nullptr, info), "inverse execute");
 #else
@@ -510,18 +546,18 @@ void ExxGpuKpoint::row_q(int slot)
         dim3 grid(kgrid_blocks(npts), nb);
         dim3 agrid(kgrid_blocks(npts));
 
-        if(single) kp_pair<float><<<grid, KTHREADS, 0, stream>>>(psii, d_psiq, (float *)d_work, j0, ncomp, npts);
-        else       kp_pair<double><<<grid, KTHREADS, 0, stream>>>(psii, d_psiq, (double *)d_work, j0, ncomp, npts);
+        if(single) GPU_LAUNCH((kp_pair<float>), grid, KTHREADS, 0, stream, psii, d_psiq, (float *)d_work, j0, ncomp, npts);
+        else       GPU_LAUNCH((kp_pair<double>), grid, KTHREADS, 0, stream, psii, d_psiq, (double *)d_work, j0, ncomp, npts);
 
         fft_forward(pl, nb);
 
-        if(single) kp_gfac<float><<<grid, KTHREADS, 0, stream>>>((float *)d_work, d_gfac, npts);
-        else       kp_gfac<double><<<grid, KTHREADS, 0, stream>>>((double *)d_work, d_gfac, npts);
+        if(single) GPU_LAUNCH((kp_gfac<float>), grid, KTHREADS, 0, stream, (float *)d_work, d_gfac, npts);
+        else       GPU_LAUNCH((kp_gfac<double>), grid, KTHREADS, 0, stream, (double *)d_work, d_gfac, npts);
 
         fft_inverse(pl, nb);
 
-        if(single) kp_accumulate<float><<<agrid, KTHREADS, 0, stream>>>((const float *)d_work, d_psiq, d_w, acc, j0, nb, ncomp, npts);
-        else       kp_accumulate<double><<<agrid, KTHREADS, 0, stream>>>((const double *)d_work, d_psiq, d_w, acc, j0, nb, ncomp, npts);
+        if(single) GPU_LAUNCH((kp_accumulate<float>), agrid, KTHREADS, 0, stream, (const float *)d_work, d_psiq, d_w, acc, j0, nb, ncomp, npts);
+        else       GPU_LAUNCH((kp_accumulate<double>), agrid, KTHREADS, 0, stream, (const double *)d_work, d_psiq, d_w, acc, j0, nb, ncomp, npts);
     }
 }
 
@@ -536,18 +572,18 @@ void ExxGpuKpoint::rows_grouped(int rpb)
         dim3 grid(kgrid_blocks(npts), nb);
         dim3 agrid(kgrid_blocks(npts), nr);
 
-        if(single) kp_pair_rows<float><<<grid, KTHREADS, 0, stream>>>(d_psii, d_psiq, (float *)d_work, r0, nocc, ncomp, npts);
-        else       kp_pair_rows<double><<<grid, KTHREADS, 0, stream>>>(d_psii, d_psiq, (double *)d_work, r0, nocc, ncomp, npts);
+        if(single) GPU_LAUNCH((kp_pair_rows<float>), grid, KTHREADS, 0, stream, d_psii, d_psiq, (float *)d_work, r0, nocc, ncomp, npts);
+        else       GPU_LAUNCH((kp_pair_rows<double>), grid, KTHREADS, 0, stream, d_psii, d_psiq, (double *)d_work, r0, nocc, ncomp, npts);
 
         fft_forward(pl, nb);
 
-        if(single) kp_gfac<float><<<grid, KTHREADS, 0, stream>>>((float *)d_work, d_gfac, npts);
-        else       kp_gfac<double><<<grid, KTHREADS, 0, stream>>>((double *)d_work, d_gfac, npts);
+        if(single) GPU_LAUNCH((kp_gfac<float>), grid, KTHREADS, 0, stream, (float *)d_work, d_gfac, npts);
+        else       GPU_LAUNCH((kp_gfac<double>), grid, KTHREADS, 0, stream, (double *)d_work, d_gfac, npts);
 
         fft_inverse(pl, nb);
 
-        if(single) kp_accumulate_rows<float><<<agrid, KTHREADS, 0, stream>>>((const float *)d_work, d_psiq, d_w, d_acc, r0, nocc, ncomp, npts);
-        else       kp_accumulate_rows<double><<<agrid, KTHREADS, 0, stream>>>((const double *)d_work, d_psiq, d_w, d_acc, r0, nocc, ncomp, npts);
+        if(single) GPU_LAUNCH((kp_accumulate_rows<float>), agrid, KTHREADS, 0, stream, (const float *)d_work, d_psiq, d_w, d_acc, r0, nocc, ncomp, npts);
+        else       GPU_LAUNCH((kp_accumulate_rows<double>), agrid, KTHREADS, 0, stream, (const double *)d_work, d_psiq, d_w, d_acc, r0, nocc, ncomp, npts);
     }
 }
 

@@ -23,13 +23,22 @@
 #ifndef RMG_ExxGpuGamma_H
 #define RMG_ExxGpuGamma_H 1
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 
 #include <cstddef>
+#include <memory>
 #include <utility>
 #include <vector>
 #include <mpi.h>
-#if HIP_ENABLED
+#if SYCL_ENABLED
+    #include <sycl/sycl.hpp>
+    #if __has_include(<oneapi/mkl/dft.hpp>)
+        #include <oneapi/mkl/dft.hpp>
+    #else
+        #include <oneapi/mkl/dfti.hpp>
+    #endif
+    typedef sycl::queue *exx_stream_t;
+#elif HIP_ENABLED
     #include <hip/hip_runtime.h>
     #include <rocfft/rocfft.h>
     typedef hipStream_t exx_stream_t;
@@ -151,7 +160,14 @@ private:
     int *d_rank_of = nullptr;
     void *d_rinfo = nullptr;
 
-#if HIP_ENABLED
+#if SYCL_ENABLED
+    // oneMKL real DFT descriptors (one per precision; the same descriptor does both directions).
+    struct Plans
+    {
+        std::shared_ptr<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE, oneapi::mkl::dft::domain::REAL>> fs;
+        std::shared_ptr<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE, oneapi::mkl::dft::domain::REAL>> fd;
+    };
+#elif HIP_ENABLED
     rocfft_execution_info info = nullptr;
     struct Plans { rocfft_plan f = nullptr; rocfft_plan b = nullptr; };
 #else

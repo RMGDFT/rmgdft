@@ -20,7 +20,7 @@
  *
 */
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 
 // One source for both GPU backends: device memory, copies and streams use RMG's gpu* wrappers
 // (GpuAlloc.h) and names (rmgtypedefs.h); the FFTs use rocFFT or cuFFT (create_r2c_plans,
@@ -38,10 +38,15 @@
 #include "GpuAlloc.h"
 #include "rmgtypedefs.h"
 #include "rmg_error.h"
+#include "gpu_launch.h"
+#if SYCL_ENABLED
+#include <mkl_version.h>
+#endif
 
 namespace {
 
-#if HIP_ENABLED
+#if SYCL_ENABLED
+#elif HIP_ENABLED
 void fft_check(rocfft_status st, const char *what)
 {
     if(st != rocfft_status_success)
@@ -146,7 +151,31 @@ __global__ void vec_add(double *__restrict__ y, const double *__restrict__ x, si
         y[i] += x[i];
 }
 
-#if HIP_ENABLED
+#if SYCL_ENABLED
+// Batched in-place padded real transforms (D2Z/Z2D or R2C/C2R) on an nx*ny*nz grid, the same layout as the
+// cuFFT and rocFFT plans: real rows of 2*(nz/2+1), unnormalised in both directions.
+template <typename D> std::shared_ptr<D> make_r2c_descriptor(int nx, int ny, int nz, int nb, sycl::queue &q)
+{
+    std::int64_t nzc = nz / 2 + 1;
+    std::int64_t ystride = 2 * nzc;
+    auto d = std::make_shared<D>(std::vector<std::int64_t>{nx, ny, nz});
+    d->set_value(oneapi::mkl::dft::config_param::NUMBER_OF_TRANSFORMS, (std::int64_t)nb);
+    // In place (the default placement), complex conjugate-even storage (the only one of the SYCL API).
+    std::vector<std::int64_t> rstrides{0, (std::int64_t)ny * ystride, ystride, 1};
+    std::vector<std::int64_t> cstrides{0, (std::int64_t)ny * nzc, nzc, 1};
+#if defined(INTEL_MKL_VERSION) && INTEL_MKL_VERSION >= 20250000
+    d->set_value(oneapi::mkl::dft::config_param::FWD_STRIDES, rstrides);
+    d->set_value(oneapi::mkl::dft::config_param::BWD_STRIDES, cstrides);
+#else
+    d->set_value(oneapi::mkl::dft::config_param::FWD_STRIDES, rstrides.data());
+    d->set_value(oneapi::mkl::dft::config_param::BWD_STRIDES, cstrides.data());
+#endif
+    d->set_value(oneapi::mkl::dft::config_param::FWD_DISTANCE, (std::int64_t)nx * ny * ystride);
+    d->set_value(oneapi::mkl::dft::config_param::BWD_DISTANCE, (std::int64_t)nx * ny * nzc);
+    d->commit(q);
+    return d;
+}
+#elif HIP_ENABLED
 // Batched in-place padded real transforms (D2Z/Z2D or R2C/C2R) on an nx*ny*nz grid.
 void create_r2c_plans(int nx, int ny, int nz, bool single, int nb,
                       rocfft_plan &f, rocfft_plan &b, size_t &work_size)
@@ -500,7 +529,7 @@ void ExxGpuRing::unpack(const double *pieces_host, double *d_stage, double *d_de
     size_t bytes = (size_t)nmine * (size_t)pbasis * sizeof(double);
     gpuMemcpyAsync(d_stage, pieces_host, bytes, gpuMemcpyHostToDevice, stream);
     dim3 grid(grid_blocks(pbasis), nmine);
-    xfer_unpack<<<grid, THREADS, 0, stream>>>(d_stage, d_dest, nmine, nx, ny, nz, d_slab, d_rank_of,
+    GPU_LAUNCH((xfer_unpack), grid, THREADS, 0, stream, d_stage, d_dest, nmine, nx, ny, nz, d_slab, d_rank_of,
                                              npy, npz, (const RankInfo *)d_rinfo);
     rmg::error(gpuGetLastError());
     // The caller reuses pieces_host for the next sub step.
@@ -532,7 +561,7 @@ void ExxGpuRing::PackRowsSub(double *pieces_host, int nmine, int u0)
     // The outer orbitals of the finished tile are no longer needed, so they serve as the staging area.
     size_t off = (size_t)u0 * (size_t)pbasis;
     dim3 grid(grid_blocks(pbasis), nmine);
-    xfer_pack<<<grid, THREADS, 0, stream>>>(d_acc + off, d_outer + off, nmine, nx, ny, nz, d_slab, d_rank_of,
+    GPU_LAUNCH((xfer_pack), grid, THREADS, 0, stream, d_acc + off, d_outer + off, nmine, nx, ny, nz, d_slab, d_rank_of,
                                            npy, npz, (const RankInfo *)d_rinfo);
     rmg::error(gpuGetLastError());
     gpuMemcpyAsync(pieces_host, d_outer + off, (size_t)nmine * (size_t)pbasis * sizeof(double),
@@ -579,6 +608,16 @@ ExxGpuRing::Plans &ExxGpuRing::get_plans(int nb)
     for(auto &e : plans) if(e.first == nb) return e.second;
 
     Plans pl;
+#if SYCL_ENABLED
+    if(single)
+        pl.fs = make_r2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE,
+                                    oneapi::mkl::dft::domain::REAL>>(nx, ny, nz, nb, *stream);
+    else
+        pl.fd = make_r2c_descriptor<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE,
+                                    oneapi::mkl::dft::domain::REAL>>(nx, ny, nz, nb, *stream);
+    plans.emplace_back(nb, pl);
+    return plans.back().second;
+#else
     size_t ws = 0;
     create_r2c_plans(nx, ny, nz, single, nb, pl.f, pl.b, ws);
 #if CUDA_ENABLED
@@ -616,11 +655,15 @@ ExxGpuRing::Plans &ExxGpuRing::get_plans(int nb)
     }
 #endif
     return plans.back().second;
+#endif
 }
 
 void ExxGpuRing::fft_forward(Plans &pl)
 {
-#if HIP_ENABLED
+#if SYCL_ENABLED
+    if(single) oneapi::mkl::dft::compute_forward(*pl.fs, (float *)d_work);
+    else       oneapi::mkl::dft::compute_forward(*pl.fd, (double *)d_work);
+#elif HIP_ENABLED
     void *bufs[1] = {d_work};
     fft_check(rocfft_execute(pl.f, bufs, nullptr, info), "forward execute");
 #else
@@ -631,7 +674,10 @@ void ExxGpuRing::fft_forward(Plans &pl)
 
 void ExxGpuRing::fft_inverse(Plans &pl)
 {
-#if HIP_ENABLED
+#if SYCL_ENABLED
+    if(single) oneapi::mkl::dft::compute_backward(*pl.fs, (float *)d_work);
+    else       oneapi::mkl::dft::compute_backward(*pl.fd, (double *)d_work);
+#elif HIP_ENABLED
     void *bufs[1] = {d_work};
     fft_check(rocfft_execute(pl.b, bufs, nullptr, info), "inverse execute");
 #else
@@ -653,19 +699,19 @@ void ExxGpuRing::add_block(const double *d_jblock, int j0, int nbj, int i0, int 
         dim3 cgrid(grid_blocks(npacked), nb);
         dim3 agrid(grid_blocks(pbasis));
 
-        if(single) ring_pack<float><<<grid, THREADS, 0, stream>>>(d_outer, d_jblock, (float *)d_work, k0, nbj, i0, ny, nz, pbasis, ystride, rdist);
-        else       ring_pack<double><<<grid, THREADS, 0, stream>>>(d_outer, d_jblock, (double *)d_work, k0, nbj, i0, ny, nz, pbasis, ystride, rdist);
+        if(single) GPU_LAUNCH((ring_pack<float>), grid, THREADS, 0, stream, d_outer, d_jblock, (float *)d_work, k0, nbj, i0, ny, nz, pbasis, ystride, rdist);
+        else       GPU_LAUNCH((ring_pack<double>), grid, THREADS, 0, stream, d_outer, d_jblock, (double *)d_work, k0, nbj, i0, ny, nz, pbasis, ystride, rdist);
 
         fft_forward(pl);
 
-        if(single) exx_apply_gfac<float><<<cgrid, THREADS, 0, stream>>>((float *)d_work, d_gfac, npacked, cdist);
-        else       exx_apply_gfac<double><<<cgrid, THREADS, 0, stream>>>((double *)d_work, d_gfac, npacked, cdist);
+        if(single) GPU_LAUNCH((exx_apply_gfac<float>), cgrid, THREADS, 0, stream, (float *)d_work, d_gfac, npacked, cdist);
+        else       GPU_LAUNCH((exx_apply_gfac<double>), cgrid, THREADS, 0, stream, (double *)d_work, d_gfac, npacked, cdist);
 
         fft_inverse(pl);
 
-        if(single) ring_accumulate<float><<<agrid, THREADS, 0, stream>>>((const float *)d_work, d_jblock, w, d_acc, k0, nb, nbj, i0,
+        if(single) GPU_LAUNCH((ring_accumulate<float>), agrid, THREADS, 0, stream, (const float *)d_work, d_jblock, w, d_acc, k0, nb, nbj, i0,
                                                                          d_outer, d_wrow, nsym, d_A, ny, nz, pbasis, ystride, rdist);
-        else       ring_accumulate<double><<<agrid, THREADS, 0, stream>>>((const double *)d_work, d_jblock, w, d_acc, k0, nb, nbj, i0,
+        else       GPU_LAUNCH((ring_accumulate<double>), agrid, THREADS, 0, stream, (const double *)d_work, d_jblock, w, d_acc, k0, nb, nbj, i0,
                                                                           d_outer, d_wrow, nsym, d_A, ny, nz, pbasis, ystride, rdist);
     }
     rmg::error(gpuGetLastError());
@@ -853,7 +899,7 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
                 size_t n = (size_t)nbj * (size_t)pbasis;
                 if(host_staging)
                     gpuMemcpyAsync(d_ain[cur], h_ain[cur], n * sizeof(double), gpuMemcpyHostToDevice, stream);
-                vec_add<<<grid_blocks(n), THREADS, 0, stream>>>(d_ain[cur], d_aloc, n);
+                GPU_LAUNCH((vec_add), grid_blocks(n), THREADS, 0, stream, d_ain[cur], d_aloc, n);
                 rmg::error(gpuGetLastError());
                 if(host_staging)
                     gpuMemcpyAsync(h_ain[cur], d_ain[cur], n * sizeof(double), gpuMemcpyDeviceToHost, stream);
@@ -873,7 +919,7 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
         // Received during the last step into abuf[cur] (the buffer index has flipped since).
         if(host_staging)
             gpuMemcpyAsync(d_ain[cur], h_ain[cur], n * sizeof(double), gpuMemcpyHostToDevice, stream);
-        vec_add<<<grid_blocks(n), THREADS, 0, stream>>>(d_acc + (size_t)chunk_row0 * (size_t)pbasis, d_ain[cur], n);
+        GPU_LAUNCH((vec_add), grid_blocks(n), THREADS, 0, stream, d_acc + (size_t)chunk_row0 * (size_t)pbasis, d_ain[cur], n);
         rmg::error(gpuGetLastError());
         gpuStreamSynchronize(stream);
     }
@@ -897,7 +943,10 @@ void ExxGpuRing::release(void)
     if(stream) gpuStreamSynchronize(stream);
     for(auto &e : plans)
     {
-#if HIP_ENABLED
+#if SYCL_ENABLED
+        e.second.fs.reset();
+        e.second.fd.reset();
+#elif HIP_ENABLED
         if(e.second.f) rocfft_plan_destroy(e.second.f);
         if(e.second.b) rocfft_plan_destroy(e.second.b);
 #else

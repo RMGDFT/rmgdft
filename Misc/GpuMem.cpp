@@ -288,9 +288,9 @@ int gpuMalloc(void **ptr, size_t size)
 {
     *ptr = cl::sycl::malloc_device(size, ct.sycl_Q);
 
-    if(!ptr)
+    if(size && !*ptr)
     {
-        rmg::error("Error allocating host memory. Terminating.");
+        rmg::error("Error allocating device memory. Terminating.");
         return -1;
     }
     return 0;
@@ -307,7 +307,7 @@ int gpuMalloc(void **ptr, size_t size)
 int gpuMallocHost(void **ptr, size_t size)
 {
     *ptr = cl::sycl::malloc_host(size, ct.sycl_Q);
-    if(!ptr)
+    if(size && !*ptr)
     {
         rmg::error("Error allocating host memory. Terminating.");
         return -1;
@@ -330,6 +330,61 @@ int gpuMemcpy(void *dst, const void *src, size_t sizeBytes, int kind)
 {
     ct.sycl_Q.memcpy( dst, src, sizeBytes);
     ct.sycl_Q.wait();
+    return 0;
+}
+
+// Support for gpu_sycl_runtime.h: the default stream is ct.sycl_Q, and the queues made by
+// gpuStreamCreate are kept so that gpuDeviceSynchronize can wait for all of them.
+#include <mutex>
+#include <set>
+namespace {
+std::mutex sycl_queue_mutex;
+std::set<sycl::queue *> sycl_queues;
+}
+sycl::queue &rmg_sycl_default_queue(void)
+{
+    return ct.sycl_Q;
+}
+void rmg_sycl_register_queue(sycl::queue *q)
+{
+    std::lock_guard<std::mutex> lock(sycl_queue_mutex);
+    sycl_queues.insert(q);
+}
+void rmg_sycl_unregister_queue(sycl::queue *q)
+{
+    std::lock_guard<std::mutex> lock(sycl_queue_mutex);
+    sycl_queues.erase(q);
+}
+void rmg_sycl_wait_all(void)
+{
+    ct.sycl_Q.wait_and_throw();
+    std::lock_guard<std::mutex> lock(sycl_queue_mutex);
+    for(auto q : sycl_queues) q->wait_and_throw();
+}
+// Free device memory needs the Level Zero sysman interface (ZES_ENABLE_SYSMAN=1); without it half
+// of the global memory is reported as free.
+int gpuMemGetInfo(size_t *free_bytes, size_t *total_bytes)
+{
+    sycl::device dev = ct.sycl_Q.get_device();
+    size_t total = dev.get_info<sycl::info::device::global_mem_size>();
+    size_t freeb = total / 2;
+    if(dev.has(sycl::aspect::ext_intel_free_memory))
+    {
+        try { freeb = dev.get_info<sycl::ext::intel::info::device::free_memory>(); }
+        catch(...) { freeb = total / 2; }
+    }
+    if(free_bytes) *free_bytes = freeb;
+    if(total_bytes) *total_bytes = total;
+    return 0;
+}
+// Pinning of pageable memory is not needed for correctness: copies from it complete before
+// gpuMemcpyAsync returns (gpu_sycl_runtime.h).
+int gpuHostRegister(void *hostPtr, size_t sizeBytes, unsigned int flags)
+{
+    return 0;
+}
+int gpuHostUnregister(void *hostPtr)
+{
     return 0;
 }
 

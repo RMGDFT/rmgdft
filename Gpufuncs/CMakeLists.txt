@@ -161,3 +161,18 @@ include_directories("${RMG_SOURCE_DIR}/Headers/")
 endif(RMG_HIP_ENABLED)
 
 
+
+
+# SYCL builds compile the HIP/CUDA sources of the GPU multigrid solver, the GPU density and the GPU
+# exact exchange as SYCL C++ (gpu_sycl_runtime.h maps the kernel launches and the gpu* runtime calls).
+if(RMG_SYCL_ENABLED)
+set(GPUFUNCS_SYCL_SOURCES
+    ${PROJECT_SOURCE_DIR}/Gpufuncs/gpu_solver_bridge.cu
+    ${PROJECT_SOURCE_DIR}/Gpufuncs/ProlongGpuBatch.cu
+    ${PROJECT_SOURCE_DIR}/Gpufuncs/GetNewRhoGpu.cu
+    ${PROJECT_SOURCE_DIR}/Gpufuncs/ExxGpuKpoint.cu
+    ${PROJECT_SOURCE_DIR}/Gpufuncs/ExxGpuGamma.cu)
+set_source_files_properties(${GPUFUNCS_SYCL_SOURCES} PROPERTIES LANGUAGE CXX COMPILE_OPTIONS "-xc++")
+add_library(Gpufuncs STATIC ${GPUFUNCS_SYCL_SOURCES})
+target_include_directories(Gpufuncs PRIVATE "${RMG_SOURCE_DIR}/Headers/" "${PROJECT_SOURCE_DIR}/RMG/Headers/")
+endif(RMG_SYCL_ENABLED)

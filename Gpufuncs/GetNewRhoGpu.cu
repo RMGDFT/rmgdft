@@ -22,7 +22,7 @@
 //      k-point sub-communicators (`pct.kpsub_comm`).
 // ============================================================================
 
-#if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED)
+#if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED) || SYCL_ENABLED
 
 #include <algorithm>
 #include <complex>
@@ -44,6 +44,9 @@
 #include "Gpufuncs.h"
 #include "gpu_solver_bridge.hpp"
 #include "ProlongGpuBatch.h"
+#if SYCL_ENABLED
+#include "xplatform.h"
+#endif
 
 // Explicit instantiations for Gamma-only (`double`) and general k-point
 // (`std::complex<double>`) orbital types.

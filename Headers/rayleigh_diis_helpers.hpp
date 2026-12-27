@@ -128,7 +128,7 @@ HIP_GLOBAL void batched_psi_res_dot_kernel(
         local_dot += pv.real() * rv.real() + pv.imag() * rv.imag();
     }
 
-    __shared__ double sdata[256];
+    GPU_SHARED_ARRAY(double, sdata, 256);
     sdata[tid] = local_dot;
     __syncthreads();
 
@@ -195,7 +195,7 @@ HIP_GLOBAL void batched_psi_vnl_dot_kernel(const WaveT *HIP_RESTRICT psi,
         local_dot += pv.real() * vnv.real() + pv.imag() * vnv.imag();
     }
 
-    __shared__ double sdata[256];
+    GPU_SHARED_ARRAY(double, sdata, 256);
     sdata[tid] = local_dot;
     __syncthreads();
 
@@ -233,8 +233,7 @@ inline void launch_compute_local_smoother_shifts(
     dim3 blocks(static_cast<unsigned int>(num_blocks),
                 static_cast<unsigned int>(my_band_states), 1);
 
-    batched_psi_vnl_dot_kernel<WaveT, HaloRadius>
-        <<<blocks, threads, 0, stream>>>(d_psi, d_vnl, d_dot_partials, Nx, Ny,
+    GPU_LAUNCH((batched_psi_vnl_dot_kernel<WaveT, HaloRadius>), blocks, threads, 0, stream, d_psi, d_vnl, d_dot_partials, Nx, Ny,
                                          Nz, Gx, Gy, Gz, nspin);
 
     size_t total_partials =
@@ -295,8 +294,7 @@ inline void launch_exact_rayleigh_update(
     dim3 blocks(static_cast<unsigned int>(num_blocks),
                 static_cast<unsigned int>(my_band_states), 1);
 
-    batched_psi_res_dot_kernel<WaveT, HaloRadius>
-        <<<blocks, threads, 0, stream>>>(d_psi, d_r_32, d_dot_partials, Nx, Ny,
+    GPU_LAUNCH((batched_psi_res_dot_kernel<WaveT, HaloRadius>), blocks, threads, 0, stream, d_psi, d_r_32, d_dot_partials, Nx, Ny,
                                          Nz, Gx, Gy, Gz, nspin);
 
     size_t total_partials =

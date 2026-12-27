@@ -1083,7 +1083,7 @@ template <class T> void Exxbase<T>::FullToStates(T *full, const std::vector<int>
     MPI_Type_free(&piece);
 }
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 // Gamma point exchange potential without the wavefunction file.
 //
 // Each rank owns a block of outer states (rows). Rows are processed in tiles of T; for each tile
@@ -1151,7 +1151,7 @@ template <> bool Exxbase<double>::VexxGammaRing(double *vexx, bool use_float_fft
     // Tile and chunk sizes from free device memory, the same on every rank.
 #if HIP_ENABLED
     gpuSetDevice(ct.hip_dev);
-#else
+#elif CUDA_ENABLED
     gpuSetDevice(ct.cu_dev);
 #endif
     if(ct.verbose)
@@ -1393,7 +1393,7 @@ template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
     // Slot vectors of the previous operator for the current orbitals (prev_vexx, mixing, vexx_RMS).
     AceExpand(vexx);
     RmgTimer RT0("5-Functional: Exx potential");
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     if(VexxGammaRing(vexx, use_float_fft)) return;
 #endif
     double scale = - 1.0 / (double)pwave->global_basis;
@@ -2993,7 +2993,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     wvec.resize(ct.OMP_THREADS_PER_NODE);
     for(int tid=0;tid < ct.OMP_THREADS_PER_NODE;tid++)
     {
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         gpuMallocHost((void **)&pvec[tid], sizeof(std::complex<double>) * pwave->pbasis);
         gpuMallocHost((void **)&wvec[tid], sizeof(std::complex<float>) * pwave->pbasis);
 #else
@@ -3022,7 +3022,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     std::complex<double> *sbuf[2], *rbuf[2];
     for(int b = 0;b < 2;b++)
     {
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         gpuMallocHost((void **)&sbuf[b], 2*(size_t)ncomp*(size_t)pwave->pbasis*sizeof(double));
         gpuMallocHost((void **)&rbuf[b], 2*(size_t)ncomp*(size_t)npes*(size_t)pbasis*sizeof(double));
 #else
@@ -3101,7 +3101,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         }
     };
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     // Rows on the GPU (ExxGpuKpoint), in one of two layouts. All ranks of the k-point group must take the
     // same one (the rows are exchanged collectively), so the memory checks are agreed over G.comm.
     //
@@ -3299,7 +3299,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
         // With the GPU rows, this rank's outer orbitals go to the device once for the k-point and the rows
         // are summed over q there; they are exchanged once, after the last q-point.
         bool gpu_rows = false;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         if(kgpu && kgpu_dist)
         {
             // Every rank reads a block of the k-point's states and they are gathered, once per k-point.
@@ -3503,7 +3503,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
                 cj.push_back(scale * occ_norm * occ_k[(size_t)ikindex*nstates + j] / (double)num_q);
             }
             bool dev_rows = false;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
             if(gpu_rows)
             {
                 // With RMG_EXX_GPU_OVERLAP=1 the rows of the previous q-point may still be running: time
@@ -3526,8 +3526,8 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 #endif
 #if SYCL_ENABLED
             RT1 = new RmgTimer("5-Functional: Exx gpu upload q states");
-            // The device rows do not handle spinors yet.
-            if(ncomp == 1) dev_rows = sycl_vexx_upload(psi_q, allj);
+            // The device rows do not handle spinors yet. Not needed when ExxGpuKpoint holds the rows.
+            if(ncomp == 1 && !gpu_rows) dev_rows = sycl_vexx_upload(psi_q, allj);
             delete RT1;
 #endif
 
@@ -3614,7 +3614,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
             throw RmgFatalException() << "Exx found " << nq_used << " q-points for k-point " << ik_glob
                 << " but expected " << num_q << ". Check kpoint_mesh, kpoint_is_shift and exx_qpoint_mesh.\n";
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         // Distributed q blocks: every rank holds its partial sums of all rows. Sum them over the ranks and
         // give every rank its subdomain of each row: a reduce-scatter over chunks of rs_rows rows, each row
         // remapped by destination rank.
@@ -3720,7 +3720,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
     vexx_RMS[ct.exx_steps] = t1;
     ct.vexx_rms = t1;
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     delete kgpu;
 #endif
     if(krows) RmgFreeHost(krows);
@@ -3730,7 +3730,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 
     for(int b = 0;b < 2;b++)
     {
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         gpuFreeHost(rbuf[b]);
         gpuFreeHost(sbuf[b]);
 #else
@@ -3745,7 +3745,7 @@ template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx,
 #if SYCL_ENABLED && RMG_SYCL_PW_FFT
         pwave->queues[tid].wait();
 #endif
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         gpuFreeHost(wvec[tid]);
         gpuFreeHost(pvec[tid]);
 #else

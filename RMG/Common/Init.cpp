@@ -555,7 +555,7 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
         Rmg_BP->init(Kptr);
     }
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     // Device memory of the coalesced GPU multigrid path, for the memory report and a startup check
     // against the free device memory (GpuMemoryEstimate.h).
     ct.gpu_path_mem_valid = false;

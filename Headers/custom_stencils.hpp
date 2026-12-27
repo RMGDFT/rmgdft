@@ -382,17 +382,14 @@ inline void launch_shifted_hamiltonian(
     if constexpr (std::is_same_v<FieldT, std::complex<float>> ||
                   std::is_same_v<FieldT, std::complex<double>>) {
         if (nspin == 2) {
-            apply_shifted_hamiltonian_noncoll_kernel<FieldT, HaloRadius,
-                                                     MaxOffTaps>
-                <<<blocks, threads, 0, stream>>>(d_u, d_Au, d_vloc, d_eigvals,
+            GPU_LAUNCH((apply_shifted_hamiltonian_noncoll_kernel<FieldT, HaloRadius, MaxOffTaps>), blocks, threads, 0, stream, d_u, d_Au, d_vloc, d_eigvals,
                                                  Nx, Ny, Nz, Gx, Gy, Gz,
                                                  stencil);
             return;
         }
     }
 
-    apply_shifted_hamiltonian_kernel<FieldT, HaloRadius, MaxOffTaps>
-        <<<blocks, threads, 0, stream>>>(d_u, d_Au, d_vloc, d_eigvals, Nx, Ny,
+    GPU_LAUNCH((apply_shifted_hamiltonian_kernel<FieldT, HaloRadius, MaxOffTaps>), blocks, threads, 0, stream, d_u, d_Au, d_vloc, d_eigvals, Nx, Ny,
                                          Nz, Gx, Gy, Gz, stencil);
 }
 
@@ -472,8 +469,7 @@ inline void launch_fine_residual_and_downcast(
     auto launch_hr = [&](auto h_tag) {
         constexpr int H = decltype(h_tag)::value;
         auto stencil = make_custom_stencil<WeightT, H, 168>(fine_taps);
-        fine_residual_and_downcast_kernel<WaveT, H><<<blocks, threads, 0, stream>>>(
-            d_psi, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, d_r_wave, Nx, Ny, Nz, Gx,
+        GPU_LAUNCH((fine_residual_and_downcast_kernel<WaveT, H>), blocks, threads, 0, stream, d_psi, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, d_r_wave, Nx, Ny, Nz, Gx,
             Gy, Gz, stencil);
     };
     if (halo_r == 4)      launch_hr(std::integral_constant<int, 4>{});
@@ -597,8 +593,7 @@ inline void launch_fine_residual_and_downcast_noncoll(
         auto launch_hr = [&](auto h_tag) {
             constexpr int H = decltype(h_tag)::value;
             auto stencil = make_custom_stencil<WeightT, H, 168>(fine_taps);
-            fine_residual_and_downcast_noncoll_kernel<WaveT, H>
-                <<<blocks, threads, 0, stream>>>(d_psi, d_vnl, d_vloc_wave,
+            GPU_LAUNCH((fine_residual_and_downcast_noncoll_kernel<WaveT, H>), blocks, threads, 0, stream, d_psi, d_vnl, d_vloc_wave,
                                                  d_eig_wave, d_r_32, d_r_wave,
                                                  Nx, Ny, Nz, Gx, Gy, Gz,
                                                  stencil);

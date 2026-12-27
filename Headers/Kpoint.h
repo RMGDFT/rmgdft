@@ -44,7 +44,7 @@
 #include <vector>
 #include <boost/pool/pool.hpp>
 #include "GridObject.h"
-#if (HIP_ENABLED ||CUDA_ENABLED)
+#if (HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED)
     #include "gpu_solver_bridge.hpp"
 #endif
 
@@ -196,7 +196,7 @@ public:
     KpointType *nl_weight;
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     KpointType *nl_weight_gpu;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     GpuSolverBridge< KpointType > *mg_bridge = nullptr;
 #endif
 #endif

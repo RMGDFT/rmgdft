@@ -26,7 +26,7 @@
 //      scatters them across `grid_comm_` via `MPI_Reduce_scatter_block`.
 // ============================================================================
 
-#if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED)
+#if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED) || defined(__CUDACC__) || defined(CUDA_ENABLED) || SYCL_ENABLED
 
 #include "GpuMemoryEstimate.h"
 #include "ProlongGpuBatch.h"
@@ -37,7 +37,24 @@
 #include <cstring>
 #include <vector>
 
-#if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED)
+#include "gpu_launch.h"
+
+#if SYCL_ENABLED
+struct alignas(8) GpuFloatComplex { float x, y; };
+struct alignas(16) GpuDoubleComplex { double x, y; };
+inline GpuFloatComplex make_gpu_float_complex(float re, float im) { return GpuFloatComplex{re, im}; }
+inline GpuDoubleComplex make_gpu_double_complex(double re, double im) { return GpuDoubleComplex{re, im}; }
+#define MAKE_FLOAT_COMPLEX make_gpu_float_complex
+#define MAKE_DOUBLE_COMPLEX make_gpu_double_complex
+#define GPU_MALLOC gpuMalloc
+#define GPU_FREE gpuFree
+#define GPU_MEMSET_ASYNC gpuMemsetAsync
+#define GPU_MEMCPY_ASYNC gpuMemcpyAsync
+#define GPU_MEMCPY_H2D gpuMemcpyHostToDevice
+#define GPU_MEMCPY_D2H gpuMemcpyDeviceToHost
+#define GPU_MEMCPY_D2D gpuMemcpyDeviceToDevice
+#define GPU_STREAM_SYNC gpuStreamSynchronize
+#elif defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED)
 #include <hip/hip_runtime.h>
 #include <hip/hip_complex.h>
 using GpuFloatComplex = hipFloatComplex;
@@ -517,7 +534,7 @@ __global__ void fine_norm_sq_kernel(
         if (noncollinear) local_sum += norm2_val(fine_dn[base + i]);
     }
 
-    __shared__ double sdata[256];
+    GPU_SHARED_ARRAY(double, sdata, 256);
     int tid = threadIdx.x;
     sdata[tid] = local_sum;
     __syncthreads();
@@ -545,7 +562,7 @@ __global__ void finalize_norm_sq_kernel(
         sum += p[b];
     }
 
-    __shared__ double sdata[256];
+    GPU_SHARED_ARRAY(double, sdata, 256);
     int tid = threadIdx.x;
     sdata[tid] = sum;
     __syncthreads();
@@ -921,36 +938,27 @@ void ProlongGpuBatch::accumulate_kpoint(
         if (lattice_ == ProlongLattice::LATTICE_HEXAGONAL ||
             lattice_ == ProlongLattice::LATTICE_HEXAGONAL2) {
             bool is_hex2 = (lattice_ == ProlongLattice::LATTICE_HEXAGONAL2);
-            pack_padded_coarse_kernel<T><<<launch_1d(cur_n * pad_vol), threads, 0, stream>>>(
-                static_cast<const T *>(src_ptr), static_cast<T *>(dst_fine),
+            GPU_LAUNCH((pack_padded_coarse_kernel<T>), launch_1d(cur_n * pad_vol), threads, 0, stream, static_cast<const T *>(src_ptr), static_cast<T *>(dst_fine),
                 cur_n, cnx_, cny_, cnz_, input_halo.hx, input_halo.hy, input_halo.hz, halo_c_);
-            prolong_hex_xy_kernel<T, RealT><<<launch_1d(cur_n * txy_vol), threads, 0, stream>>>(
-                static_cast<const T *>(dst_fine), reinterpret_cast<T *>(pool_tmp_xy),
+            GPU_LAUNCH((prolong_hex_xy_kernel<T, RealT>), launch_1d(cur_n * txy_vol), threads, 0, stream, static_cast<const T *>(dst_fine), reinterpret_cast<T *>(pool_tmp_xy),
                 d_w1d_, order_, is_hex2, cur_n, fnx_, fny_, pad_nx, pad_ny, pad_nz, halo_c_);
-            prolong_z_kernel<T, RealT><<<launch_1d(cur_n * fine_vol), threads, 0, stream>>>(
-                reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
+            GPU_LAUNCH((prolong_z_kernel<T, RealT>), launch_1d(cur_n * fine_vol), threads, 0, stream, reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
                 d_w1d_, order_, cur_n, fnx_, fny_, fnz_, pad_nz, halo_c_);
         } else if (lattice_ == ProlongLattice::LATTICE_CUBIC_BC ||
                    lattice_ == ProlongLattice::LATTICE_CUBIC_FC) {
             bool is_fcc = (lattice_ == ProlongLattice::LATTICE_CUBIC_FC);
-            pack_padded_coarse_kernel<T><<<launch_1d(cur_n * pad_vol), threads, 0, stream>>>(
-                static_cast<const T *>(src_ptr), reinterpret_cast<T *>(pool_tmp_xy),
+            GPU_LAUNCH((pack_padded_coarse_kernel<T>), launch_1d(cur_n * pad_vol), threads, 0, stream, static_cast<const T *>(src_ptr), reinterpret_cast<T *>(pool_tmp_xy),
                 cur_n, cnx_, cny_, cnz_, input_halo.hx, input_halo.hy, input_halo.hz, halo_c_);
-            prolong_bcc_fcc_kernel<T, RealT><<<launch_1d(cur_n * fine_vol), threads, 0, stream>>>(
-                reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
+            GPU_LAUNCH((prolong_bcc_fcc_kernel<T, RealT>), launch_1d(cur_n * fine_vol), threads, 0, stream, reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
                 d_w1d_, order_, is_fcc, cur_n, fnx_, fny_, fnz_, pad_nx, pad_ny, pad_nz, halo_c_);
         } else {
-            pack_padded_coarse_kernel<T><<<launch_1d(cur_n * pad_vol), threads, 0, stream>>>(
-                static_cast<const T *>(src_ptr), reinterpret_cast<T *>(pool_tmp_xy),
+            GPU_LAUNCH((pack_padded_coarse_kernel<T>), launch_1d(cur_n * pad_vol), threads, 0, stream, static_cast<const T *>(src_ptr), reinterpret_cast<T *>(pool_tmp_xy),
                 cur_n, cnx_, cny_, cnz_, input_halo.hx, input_halo.hy, input_halo.hz, halo_c_);
-            prolong_x_kernel<T, RealT><<<launch_1d(cur_n * tx_vol), threads, 0, stream>>>(
-                reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
+            GPU_LAUNCH((prolong_x_kernel<T, RealT>), launch_1d(cur_n * tx_vol), threads, 0, stream, reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
                 d_w1d_, order_, cur_n, fnx_, pad_nx, pad_ny, pad_nz, halo_c_);
-            prolong_y_kernel<T, RealT><<<launch_1d(cur_n * txy_vol), threads, 0, stream>>>(
-                static_cast<const T *>(dst_fine), reinterpret_cast<T *>(pool_tmp_xy),
+            GPU_LAUNCH((prolong_y_kernel<T, RealT>), launch_1d(cur_n * txy_vol), threads, 0, stream, static_cast<const T *>(dst_fine), reinterpret_cast<T *>(pool_tmp_xy),
                 d_w1d_, order_, cur_n, fnx_, fny_, pad_ny, pad_nz, halo_c_);
-            prolong_z_kernel<T, RealT><<<launch_1d(cur_n * fine_vol), threads, 0, stream>>>(
-                reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
+            GPU_LAUNCH((prolong_z_kernel<T, RealT>), launch_1d(cur_n * fine_vol), threads, 0, stream, reinterpret_cast<const T *>(pool_tmp_xy), static_cast<T *>(dst_fine),
                 d_w1d_, order_, cur_n, fnx_, fny_, fnz_, pad_nz, halo_c_);
         }
     };
@@ -975,15 +983,12 @@ void ProlongGpuBatch::accumulate_kpoint(
             double *d_norm_final = renormalize ? (pool_norm_sq + static_cast<size_t>(cur_n) * norm_blocks) : nullptr;
             if (renormalize) {
                 dim3 grd_norm(norm_blocks, cur_n, 1);
-                fine_norm_sq_kernel<T><<<grd_norm, threads, 0, stream>>>(
-                    reinterpret_cast<const T *>(pool_fine_up), reinterpret_cast<const T *>(pool_fine_dn),
+                GPU_LAUNCH((fine_norm_sq_kernel<T>), grd_norm, threads, 0, stream, reinterpret_cast<const T *>(pool_fine_up), reinterpret_cast<const T *>(pool_fine_dn),
                     pool_norm_sq, cur_n, fine_vol, noncollinear_);
-                finalize_norm_sq_kernel<<<cur_n, threads, 0, stream>>>(
-                    pool_norm_sq, d_norm_final, cur_n, norm_blocks);
+                GPU_LAUNCH((finalize_norm_sq_kernel), cur_n, threads, 0, stream, pool_norm_sq, d_norm_final, cur_n, norm_blocks);
             }
 
-            fine_accum_density_kernel<T><<<launch_1d(fine_vol), threads, 0, stream>>>(
-                reinterpret_cast<const T *>(pool_fine_up), reinterpret_cast<const T *>(pool_fine_dn),
+            GPU_LAUNCH((fine_accum_density_kernel<T>), launch_1d(fine_vol), threads, 0, stream, reinterpret_cast<const T *>(pool_fine_up), reinterpret_cast<const T *>(pool_fine_dn),
                 d_occ + s0, d_norm_final, d_rho_band_,
                 cur_n, fine_vol, kweight, dv_fine, renormalize, noncollinear_);
         }
@@ -1024,8 +1029,7 @@ void ProlongGpuBatch::finalize_and_scatter(
     if (fine_vol > 0) {
         int threads = 256;
         int blocks = static_cast<int>((fine_vol + threads - 1) / threads);
-        pack_scatter_buckets_kernel<<<blocks, threads, 0, stream>>>(
-            d_rho_band_, d_rho_send_, fnx_, fny_, fnz_,
+        GPU_LAUNCH((pack_scatter_buckets_kernel), blocks, threads, 0, stream, d_rho_band_, d_rho_send_, fnx_, fny_, fnz_,
             pey_, pez_, factor, bucket_stride_,
             d_map_x_, d_map_y_, d_map_z_, d_grid_rank_);
     }
@@ -1037,7 +1041,7 @@ void ProlongGpuBatch::finalize_and_scatter(
         if (add_to_existing_rho) {
             int threads = 256;
             int blocks = static_cast<int>((chunk + threads - 1) / threads);
-            add_reduced_buckets_kernel<<<blocks, threads, 0, stream>>>(d_rho_recv_, d_rho_sub, chunk);
+            GPU_LAUNCH((add_reduced_buckets_kernel), blocks, threads, 0, stream, d_rho_recv_, d_rho_sub, chunk);
         } else {
             GPU_MEMCPY_ASYNC(d_rho_sub, d_rho_recv_, static_cast<size_t>(chunk) * sizeof(double), GPU_MEMCPY_D2D, stream);
         }
@@ -1056,7 +1060,7 @@ void ProlongGpuBatch::finalize_and_scatter(
         if (add_to_existing_rho) {
             int threads = 256;
             int blocks = static_cast<int>((chunk + threads - 1) / threads);
-            add_reduced_buckets_kernel<<<blocks, threads, 0, stream>>>(d_rho_recv_, d_rho_sub, chunk);
+            GPU_LAUNCH((add_reduced_buckets_kernel), blocks, threads, 0, stream, d_rho_recv_, d_rho_sub, chunk);
         }
         GPU_STREAM_SYNC(stream);
     }

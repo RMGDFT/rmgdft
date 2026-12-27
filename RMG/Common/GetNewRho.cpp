@@ -49,7 +49,7 @@
 #include "rmg_sum_all.h"
 #include "blas_driver.h"
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 template <typename OrbitalType> void GetNewRhoGpu(Kpoint<OrbitalType> **Kpts, double *rho);
 #endif
 
@@ -86,7 +86,7 @@ template <typename OrbitalType> void GetNewRho(Kpoint<OrbitalType> **Kpts, doubl
     }
     else
     {
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
         // ct.gpu_density_on_host: set at startup when the GPU multigrid path fits in device memory
         // only without the GPU density buffers (see Init).
         if (ct.prolong_order >= 4 && ct.prolong_order <= 12 &&

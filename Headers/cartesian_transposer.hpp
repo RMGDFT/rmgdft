@@ -282,8 +282,7 @@ inline void launch_cast_high_to_low(const HighT *d_src, LowT *d_dst,
     if (count == 0) return;
     std::size_t n_scalars = count * (sizeof(HighT) / sizeof(double));
     int blocks = static_cast<int>(std::min<std::size_t>((n_scalars + 255) / 256, 65535));
-    cast_double_to_float_kernel<<<blocks, 256, 0, stream>>>(
-        reinterpret_cast<const double *>(d_src),
+    GPU_LAUNCH((cast_double_to_float_kernel), blocks, 256, 0, stream, reinterpret_cast<const double *>(d_src),
         reinterpret_cast<float *>(d_dst), n_scalars);
 }
 
@@ -296,8 +295,7 @@ inline void launch_cast_low_to_high(const LowT *d_src, HighT *d_dst,
     if (count == 0) return;
     std::size_t n_scalars = count * (sizeof(HighT) / sizeof(double));
     int blocks = static_cast<int>(std::min<std::size_t>((n_scalars + 255) / 256, 65535));
-    cast_float_to_double_kernel<<<blocks, 256, 0, stream>>>(
-        reinterpret_cast<const float *>(d_src),
+    GPU_LAUNCH((cast_float_to_double_kernel), blocks, 256, 0, stream, reinterpret_cast<const float *>(d_src),
         reinterpret_cast<double *>(d_dst), n_scalars);
 }
 // ============================================================================
@@ -1204,8 +1202,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             (max_g_local_ + threads.x - 1) / threads.x);
         dim3 blocks(grid_x, static_cast<unsigned int>(n_ranks_),
                     static_cast<unsigned int>(b_loc));
-        transpose_3d_cartesian_halo_kernel<T><<<blocks, threads, 0, stream>>>(
-            src, dst, d_boxes_, d_elem_offsets_, n_ranks_, b_loc, Gx_, Gy_, Gz_,
+        GPU_LAUNCH((transpose_3d_cartesian_halo_kernel<T>), blocks, threads, 0, stream, src, dst, d_boxes_, d_elem_offsets_, n_ranks_, b_loc, Gx_, Gy_, Gz_,
             halo_.hx, halo_.hy, halo_.hz, to_cartesian);
     }
 
@@ -1220,8 +1217,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             (max_g_local_ + threads.x - 1) / threads.x);
         dim3 blocks(grid_x, static_cast<unsigned int>(n_ranks_),
                     static_cast<unsigned int>(b_loc));
-        scatter_3d_cartesian_pair_kernel<T><<<blocks, threads, 0, stream>>>(
-            src_pair, dst_a, dst_b, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
+        GPU_LAUNCH((scatter_3d_cartesian_pair_kernel<T>), blocks, threads, 0, stream, src_pair, dst_a, dst_b, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
             Gx_, Gy_, Gz_, halo_.hx, halo_.hy, halo_.hz);
     }
 
@@ -1252,8 +1248,7 @@ template <typename T> class CartesianWavefunctionTransposer {
             (max_g_local_ + threads.x - 1) / threads.x);
         dim3 blocks(grid_x, static_cast<unsigned int>(n_ranks_),
                     static_cast<unsigned int>(b_loc));
-        gather_3d_cartesian_pair_kernel<T><<<blocks, threads, 0, stream>>>(
-            src_a, src_b, dst_pair, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
+        GPU_LAUNCH((gather_3d_cartesian_pair_kernel<T>), blocks, threads, 0, stream, src_a, src_b, dst_pair, d_boxes_, d_elem_offsets_, n_ranks_, b_loc,
             Gx_, Gy_, Gz_, halo_.hx, halo_.hy, halo_.hz);
     }
 
