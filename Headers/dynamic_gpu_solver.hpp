@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu_launch.h"
 #include "GpuMemoryEstimate.h"
 #include "cartesian_transposer.hpp"
 #include "chebyshev_rmmdiis.hpp"
@@ -505,8 +506,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                 transposer_64_->forward_pair(h_up, h_dn, d_tmp_up, d_tmp_dn);
             }
             if (my_max_states_ > 0) {
-                interleave_spinor_pair_kernel<WaveT><<<blk, thr, 0, stream>>>(
-                    d_tmp_up, d_tmp_dn, d_psi, my_max_states_, grid_elems);
+                GPU_LAUNCH((interleave_spinor_pair_kernel<WaveT>), blk, thr, 0, stream, d_tmp_up, d_tmp_dn, d_psi, my_max_states_, grid_elems);
             }
 
             for (int s = 0; s < cur_block_states; ++s) {
@@ -523,8 +523,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                 transposer_64_->forward_pair(h_up, h_dn, d_tmp_up, d_tmp_dn);
             }
             if (my_max_states_ > 0) {
-                interleave_spinor_pair_kernel<WaveT><<<blk, thr, 0, stream>>>(
-                    d_tmp_up, d_tmp_dn, d_vnl, my_max_states_, grid_elems);
+                GPU_LAUNCH((interleave_spinor_pair_kernel<WaveT>), blk, thr, 0, stream, d_tmp_up, d_tmp_dn, d_vnl, my_max_states_, grid_elems);
             }
         }
         delete RT1;
@@ -576,8 +575,7 @@ template <typename Canonical64T> class DynamicPrecisionGpuSolver {
                 int blk = static_cast<int>(
                     (static_cast<size_t>(my_max_states_) * grid_elems + thr - 1) /
                     thr);
-                deinterleave_spinor_pair_kernel<WaveT><<<blk, thr, 0, stream>>>(
-                    d_psi, d_tmp_up, d_tmp_dn, my_max_states_, grid_elems);
+                GPU_LAUNCH((deinterleave_spinor_pair_kernel<WaveT>), blk, thr, 0, stream, d_psi, d_tmp_up, d_tmp_dn, my_max_states_, grid_elems);
             }
             if constexpr (std::is_same_v<WaveT, Wave32T>) {
                 transposer_32_->inverse(d_tmp_up, h_up);

@@ -81,6 +81,13 @@ namespace rmg
     void error(hipError_t hipstat, std::source_location loc = std::source_location::current());
     void error(rocblas_status rocstat, std::source_location loc = std::source_location::current());
 #endif
+#if SYCL_ENABLED
+    // The SYCL gpu* runtime wrappers (GpuMem.cpp, gpu_sycl_runtime.h) return 0 on success.
+    inline void error(int status, std::source_location loc = std::source_location::current())
+    {
+        if(status != 0) error("GPU runtime call failed", loc);
+    }
+#endif
 #if USE_NCCL
     void error(ncclResult_t nccl_res, std::source_location loc = std::source_location::current());
 #endif

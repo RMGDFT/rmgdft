@@ -295,10 +295,10 @@ void CheckSetDefault(void)
         // Full coalesce is controlled by coalesce_type so turn partials off
         pct.coalesce_factor = 1;
         ct.coalesce_states = false;
-#if !(HIP_ENABLED || CUDA_ENABLED)
+#if !(HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED)
         ct.coalesce_type = NO_COALESCE;
         if(my_rank==0)
-            printf("Disabling full coalescence as it's only available for CUDA and HIP builds.\n");
+            printf("Disabling full coalescence as it's only available for CUDA, HIP and SYCL builds.\n");
 #endif
         if(!ct.norm_conserving_pp && ct.coalesce_type == FULL_COALESCE)
         {

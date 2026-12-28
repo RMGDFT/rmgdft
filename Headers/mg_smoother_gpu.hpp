@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu_launch.h"
 #include "chebyshev_rmmdiis.hpp"
 #include "custom_stencils.hpp"
 #include "periodic_halo.hpp"
@@ -252,8 +253,7 @@ inline void launch_rmg_mgsmoother_gpu(
                                           Nz, Gx, Gy, Gz, fine_taps, stream,
                                           nspin);
 
-    mgsmoother_init_p_wave_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-        d_p_wave, d_r_wave, d_vloc_wave, w0_diag, Nx, Ny, Nz, Gx, Gy, Gz,
+    GPU_LAUNCH((mgsmoother_init_p_wave_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_p_wave, d_r_wave, d_vloc_wave, w0_diag, Nx, Ny, Nz, Gx, Gy, Gz,
         nspin);
 
     double a = 0.0;
@@ -272,8 +272,7 @@ inline void launch_rmg_mgsmoother_gpu(
             a = 2.0 * beta_new / delta;
         }
 
-        mgsmoother_axpy_u_wave_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-            d_u, d_p_wave, a, Nx, Ny, Nz, Gx, Gy, Gz);
+        GPU_LAUNCH((mgsmoother_axpy_u_wave_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_u, d_p_wave, a, Nx, Ny, Nz, Gx, Gy, Gz);
 
         launch_renormalize_wavefunctions<WaveT, HALO>(
             d_u, d_norm_partials, d_inv_norms, vel, my_states, Nx, Ny, Nz, Gx,
@@ -297,8 +296,7 @@ inline void launch_rmg_mgsmoother_gpu(
                 d_u, d_vnl, d_vloc_wave, d_eig_wave, d_r_wave, d_r_32,
                 my_states, Nx, Ny, Nz, Gx, Gy, Gz, fine_taps, stream, nspin);
 
-            mgsmoother_update_p_wave_kernel<WaveT, HALO>
-                <<<blocks, threads, 0, stream>>>(d_p_wave, d_r_wave,
+            GPU_LAUNCH((mgsmoother_update_p_wave_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_p_wave, d_r_wave,
                                                  d_vloc_wave, w0_diag, b, Nx,
                                                  Ny, Nz, Gx, Gy, Gz, nspin);
         }

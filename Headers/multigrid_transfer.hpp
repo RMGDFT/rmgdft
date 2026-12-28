@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu_launch.h"
 #include <cassert>
 #include <complex>
 #include <cstdint>
@@ -265,8 +266,7 @@ void launch_restrict_3d(const LowT *d_r_fine, LowT *d_r_coarse,
                 static_cast<unsigned int>((Ny_c + 7) / 8),
                 static_cast<unsigned int>(my_band_states * Nx_c));
 
-    restrict_full_weighting_3d_kernel<LowT, HaloFine, HaloCoarse>
-        <<<blocks, threads, 0, stream>>>(d_r_fine, d_r_coarse, Nx_f, Ny_f, Nz_f,
+    GPU_LAUNCH((restrict_full_weighting_3d_kernel<LowT, HaloFine, HaloCoarse>), blocks, threads, 0, stream, d_r_fine, d_r_coarse, Nx_f, Ny_f, Nz_f,
                                          Gx_f, Gy_f, Gz_f, Nx_c, Ny_c, Nz_c,
                                          Gx_c, Gy_c, Gz_c, periodic);
 }
@@ -289,8 +289,7 @@ void launch_prolongate_add_3d(const LowT *d_e_coarse, LowT *d_e_fine,
                 static_cast<unsigned int>((Ny_f + 7) / 8),
                 static_cast<unsigned int>(my_band_states * Nx_f));
 
-    prolongate_add_3d_kernel<LowT, HaloFine, HaloCoarse>
-        <<<blocks, threads, 0, stream>>>(d_e_coarse, d_e_fine, Nx_f, Ny_f, Nz_f,
+    GPU_LAUNCH((prolongate_add_3d_kernel<LowT, HaloFine, HaloCoarse>), blocks, threads, 0, stream, d_e_coarse, d_e_fine, Nx_f, Ny_f, Nz_f,
                                          Gx_f, Gy_f, Gz_f, Nx_c, Ny_c, Nz_c,
                                          Gx_c, Gy_c, Gz_c, periodic);
 }

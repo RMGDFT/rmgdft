@@ -72,3 +72,23 @@
     #define gpuPointerGetAttributes cudaPointerGetAttributes
 #endif
 
+
+#if SYCL_ENABLED
+    #include "gpu_sycl_runtime.h"
+    #ifndef HIP_DEVICE
+    #define HIP_DEVICE
+    #endif
+    #ifndef HIP_GLOBAL
+    #define HIP_GLOBAL
+    #endif
+    #ifndef HIP_HOST_DEVICE
+    #define HIP_HOST_DEVICE
+    #endif
+    #ifndef HIP_RESTRICT
+    #define HIP_RESTRICT __restrict__
+    #endif
+    #define gpuMemoryTypeDevice 2
+#endif
+
+// Kernel launch and block shared memory for all GPU back ends.
+#include "gpu_launch.h"

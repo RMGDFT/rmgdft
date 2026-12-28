@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu_launch.h"
 #include "chebyshev_rmmdiis.hpp"
 #include "custom_stencils.hpp"
 #include "multigrid_transfer.hpp"
@@ -369,9 +370,7 @@ template <typename LowT> class MultigridPreconditioner {
             dim3 blocks_c(static_cast<unsigned int>((crse.Nz + 63) / 64),
                           static_cast<unsigned int>((crse.Ny + 3) / 4),
                           static_cast<unsigned int>(my_band_states_ * crse.Nx));
-            chebyshev_zero_guess_init_kernel<LowT, 1>
-                <<<blocks_c, threads_c, 0, stream>>>(
-                    d_rhs_.at(un), d_cheb_d_, d_rhs_.at(un), 4.0f,
+            GPU_LAUNCH((chebyshev_zero_guess_init_kernel<LowT, 1>), blocks_c, threads_c, 0, stream, d_rhs_.at(un), d_cheb_d_, d_rhs_.at(un), 4.0f,
                     crse.Nx, crse.Ny, crse.Nz, crse.Gx, crse.Gy, crse.Gz);
         }
 
@@ -458,12 +457,10 @@ template <typename LowT> class MultigridPreconditioner {
         dim3 blocks(static_cast<unsigned int>((lvl.Nz + 63) / 64),
                     static_cast<unsigned int>((lvl.Ny + 3) / 4),
                     static_cast<unsigned int>(my_band_states_ * lvl.Nx));
-        chebyshev_zero_guess_init_kernel<T, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_res_out, d_cheb_d_, d_rhs, 0.0f,
+        GPU_LAUNCH((chebyshev_zero_guess_init_kernel<T, HaloRadius>), blocks, threads, 0, stream, d_res_out, d_cheb_d_, d_rhs, 0.0f,
                                              lvl.Nx, lvl.Ny, lvl.Nz, lvl.Gx,
                                              lvl.Gy, lvl.Gz);
-        chebyshev_recurrence_update_kernel<T, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_res_out, d_cheb_d_, d_rhs, d_Au,
+        GPU_LAUNCH((chebyshev_recurrence_update_kernel<T, HaloRadius>), blocks, threads, 0, stream, d_res_out, d_cheb_d_, d_rhs, d_Au,
                                              1.0f, 0.0f, lvl.Nx, lvl.Ny, lvl.Nz,
                                              lvl.Gx, lvl.Gy, lvl.Gz);
     }

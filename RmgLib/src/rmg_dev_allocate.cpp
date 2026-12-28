@@ -64,6 +64,12 @@ namespace rmg
 
     dev_allocate::dev_allocate(int deviceId, size_t initial_size)
     {
+#if SYCL_ENABLED
+        // SYCL has no address reservation in core SYCL: allocations go straight to the device
+        // (gpuMalloc on ct.sycl_Q), as for HIP before ROCm 7.
+        device_id = deviceId;
+        return;
+#endif
 
 #if CUDA_ENABLED
         device_id = deviceId;    // save for later
@@ -140,6 +146,10 @@ namespace rmg
     void dev_allocate::malloc(T **ptr, size_t size)
     {
         size_t nsize = sizeof(T) * size;
+#if SYCL_ENABLED
+        rmg::error(gpuMalloc((void **)ptr, nsize));
+        return;
+#endif
 #if HIP_ENABLED && (ROCM_VERSION_MAJOR < 7)
         rmg::error(hipSetDevice(device_id));
         rmg::error(hipMalloc(ptr, nsize));
@@ -197,6 +207,10 @@ namespace rmg
 
     void dev_allocate::free(void *ptr)
     {
+#if SYCL_ENABLED
+        rmg::error(gpuFree(ptr));
+        return;
+#endif
 #if HIP_ENABLED && (ROCM_VERSION_MAJOR < 7)
         rmg::error(hipFree(ptr));
         return;

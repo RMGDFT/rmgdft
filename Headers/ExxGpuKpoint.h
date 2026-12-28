@@ -23,11 +23,20 @@
 #ifndef RMG_ExxGpuKpoint_H
 #define RMG_ExxGpuKpoint_H 1
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 
 #include <complex>
+#include <memory>
 #include <vector>
-#if HIP_ENABLED
+#if SYCL_ENABLED
+    #include <sycl/sycl.hpp>
+    #if __has_include(<oneapi/mkl/dft.hpp>)
+        #include <oneapi/mkl/dft.hpp>
+    #else
+        #include <oneapi/mkl/dfti.hpp>
+    #endif
+    typedef sycl::queue *exxk_stream_t;
+#elif HIP_ENABLED
     #include <hip/hip_runtime.h>
     #include <rocfft/rocfft.h>
     typedef hipStream_t exxk_stream_t;
@@ -126,7 +135,11 @@ private:
 
     struct Plans
     {
-#if HIP_ENABLED
+#if SYCL_ENABLED
+        // oneMKL DFT descriptors (one per precision; the same descriptor does both directions).
+        std::shared_ptr<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE, oneapi::mkl::dft::domain::COMPLEX>> fs;
+        std::shared_ptr<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE, oneapi::mkl::dft::domain::COMPLEX>> fd;
+#elif HIP_ENABLED
         rocfft_plan f = nullptr, b = nullptr;
 #else
         cufftHandle f = 0, b = 0;

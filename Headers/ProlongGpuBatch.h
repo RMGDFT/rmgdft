@@ -31,7 +31,11 @@
 #include <vector>
 #include <mpi.h>
 
-#if defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED)
+#if SYCL_ENABLED
+// SYCL builds define CUDA_ENABLED and HIP_ENABLED as 0, so this test comes first.
+#include <sycl/sycl.hpp>
+using GpuStreamT = sycl::queue *;
+#elif defined(__HIP_PLATFORM_AMD__) || defined(HIP_ENABLED)
 #include <hip/hip_runtime.h>
 using GpuStreamT = hipStream_t;
 #elif defined(__CUDACC__) || defined(CUDA_ENABLED)

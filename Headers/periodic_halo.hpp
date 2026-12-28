@@ -174,8 +174,7 @@ inline void launch_fill_periodic_halo(FieldT *d_field, int my_band_states,
         dim3 blocks(static_cast<unsigned int>((Nz + 63) / 64),
                     static_cast<unsigned int>((Ny + 3) / 4),
                     static_cast<unsigned int>(my_band_states * HaloRadius));
-        fill_periodic_x_kernel<FieldT, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_field, Nx, Ny, Nz, Gx, Gy, Gz);
+        GPU_LAUNCH((fill_periodic_x_kernel<FieldT, HaloRadius>), blocks, threads, 0, stream, d_field, Nx, Ny, Nz, Gx, Gy, Gz);
     }
     // 2. Y-direction periodic boundary wrap (faces + XY edges)
     {
@@ -183,8 +182,7 @@ inline void launch_fill_periodic_halo(FieldT *d_field, int my_band_states,
         dim3 blocks(static_cast<unsigned int>((Nz + 63) / 64),
                     static_cast<unsigned int>((Gx + 3) / 4),
                     static_cast<unsigned int>(my_band_states * HaloRadius));
-        fill_periodic_y_kernel<FieldT, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_field, Ny, Nz, Gx, Gy, Gz);
+        GPU_LAUNCH((fill_periodic_y_kernel<FieldT, HaloRadius>), blocks, threads, 0, stream, d_field, Ny, Nz, Gx, Gy, Gz);
     }
     // 3. Z-direction periodic boundary wrap (faces + XZ/YZ edges + XYZ corners)
     {
@@ -192,8 +190,7 @@ inline void launch_fill_periodic_halo(FieldT *d_field, int my_band_states,
         dim3 blocks(static_cast<unsigned int>((Gy + 63) / 64),
                     static_cast<unsigned int>((Gx + 3) / 4),
                     static_cast<unsigned int>(my_band_states * HaloRadius));
-        fill_periodic_z_kernel<FieldT, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_field, Nz, Gx, Gy, Gz);
+        GPU_LAUNCH((fill_periodic_z_kernel<FieldT, HaloRadius>), blocks, threads, 0, stream, d_field, Nz, Gx, Gy, Gz);
     }
 }
 

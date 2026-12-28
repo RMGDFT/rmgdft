@@ -205,6 +205,9 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuMemcpyHostToDevice 0
     #define gpuMemcpyDeviceToHost 1
     #define gpuMemcpyDefault 2
+    #define gpuMemcpyDeviceToDevice 3
+    #define gpuMemcpyHostToHost 4
+    #define gpuSuccess 0
 #endif
 
 #endif

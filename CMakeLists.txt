@@ -863,6 +863,10 @@ if(RMG_CUDA_ENABLED)
     add_subdirectory(Gpufuncs EXCLUDE_FROM_ALL)
 endif()
 
+if(RMG_SYCL_ENABLED)
+    add_subdirectory(Gpufuncs EXCLUDE_FROM_ALL)
+endif()
+
 if(RMG_HIP_ENABLED)
     add_subdirectory(Gpufuncs EXCLUDE_FROM_ALL)
     add_subdirectory(Tiled-MM EXCLUDE_FROM_ALL)

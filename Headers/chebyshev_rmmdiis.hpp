@@ -180,8 +180,7 @@ inline void chebyshev_smooth_batched(
 
     int start_k = 0;
     if (zero_initial_guess) {
-        chebyshev_zero_guess_init_kernel<LowT, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_u, d_d, d_rhs, inv_theta, Nx, Ny,
+        GPU_LAUNCH((chebyshev_zero_guess_init_kernel<LowT, HaloRadius>), blocks, threads, 0, stream, d_u, d_d, d_rhs, inv_theta, Nx, Ny,
                                              Nz, Gx, Gy, Gz);
         start_k = 1;
     }
@@ -203,8 +202,7 @@ inline void chebyshev_smooth_batched(
             rho_prev = rho_curr;
         }
 
-        chebyshev_recurrence_update_kernel<LowT, HaloRadius>
-            <<<blocks, threads, 0, stream>>>(d_u, d_d, d_rhs, d_Au, alpha, beta,
+        GPU_LAUNCH((chebyshev_recurrence_update_kernel<LowT, HaloRadius>), blocks, threads, 0, stream, d_u, d_d, d_rhs, d_Au, alpha, beta,
                                              Nx, Ny, Nz, Gx, Gy, Gz);
     }
 }
@@ -307,8 +305,8 @@ batched_gram_m3_kernel(const LowT *HIP_RESTRICT r0, const LowT *HIP_RESTRICT r1,
                             v1.real() * v2.imag() - v1.imag() * v2.real());
     }
 
-    __shared__ double s_re[6 * DOT_BLOCK_SIZE];
-    __shared__ double s_im[6 * DOT_BLOCK_SIZE];
+    GPU_SHARED_ARRAY(double, s_re, 6 * DOT_BLOCK_SIZE);
+    GPU_SHARED_ARRAY(double, s_im, 6 * DOT_BLOCK_SIZE);
 
     s_re[0 * DOT_BLOCK_SIZE + tid] = g00;
     s_im[0 * DOT_BLOCK_SIZE + tid] = 0.0;
@@ -370,8 +368,7 @@ compute_batched_gram_m3(const LowT *d_r0, const LowT *d_r1, const LowT *d_r2,
     dim3 threads(DOT_BLOCK_SIZE, 1, 1);
     dim3 blocks(static_cast<unsigned int>(num_blocks),
                 static_cast<unsigned int>(my_band_states), 1);
-    batched_gram_m3_kernel<LowT, HaloRadius><<<blocks, threads, 0, stream>>>(
-        d_r0, d_r1, d_r2, d_dot_partials, Nx, Ny, Nz, Gx, Gy, Gz, nspin);
+    GPU_LAUNCH((batched_gram_m3_kernel<LowT, HaloRadius>), blocks, threads, 0, stream, d_r0, d_r1, d_r2, d_dot_partials, Nx, Ny, Nz, Gx, Gy, Gz, nspin);
     size_t total_partials = static_cast<size_t>(my_band_states) *
                             static_cast<size_t>(num_blocks) * 6;
     std::vector<Complex<double>> h_partials(total_partials);
@@ -595,8 +592,7 @@ inline void launch_apply_fp32_correction(
     dim3 blocks(static_cast<unsigned int>((Nz + 63) / 64),
                 static_cast<unsigned int>((Ny + 3) / 4),
                 static_cast<unsigned int>(my_band_states * Nx));
-    apply_fp32_correction_kernel<WaveT, HaloRadius>
-        <<<blocks, threads, 0, stream>>>(d_psi, d_corr_32, timestep, Nx, Ny, Nz,
+    GPU_LAUNCH((apply_fp32_correction_kernel<WaveT, HaloRadius>), blocks, threads, 0, stream, d_psi, d_corr_32, timestep, Nx, Ny, Nz,
                                          Gx, Gy, Gz);
 }
 
@@ -640,7 +636,7 @@ HIP_GLOBAL void batched_norm_sq_kernel(const WaveT *HIP_RESTRICT psi,
         std::complex<double> pv = to_complex64(pb[g_idx]);
         local_sum += pv.real() * pv.real() + pv.imag() * pv.imag();
     }
-    __shared__ double sdata[DOT_BLOCK_SIZE];
+    GPU_SHARED_ARRAY(double, sdata, DOT_BLOCK_SIZE);
     sdata[tid] = local_sum;
     __syncthreads();
     for (int s = DOT_BLOCK_SIZE / 2; s > 0; s >>= 1) {
@@ -706,8 +702,7 @@ inline void launch_renormalize_wavefunctions(
     dim3 red_threads(DOT_BLOCK_SIZE, 1, 1);
     dim3 red_blocks(static_cast<unsigned int>(num_blocks),
                     static_cast<unsigned int>(my_band_states), 1);
-    batched_norm_sq_kernel<WaveT, HaloRadius>
-        <<<red_blocks, red_threads, 0, stream>>>(d_psi, d_norm_partials, Nx, Ny,
+    GPU_LAUNCH((batched_norm_sq_kernel<WaveT, HaloRadius>), red_blocks, red_threads, 0, stream, d_psi, d_norm_partials, Nx, Ny,
                                                  Nz, Gx, Gy, Gz, nspin);
     size_t total_partials =
         static_cast<size_t>(my_band_states) * static_cast<size_t>(num_blocks);
@@ -739,8 +734,7 @@ inline void launch_renormalize_wavefunctions(
     dim3 scale_blocks(static_cast<unsigned int>((Nz + 63) / 64),
                       static_cast<unsigned int>((Ny + 3) / 4),
                       static_cast<unsigned int>(my_band_states * nspin * Nx));
-    batched_scale_wavefunction_kernel<WaveT, HaloRadius>
-        <<<scale_blocks, scale_threads, 0, stream>>>(d_psi, d_inv_norms, Nx, Ny,
+    GPU_LAUNCH((batched_scale_wavefunction_kernel<WaveT, HaloRadius>), scale_blocks, scale_threads, 0, stream, d_psi, d_inv_norms, Nx, Ny,
                                                      Nz, Gx, Gy, Gz, nspin);
 }
 

@@ -146,6 +146,7 @@ int gpuSetDeviceFlags (unsigned flags);
 int gpuHostRegister(void *hostPtr, size_t sizeBytes, unsigned int flags);
 int gpuHostUnregister(void *hostPtr);
 int gpuGetDeviceCount(int *count); 
+int gpuMemGetInfo(size_t *free_bytes, size_t *total_bytes);
 
 #else
 void gpuMalloc(void **ptr, size_t size);

@@ -252,7 +252,7 @@ HIP_GLOBAL void apply_shifted_hamiltonian_noncoll_kernel(
     const FieldT *HIP_RESTRICT u, FieldT *HIP_RESTRICT Au,
     const float *HIP_RESTRICT vloc, const float *HIP_RESTRICT eigvals, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>)
         stencil) {
     using WeightT = typename PrecisionTraits<FieldT>::WeightT;
 
@@ -322,7 +322,7 @@ HIP_GLOBAL void apply_shifted_hamiltonian_kernel(
     const FieldT *HIP_RESTRICT u, FieldT *HIP_RESTRICT Au,
     const float *HIP_RESTRICT vloc, const float *HIP_RESTRICT eigvals, int Nx,
     int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<FieldT>::WeightT, MaxOffTaps>)
         stencil) {
     using WeightT = typename PrecisionTraits<FieldT>::WeightT;
 
@@ -382,17 +382,14 @@ inline void launch_shifted_hamiltonian(
     if constexpr (std::is_same_v<FieldT, std::complex<float>> ||
                   std::is_same_v<FieldT, std::complex<double>>) {
         if (nspin == 2) {
-            apply_shifted_hamiltonian_noncoll_kernel<FieldT, HaloRadius,
-                                                     MaxOffTaps>
-                <<<blocks, threads, 0, stream>>>(d_u, d_Au, d_vloc, d_eigvals,
+            GPU_LAUNCH((apply_shifted_hamiltonian_noncoll_kernel<FieldT, HaloRadius, MaxOffTaps>), blocks, threads, 0, stream, d_u, d_Au, d_vloc, d_eigvals,
                                                  Nx, Ny, Nz, Gx, Gy, Gz,
                                                  stencil);
             return;
         }
     }
 
-    apply_shifted_hamiltonian_kernel<FieldT, HaloRadius, MaxOffTaps>
-        <<<blocks, threads, 0, stream>>>(d_u, d_Au, d_vloc, d_eigvals, Nx, Ny,
+    GPU_LAUNCH((apply_shifted_hamiltonian_kernel<FieldT, HaloRadius, MaxOffTaps>), blocks, threads, 0, stream, d_u, d_Au, d_vloc, d_eigvals, Nx, Ny,
                                          Nz, Gx, Gy, Gz, stencil);
 }
 
@@ -413,7 +410,7 @@ HIP_GLOBAL void fine_residual_and_downcast_kernel(
     const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT eigvals,
     typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
     WaveT *HIP_RESTRICT r_wave, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168> stencil) {
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168>) stencil) {
     using RealT = typename PrecisionTraits<WaveT>::RealT;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
     int iz = static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) +
@@ -472,8 +469,7 @@ inline void launch_fine_residual_and_downcast(
     auto launch_hr = [&](auto h_tag) {
         constexpr int H = decltype(h_tag)::value;
         auto stencil = make_custom_stencil<WeightT, H, 168>(fine_taps);
-        fine_residual_and_downcast_kernel<WaveT, H><<<blocks, threads, 0, stream>>>(
-            d_psi, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, d_r_wave, Nx, Ny, Nz, Gx,
+        GPU_LAUNCH((fine_residual_and_downcast_kernel<WaveT, H>), blocks, threads, 0, stream, d_psi, d_vnl, d_vloc_wave, d_eig_wave, d_r_32, d_r_wave, Nx, Ny, Nz, Gx,
             Gy, Gz, stencil);
     };
     if (halo_r == 4)      launch_hr(std::integral_constant<int, 4>{});
@@ -503,7 +499,7 @@ HIP_GLOBAL void fine_residual_and_downcast_noncoll_kernel(
     const typename PrecisionTraits<WaveT>::RealT *HIP_RESTRICT eigvals,
     typename PrecisionTraits<WaveT>::LowT *HIP_RESTRICT r_32,
     WaveT *HIP_RESTRICT r_wave, int Nx, int Ny, int Nz, int Gx, int Gy, int Gz,
-    CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168> stencil) {
+    GPU_BIG_ARG(CustomStencil<typename PrecisionTraits<WaveT>::WeightT, 168>) stencil) {
     using RealT = typename PrecisionTraits<WaveT>::RealT;
     using WeightT = typename PrecisionTraits<WaveT>::WeightT;
 
@@ -597,8 +593,7 @@ inline void launch_fine_residual_and_downcast_noncoll(
         auto launch_hr = [&](auto h_tag) {
             constexpr int H = decltype(h_tag)::value;
             auto stencil = make_custom_stencil<WeightT, H, 168>(fine_taps);
-            fine_residual_and_downcast_noncoll_kernel<WaveT, H>
-                <<<blocks, threads, 0, stream>>>(d_psi, d_vnl, d_vloc_wave,
+            GPU_LAUNCH((fine_residual_and_downcast_noncoll_kernel<WaveT, H>), blocks, threads, 0, stream, d_psi, d_vnl, d_vloc_wave,
                                                  d_eig_wave, d_r_32, d_r_wave,
                                                  Nx, Ny, Nz, Gx, Gy, Gz,
                                                  stencil);

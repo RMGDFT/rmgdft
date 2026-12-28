@@ -33,6 +33,15 @@
 #if SYCL_ENABLED
     #include <sycl/sycl.hpp>
     #include "GpuAlloc.h"
+
+#endif
+
+// SYCL builds take the LAPACK prototypes from mkl.h (complex arguments as std::complex<double>),
+// the others from blas.h (complex arguments as double).
+#if SYCL_ENABLED
+#define RMG_ZHEEVD_PTR(p) ((std::complex<double> *)(p))
+#else
+#define RMG_ZHEEVD_PTR(p) ((double *)(p))
 #endif
 
 // Gram-Schmidt ortho for extra eigenvectors in Davidson solver.
@@ -381,16 +390,16 @@ template <class T> void ortho<T>::orthogonalize_lowdin(T *psi, int nstates)
         int lrwork = -1;
         std::complex<double> work_query(0.0);
         double rwork_query = 0.0;
-        zheevd("V", "U", &nstates, (double *)O_h.data(), &nstates, evals.data(),
-               (double *)&work_query, &lwork, &rwork_query, &lrwork, &iwork_query, &liwork, &info);
+        zheevd("V", "U", &nstates, RMG_ZHEEVD_PTR(O_h.data()), &nstates, evals.data(),
+               RMG_ZHEEVD_PTR(&work_query), &lwork, &rwork_query, &lrwork, &iwork_query, &liwork, &info);
         lwork  = static_cast<int>(work_query.real());
         lrwork = static_cast<int>(rwork_query);
         liwork = iwork_query;
         std::vector<std::complex<double>> work(lwork);
         std::vector<double> rwork(lrwork);
         std::vector<int> iwork(liwork);
-        zheevd("V", "U", &nstates, (double *)O_h.data(), &nstates, evals.data(),
-               (double *)work.data(), &lwork, rwork.data(), &lrwork, iwork.data(), &liwork, &info);
+        zheevd("V", "U", &nstates, RMG_ZHEEVD_PTR(O_h.data()), &nstates, evals.data(),
+               RMG_ZHEEVD_PTR(work.data()), &lwork, rwork.data(), &lrwork, iwork.data(), &liwork, &info);
         MPI_Bcast((double *)O_h.data(), 2*nstates*nstates, MPI_DOUBLE, 0, pct.grid_comm);
     }
 

@@ -78,6 +78,7 @@
 
 #if SYCL_ENABLED
     #include <CL/sycl.hpp>
+    #include "rmg_dev_allocate.h"
     #include "rmg_allocate.h"
     #include "oneapi/mkl/blas.hpp"
     #include "mkl.h"
@@ -689,6 +690,8 @@ void InitIo (int argc, char **argv, std::unordered_map<std::string, InputKey *>&
                 std::cout << "SYCL device name: " << d.get_info<sycl::info::device::name>() << std::endl;
         }
     }
+    // Device scratch of the GPU multigrid density (ProlongGpuBatch, GetNewRhoGpu).
+    rmg_device_pool = new rmg::dev_allocate(0, 0);
 #endif
 
 #if HIP_ENABLED

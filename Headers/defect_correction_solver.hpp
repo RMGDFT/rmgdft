@@ -253,8 +253,7 @@ void run_single_defect_correction_gpu(
     WaveT *d_saved_psi = d_hist_psi.at(static_cast<size_t>(slot));
 
     // 1. Save input wavefunction saved_psi into RMM-DIIS history slot
-    copy_interior_field_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-        d_psi_band, d_saved_psi, Nx, Ny, Nz, Gx, Gy, Gz);
+    GPU_LAUNCH((copy_interior_field_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_psi_band, d_saved_psi, Nx, Ny, Nz, Gx, Gy, Gz);
 
     // 2. Fine-grid Chebyshev smoother (RMGDFT mg_smoother.cpp, order = 3)
     int smooth_order = (mg.pre_smooth_deg() > 0) ? mg.pre_smooth_deg() : 3;
@@ -285,8 +284,7 @@ void run_single_defect_correction_gpu(
 
         mg.coarse_helmholtz_correction(d_e_32, d_r_32, periodic, stream);
 
-        downcast_field_to_fp32_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-            d_psi_band, d_r_32, Nx, Ny, Nz, Gx, Gy, Gz);
+        GPU_LAUNCH((downcast_field_to_fp32_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_psi_band, d_r_32, Nx, Ny, Nz, Gx, Gy, Gz);
 #if 1
         auto ov_gram = compute_batched_gram_m3<LowT, HALO>(
             d_r_32, d_e_32, d_e_32,
@@ -310,16 +308,14 @@ void run_single_defect_correction_gpu(
         // The source is a local host vector: wait for the copy before it goes out of scope.
         (void)gpuStreamSynchronize(stream);
 
-        project_correction_orthogonal_kernel<WaveT, HALO>
-            <<<blocks, threads, 0, stream>>>(d_psi_band, d_e_32, d_dot_partials,
+        GPU_LAUNCH((project_correction_orthogonal_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_psi_band, d_e_32, d_dot_partials,
                                              vel, Nx, Ny, Nz, Gx, Gy, Gz, nspin);
     }
 
     // 4. Construct total preconditioned residual rmmres = (saved_psi -
     // smoothed_psi) - mg_weight * mg_corr
     LowT *d_rmmres_slot_32 = d_hist_r.at(static_cast<size_t>(slot));
-    build_rmmres_signed_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-        d_saved_psi, d_psi_band, d_e_32, has_mg, mg_weight, d_p_wave,
+    GPU_LAUNCH((build_rmmres_signed_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_saved_psi, d_psi_band, d_e_32, has_mg, mg_weight, d_p_wave,
         d_rmmres_slot_32, Nx, Ny, Nz, Gx, Gy, Gz);
     // 5. RMM-DIIS combination + line-minimized lambda step (matches RmmDiis.cpp
     // compute_lambda)
@@ -433,8 +429,7 @@ void run_single_defect_correction_gpu(
         }
         // Compute optimal DIIS linear combination d_r_wave = sum_m c_m *
         // saved_psi_m
-        combine_diis_history_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-            d_hist_psi_ptrs, d_diis_coeffs, d_r_wave, diis_hist_len, Nx, Ny, Nz,
+        GPU_LAUNCH((combine_diis_history_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_hist_psi_ptrs, d_diis_coeffs, d_r_wave, diis_hist_len, Nx, Ny, Nz,
             Gx, Gy, Gz, nspin);
         // Reuse d_inv_norms (already allocated to safe_states * sizeof(RealT))
         // to hold per-band lambdas
@@ -444,8 +439,7 @@ void run_single_defect_correction_gpu(
         // The source is a local host vector: wait for the copy before it goes out of scope.
         (void)gpuStreamSynchronize(stream);
         // This is the extrapolation
-        rmm_step_axpy_per_band_kernel<WaveT, HALO><<<blocks, threads, 0, stream>>>(
-            d_r_wave, d_p_wave, d_psi_band, d_inv_norms, Nx, Ny, Nz, Gx, Gy,
+        GPU_LAUNCH((rmm_step_axpy_per_band_kernel<WaveT, HALO>), blocks, threads, 0, stream, d_r_wave, d_p_wave, d_psi_band, d_inv_norms, Nx, Ny, Nz, Gx, Gy,
             Gz, nspin);
     } else if (has_mg) {
         launch_apply_fp32_correction<WaveT, HALO>(

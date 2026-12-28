@@ -734,7 +734,7 @@ void WriteHeader (void)
                                 (double)ct.vexx_alloc[0] / 1000.0 / 1000.0);
     }
 
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     if(ct.gpu_path_mem_valid)
     {
         // Estimated device memory of the coalesced GPU multigrid path (GpuMemoryEstimate.h), per GPU.
