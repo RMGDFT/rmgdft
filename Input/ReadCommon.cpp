@@ -1422,8 +1422,10 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Flag for writing out extra information ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("flush_output", &lc.flush_output, false,
-            "If set to true SCF output is immediately flushed to stdout "
-            "which can be useful for debugging but can degrade performance. ", CONTROL_OPTIONS);
+            "If set to true SCF output is immediately flushed to stdout and the log file is synced to "
+            "storage (fsync) after every SCF step, which can be useful for debugging or for following a run "
+            "that may crash, but can degrade performance badly on a busy parallel file system. Without it the "
+            "log is still flushed after every SCF step and can be followed while the run goes on. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("folded_spectrum", &lc.use_folded_spectrum, false, 
             "When the number of eigenvectors is large using folded_spectrum is "
