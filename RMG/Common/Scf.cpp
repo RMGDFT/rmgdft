@@ -581,8 +581,12 @@ template <typename OrbitalType> bool Scf (
 
     /* Make sure we see output, e.g. so we can shut down errant runs */
     fflush( ct.logfile );
+    // fsync only with flush_output. It waits until the log is committed to storage, and on a busy
+    // parallel file system that took ~0.9 s per SCF step on rank 0, with every other rank waiting at
+    // the next collective (Frontier/Orion: NiO64 and diamond64 steps held at ~1.0 s instead of 0.1-0.4 s).
+    // The fflush above is enough for the log to be readable while the run goes on.
 #if !(__CYGWIN__ || __MINGW64__ || _WIN32 || _WIN64)
-    fsync( fileno(ct.logfile) );
+    if(ct.flush_output) fsync( fileno(ct.logfile) );
 #endif
 
     /* release memory */
