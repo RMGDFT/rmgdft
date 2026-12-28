@@ -155,7 +155,7 @@ void mgrid_solv_negf(double * v_mat, double * f_mat, double * work,
 
 
 /* evaluate residual */
-    MG.eval_residual(v_mat, f_mat, work, dimx, dimy, dimz, gridhx, gridhy, gridhz, resid, NULL);
+    MG.eval_residual(v_mat, f_mat, work, dimx, dimy, dimz, gridhx, gridhy, gridhz, resid, 0.0, NULL);
 
     rmg::pack_stop(resid, work, dimx, dimy, dimz);
 
@@ -234,7 +234,7 @@ void mgrid_solv_negf(double * v_mat, double * f_mat, double * work,
         if (i < (mu_cyc - 1))
         {
 
-            MG.eval_residual(v_mat, f_mat, work, dimx, dimy, dimz, gridhx, gridhy, gridhz, resid, NULL);
+            MG.eval_residual(v_mat, f_mat, work, dimx, dimy, dimz, gridhx, gridhy, gridhz, resid, 0.0, NULL);
 
 
             Rmg_T->trade_images(resid, dimx, dimy, dimz, FULL_TRADE);
