@@ -112,9 +112,14 @@ again:
     this->group_index = this->root_rank / this->group_pes;
     //printf("this->group_pes=%d  this->group_cols=%d  this->group_rows=%d  num_blocks=%d\n",this->group_pes,this->group_cols,this->group_rows,num_blocks);
 
-    // Get system context
-    int sys_context;
-    Cblacs_get (0, 0, &sys_context);
+    // System context on root_comm, not MPI_COMM_WORLD. Cblacs_gridmap is collective over the
+    // communicator of its system context (reference BLACS calls MPI_Comm_create on it), so with the
+    // world context every rank of the job had to construct every Scalapack object at the same time.
+    // Objects are created per grid_comm: BlockDiag caches one per (first, N) of its eigenvalue-gap
+    // blocks, and the blocks differ between spins (and k-point groups or images), so one spin could
+    // enter Cblacs_gridmap alone and deadlock against the other spin in GetOppositeEigvals (collinear
+    // bcc Fe, multigrid with 4 mucycles).
+    int sys_context = Csys2blacs_handle(this->root_comm);
 
 
     // Split PEs into two groups. Color=1 is used for scalapack
@@ -144,8 +149,9 @@ again:
     // Group rank array
     for (int i = 0; i < this->npes;i++) tgmap[i] = i;
 
-    // Get the world rank mapping of this groups processes since blacs uses world group ranking
-    MPI_Comm_group (MPI_COMM_WORLD, &this->grp_world);
+    // Ranks in the BLACS map are ranks in the system context's communicator (root_comm above).
+    // grp_world keeps its name but now holds the root_comm group.
+    MPI_Comm_group (this->root_comm, &this->grp_world);
     MPI_Comm_group (this->comm, &this->grp_this);
     MPI_Comm_size (this->comm, &this->scalapack_npes);
     MPI_Group_translate_ranks (this->grp_this, this->scalapack_npes, tgmap, this->grp_world, pmap);
