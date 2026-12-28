@@ -461,6 +461,9 @@ public:
     /*Order of Broyden mixing for charge density*/
     int charge_broyden_order;
 
+    /*Weight of the magnetization in the Broyden metric, in units of 1/pi (0 = charge only)*/
+    double charge_broyden_mag_weight;
+
     /* Resta beta parameter. Should be conventional unit cell A0 */
     double resta_beta;
 

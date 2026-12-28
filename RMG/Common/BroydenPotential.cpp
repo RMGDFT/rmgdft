@@ -20,6 +20,8 @@
  *
 */
 
+#include <cstdlib>
+#include <algorithm>
 #include <vector>
 #include <iostream>
 #include <fstream>
@@ -49,12 +51,41 @@
 
 #define MAX_BROYDEN_ITER 12
 
+// Weight of the magnetization in the Broyden metric. The charge enters as
+// <d rho, d V_H> = Omega sum_G 4 pi |d rho(G)|^2 / G^2 (Hartree metric). The
+// magnetization produces no Hartree potential; following Quantum ESPRESSO
+// (rho_ddot) it enters with a constant kernel, the Hartree kernel at
+// |G| = 2 pi bohr^-1: (4 pi / (2 pi)^2) int |d m(r)|^2 dr = (1/pi) int |d m|^2.
+// Without this term the magnetization residual never entered the secant model:
+// the coefficients fitted to the charge were applied to the magnetization, which
+// then converged like linear mixing and could run away once the charge residual
+// was small (bcc Mn with spin-orbit). The input key charge_broyden_mag_weight scales
+// the term (1 = the weight above, 0 = the previous charge-only metric); the environment
+// variable RMG_BROYDEN_MAG_WEIGHT overrides the key. On bcc Mn with spin-orbit, 0 failed,
+// 0.25 stalled near convergence, 0.5-1.25 converged in 21-26 steps and 3 needed 30+.
+double BroydenMagWeightScale(void)
+{
+    const char *e = std::getenv("RMG_BROYDEN_MAG_WEIGHT");
+    return e ? std::max(0.0, std::atof(e)) : ct.charge_broyden_mag_weight;
+}
+
+static double BroydenMagWeight(void)
+{
+    static const double w = BroydenMagWeightScale() / PI;
+    return w;
+}
+
 void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in, double *vh_out, int max_iter, bool reset)
 {
 
    static boost::circular_buffer<std::vector<double>> dr_out(MAX_BROYDEN_ITER);
    static boost::circular_buffer<std::vector<double>> dr_in(MAX_BROYDEN_ITER);
    static boost::circular_buffer<std::vector<double>> dvh(MAX_BROYDEN_ITER);
+   // Collinear spin: magnetization residual differences. Each rank mixes its own spin
+   // (rho[0, pbasis)), and rho[pbasis, 2 pbasis) holds the opposite spin (spinobj dw),
+   // so m = own - opposite up to a sign, which drops out of the products. For
+   // noncollinear runs the magnetization (cx, cy, cz) is part of dr_out itself.
+   static boost::circular_buffer<std::vector<double>> dmag(MAX_BROYDEN_ITER);
    static double rcond;
    double betamix[MAX_BROYDEN_ITER][MAX_BROYDEN_ITER];
    double workmix[MAX_BROYDEN_ITER][MAX_BROYDEN_ITER];
@@ -68,6 +99,7 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
        dr_out.clear();
        dr_in.clear();
        dvh.clear();
+       dmag.clear();
        return;
    }
 
@@ -83,11 +115,24 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
        rhout[i] = new_rho[i] - rhoin[i];
    }
 
+   const double wmag = BroydenMagWeight();
+   const bool mag_collinear = (ct.nspin == 2) && (wmag > 0.0);
+   const bool mag_noncoll = (ct.nspin == 4) && (wmag > 0.0);
+   std::vector<double> mres;
+   if(mag_collinear)
+   {
+       mres.resize(pbasis);
+#pragma omp parallel for schedule(static)
+       for(int i = 0;i < pbasis;i++)
+           mres[i] = rhout[i] - (new_rho[pbasis + i] - rho[pbasis + i]);
+   }
+
    // Check if it's time to remove old entries
    if(dr_out.size() == (size_t)max_iter) {
        dr_out.pop_front();
        dr_in.pop_front();
        dvh.pop_front();
+       if(dmag.size()) dmag.pop_front();
    }
 
 
@@ -98,6 +143,12 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
        for(int i = 0;i < pbasis_noncoll;i++) { a[i] -= rhout[i]; b[i] -= rhoin[i]; }
 #pragma omp parallel for schedule(static)
        for(int i = 0;i < pbasis;i++) c[i] -= (vh_out[i] - vh_in[i]);
+       if(mag_collinear && dmag.size() == dr_out.size())
+       {
+           double *d = dmag[dmag.size() - 1].data();
+#pragma omp parallel for schedule(static)
+           for(int i = 0;i < pbasis;i++) d[i] -= mres[i];
+       }
    }
 
    int iter_used = dr_out.size();
@@ -115,6 +166,14 @@ void BroydenPotential(double *rho, double *new_rho, double *rhoc, double *vh_in,
 #pragma omp parallel for schedule(static)
    for(int i = 0;i < pbasis;i++) dvh1[i] = vh_out[i] - vh_in[i];
    dvh.push_back(dvh1);
+
+   // Keep dmag in step with dr_out; a history started without it (switch on mid run) is cleared.
+   if(mag_collinear)
+   {
+       if(dmag.size() + 1 != dr_out.size()) dmag.clear();
+       dmag.push_back(mres);
+   }
+   const bool use_dmag = mag_collinear && (dmag.size() == dr_out.size());
 
 BroydenRestart:
    if(iter_used > 0) {
@@ -136,7 +195,22 @@ BroydenRestart:
                const double *x = dr_out[i].data(), *y = dvh[j].data();
                double t = 0.0;
                for(int k = 0;k < pbasis;k++) t += x[k] * y[k];
-               betamix[j][i] = t;
+               // Magnetization term (see BroydenMagWeight). Like the charge term it is a plain
+               // grid sum; the common volume element cancels in the Broyden coefficients.
+               double tm = 0.0;
+               if(mag_noncoll)
+               {
+                   const double *xm = dr_out[j].data();
+                   for(int k = pbasis;k < pbasis_noncoll;k++) tm += x[k] * xm[k];
+               }
+               else if(use_dmag)
+               {
+                   // Both spin ranks compute the same product; the spin_comm sum below doubles it.
+                   const double *ma = dmag[i].data(), *mb = dmag[j].data();
+                   for(int k = 0;k < pbasis;k++) tm += ma[k] * mb[k];
+                   tm *= 0.5;
+               }
+               betamix[j][i] = t + wmag * tm;
            }
        }
 
@@ -182,6 +256,7 @@ BroydenRestart:
            dr_out.pop_front();
            dr_in.pop_front();
            dvh.pop_front();
+           if(use_dmag) dmag.pop_front();
            iter_used--;
            if(iter_used == 0)
            {
@@ -212,9 +287,21 @@ BroydenRestart:
        for(int i = 0;i < iter_used;i++) {
            const double *v = dvh[i].data();
            double t = 0.0;
-           // Charge component only, as for betamix above.
+           // Charge, and the magnetization with the same metric as betamix above.
            for(int k = 0;k < pbasis;k++) t += v[k] * rhout[k];
-           work[i] = t;
+           double tm = 0.0;
+           if(mag_noncoll)
+           {
+               const double *x = dr_out[i].data();
+               for(int k = pbasis;k < pbasis_noncoll;k++) tm += x[k] * rhout[k];
+           }
+           else if(use_dmag)
+           {
+               const double *ma = dmag[i].data();
+               for(int k = 0;k < pbasis;k++) tm += ma[k] * mres[k];
+               tm *= 0.5;
+           }
+           work[i] = t + wmag * tm;
        }
        for(int i = 0;i < iter_used;i++) {
            MPI_Allreduce(MPI_IN_PLACE, &work[i], 1, MPI_DOUBLE, MPI_SUM, pct.grid_comm);

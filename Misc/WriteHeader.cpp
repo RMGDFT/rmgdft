@@ -419,7 +419,16 @@ void WriteHeader (void)
 	    if(pct.imgpe==0) fprintf(ct.logfile, "Pulay  (Order:%d Scale:%4.2f Refresh:%d)\n", ct.charge_pulay_order, ct.mix, ct.charge_pulay_refresh);
 	    break;
 	case 2:
-	    if(pct.imgpe==0) fprintf(ct.logfile, "Broyden\n");
+	    if(pct.imgpe==0)
+            {
+                fprintf(ct.logfile, "Broyden  (Order:%d Scale:%4.2f", ct.charge_broyden_order, ct.mix);
+                if(ct.nspin > 1)
+                {
+                    double BroydenMagWeightScale(void);
+                    fprintf(ct.logfile, " Magnetization weight:%4.2f/pi", BroydenMagWeightScale());
+                }
+                fprintf(ct.logfile, ")\n");
+            }
 	    break;
         default:
             if(pct.imgpe==0) fprintf(ct.logfile, "Unknown charge mixing method\n");

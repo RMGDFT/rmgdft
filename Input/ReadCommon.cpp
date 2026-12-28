@@ -393,8 +393,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 "RMG supports Broyden, Pulay and Linear mixing. "
 "When the davidson Kohn-Sham solver is selected Broyden or "
 "Pulay are preferred. For the multigrid solver Broyden is "
-"usually the best choice. Auto (the default) selects Broyden. With hybrid "
-"functionals and slot-vector exchange (exx_ace off) the inner EXX loops always use linear mixing.",
+"usually the best choice. Auto (the default) selects Broyden. Broyden and Pulay "
+"build a model of the response from the previous SCF steps and need the orbitals to be well converged "
+"in each step. With the multigrid solver for metals, if Broyden stalls or the residual oscillates late in "
+"the SCF, increase kohn_sham_mucycles (e.g. to 6) or use Linear mixing, which tolerates less converged "
+"orbitals. With hybrid functionals and slot-vector exchange (exx_ace off) the inner EXX loops always use "
+"linear mixing.",
                      "charge_mixing_type must be \"Auto\", \"Broyden\", \"Linear\" or \"Pulay\". Terminating. ", MIXING_OPTIONS);
     
     If.RegisterInputKey("ldau_mixing_type", NULL, &lc.ldau_mixing_type, "Linear",
@@ -748,8 +752,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             CHECK_AND_FIX, OPTIONAL, 
             "Number of unoccupied states per k-point. The default (-1, or any negative value) uses 20% of the number "
             "of occupied states or 10, whichever is larger, and at least an estimate from the atomic configurations "
-            "that allows for empty d and f shells. RMG prints a warning when fewer are given; the multigrid solver "
-            "converges more reliably with enough unoccupied states, especially for metals. ",
+            "that allows for empty d and f shells. RMG prints a warning when fewer are given. For metals with the "
+            "multigrid solver the default can be too small: the highest states in the subspace converge least well, "
+            "and with no gap above the Fermi level the subspace diagonalization mixes their errors into the "
+            "partly occupied states, which can make convergence slow or fail. Use enough unoccupied states that the "
+            "total number of states exceeds the number of LCAO starting orbitals by a margin (16 atom bcc Fe with "
+            "128 occupied states converged well with 64 unoccupied, 32 above the 160 LCAO orbitals, and slowly or not at all with "
+            "fewer). The Davidson solver is much less sensitive to this. ",
             "unoccupied_states_per_kpoint must be an integer. ", OCCUPATION_OPTIONS);
 
     If.RegisterInputKey("state_block_size", &lc.state_block_size, 1, INT_MAX, 64, 
@@ -903,6 +912,19 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Number of previous steps to use when Broyden mixing is used to update the charge density.",
             "", MIXING_OPTIONS);
 
+    If.RegisterInputKey("charge_broyden_mag_weight", &lc.charge_broyden_mag_weight, 0.0, 100.0, 1.0,
+            CHECK_AND_FIX, OPTIONAL,
+            "Weight of the magnetization density in the Broyden mixing metric for spin-polarized and "
+            "noncollinear calculations. The charge enters the metric through its Hartree energy; the "
+            "magnetization enters as (weight/pi) times the integral of |dm|^2, so the default of 1.0 "
+            "matches the convention used by Quantum ESPRESSO. With 0 only the charge is in the metric "
+            "(the behavior before version 8.0) and the magnetization is in effect mixed linearly, which "
+            "can stall or diverge for magnetic systems. Values well below 1 can stall close to "
+            "convergence and large values slow convergence. Ignored for non-spin-polarized runs and "
+            "for Linear and Pulay mixing. The environment variable RMG_BROYDEN_MAG_WEIGHT overrides it.",
+            "charge_broyden_mag_weight must lie in the range (0.0,100.0). Resetting to the default value of 1.0 ",
+            MIXING_OPTIONS);
+
     If.RegisterInputKey("projector_expansion_factor", &lc.projector_expansion_factor, 0.5, 3.0, 1.0,
             CHECK_AND_FIX, OPTIONAL,
             "When using localized projectors the radius can be adjusted with this parameter. ",
@@ -949,7 +971,13 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("kohn_sham_mucycles", &lc.eig_parm.mucycles, 1, 6, 3,
             CHECK_AND_FIX, OPTIONAL,
-            "Number of mu (also known as W) cycles to use in the kohn-sham multigrid preconditioner. ",
+            "Number of multigrid preconditioned updates of the orbitals in each SCF step with the multigrid "
+            "Kohn-Sham solver. Each update applies the Hamiltonian, the multigrid preconditioner and an "
+            "orthogonalization. More updates converge the orbitals further per SCF step at a higher cost per step. "
+            "For metals, if Broyden or Pulay mixing stalls or the residual oscillates late in the SCF, increasing "
+            "this value (e.g. to 6) usually restores convergence, often in fewer SCF steps: the density mixing "
+            "needs the orbitals converged well beyond the change in the density from step to step. Linear mixing "
+            "is less sensitive to this. ",
             "kohn_sham_mucycles must lie in the range (1,6). Resetting to the default value of 3. ", KS_SOLVER_OPTIONS);
 
     If.RegisterInputKey("kohn_sham_fd_order", &lc.kohn_sham_fd_order, 6, 12, 8,
@@ -1557,7 +1585,10 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "subspace reduction follow the same switch, so a step never mixes precisions. Within an SCF loop the "
             "switch is one-way; every new SCF loop (each EXX inner loop, each ionic or MD step) starts again in "
             "single precision. Larger values switch earlier (more double precision work, more robust near "
-            "convergence); very small values keep the whole run in single precision.",
+            "convergence); very small values keep the whole run in single precision. Noncollinear and spin-orbit "
+            "runs raise values below 1.0e-7 to 1.0e-7, and ultrasoft pseudopotentials with RMM-DIIS set it to 1.0e-1. "
+            "Because the estimated SCF accuracy is energy-like, the switch usually comes well before RMS[dV] "
+            "reaches the threshold.",
             "preconditioner_threshold must lie in the range (1.0e-14,1.0e-1). Resetting to default value of 1.0e-10. ", PERF_OPTIONS|EXPERT_OPTION);
 
     If.RegisterInputKey("gw_residual_convergence_criterion", &lc.gw_threshold, 1.0e-14, 4.0e-4, 1.0e-6,
