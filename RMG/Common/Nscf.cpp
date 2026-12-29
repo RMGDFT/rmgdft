@@ -239,8 +239,9 @@ template <typename OrbitalType> bool Nscf (double * vxc, double *vxc_in, double 
 
     /* Make sure we see output, e.g. so we can shut down errant runs */
     fflush( ct.logfile );
+    // fsync only with flush_output, as in Scf (a per-step fsync stalls every rank on a busy parallel file system).
 #if !(__CYGWIN__ || __MINGW64__ || _WIN32 || _WIN64)
-    fsync( fileno(ct.logfile) );
+    if(ct.flush_output) fsync( fileno(ct.logfile) );
 #endif
 
     /* release memory */
