@@ -19,6 +19,7 @@
 
 void WriteQmcpackRestart(std::string& name);
 bool QmcpackParallelWriterUsable(void);
+std::vector<int> QmcpackElectronCounts(double avgNup, double avgNdn);
 template <typename KpointType> bool WriteQmcpackRestartParallel(std::string& name, Kpoint<KpointType> **Kptr);
 void WriteQmcpackRestartLocalized(std::string& name);
 void WriteForAFQMC(int ns_occ, int Nchol, int Nup, int Ndown, 

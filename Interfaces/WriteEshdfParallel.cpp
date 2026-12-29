@@ -271,11 +271,11 @@ bool WriteQmcpackRestartParallel(std::string& name, Kpoint<KpointType> **Kptr)
             for(int ispin=0;ispin < nspin;ispin++)
             {
                 hid_t spin_group = makeHDFGroup("spin_" + std::to_string(ispin), kpt_group);
-                std::vector<double> ev(ns);
+                std::vector<double> ev(ns), oc(ns);
                 for(int is=0;is < ns_all;is++)
                 {
                     size_t i = ((size_t)ispin*nk + ik)*ns_all + is;
-                    if(is < ns) ev[is] = eigs[i];
+                    if(is < ns) { ev[is] = eigs[i]; oc[is] = occs[i]; }
                     nel[ispin] += occs[i];
                 }
                 for(int is=0;is < ns;is++)
@@ -286,6 +286,7 @@ bool WriteQmcpackRestartParallel(std::string& name, Kpoint<KpointType> **Kptr)
                 }
                 writeNumsToHDF("number_of_states", ns, spin_group);
                 writeNumsToHDF("eigenvalues", ev, spin_group);
+                writeNumsToHDF("occupations", oc, spin_group);
                 H5Gclose(spin_group);
             }
             if(nspin == 1)
@@ -297,8 +298,10 @@ bool WriteQmcpackRestartParallel(std::string& name, Kpoint<KpointType> **Kptr)
             avgNdn += nel[1] / static_cast<double>(nk);
             H5Gclose(kpt_group);
         }
-        std::vector<int> nels{static_cast<int>(std::floor(avgNup+0.1)), static_cast<int>(std::floor(avgNdn+0.1))};
+        std::vector<int> nels = QmcpackElectronCounts(avgNup, avgNdn);
         writeNumsToHDF("number_of_electrons", nels, electrons_group);
+        std::vector<double> avg{avgNup, avgNdn};
+        writeNumsToHDF("average_number_of_electrons", avg, electrons_group);
         writeNumsToHDF("has_spinors", 0, electrons_group);
         H5Gclose(electrons_group);
         // outFile closes the file here, before any rank writes data into it.

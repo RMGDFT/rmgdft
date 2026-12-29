@@ -291,6 +291,8 @@ int main (int argc, char **argv)
 	{
 #if QMCPACK_SUPPORT
             std::string qmcpack_file(ct.outfile);
+            rmg::printlog ("\nwrite_qmcpack_restart set localize_localpp = \"false\" for this run. "
+                           "Runs whose energies are compared with this one should set it too.\n");
             if(ct.run_time_limit_reached)
             {
                 rmg::printlog ("\nThe run stopped at max_run_seconds, so no QMCPACK file is written.\n");

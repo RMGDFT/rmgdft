@@ -1365,7 +1365,10 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     If.RegisterInputKey("write_qmcpack_restart", &lc.write_qmcpack_restart, false,
             "If true then a QMCPACK restart file is written at the end of the run. "
-            "The legacy writer (qmcpack_restart_parallel = \"false\") also writes serial restart files.", CONTROL_OPTIONS);
+            "The legacy writer (qmcpack_restart_parallel = \"false\") also writes serial restart files. "
+            "This also sets localize_localpp = \"false\" for the whole run, which changes the total "
+            "energy slightly; set localize_localpp = \"false\" in runs without the QMCPACK file "
+            "whose energies are compared with it.", CONTROL_OPTIONS);
 
     If.RegisterInputKey("qmcpack_restart_parallel", &lc.qmcpack_restart_parallel, true,
             "If true the QMCPACK restart file is written by all MPI ranks directly from memory, "
