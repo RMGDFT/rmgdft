@@ -290,12 +290,23 @@ int main (int argc, char **argv)
 	if(ct.write_qmcpack_restart)
 	{
 #if QMCPACK_SUPPORT
-            int rank;
-            MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-            if(rank == 0)
+            std::string qmcpack_file(ct.outfile);
+            rmg::printlog ("\nwrite_qmcpack_restart set localize_localpp = \"false\" for this run. "
+                           "Runs whose energies are compared with this one should set it too.\n");
+            if(ct.run_time_limit_reached)
             {
-                std::string qmcpack_file(ct.outfile);
-                WriteQmcpackRestart(qmcpack_file);
+                rmg::printlog ("\nThe run stopped at max_run_seconds, so no QMCPACK file is written.\n");
+            }
+            else
+            {
+                bool done = ct.is_gamma ? WriteQmcpackRestartParallel(qmcpack_file, Kptr_g) :
+                                          WriteQmcpackRestartParallel(qmcpack_file, Kptr_c);
+                if(!done)
+                {
+                    int rank;
+                    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+                    if(rank == 0) WriteQmcpackRestart(qmcpack_file);
+                }
             }
 #else
             rmg::printlog ("Unable to write QMCPACK file since RMG was not built with HDF and QMCPACK support.\n");

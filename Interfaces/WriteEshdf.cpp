@@ -55,7 +55,12 @@ class kpoint {
 
 eshdfFile::eshdfFile(const string& hdfFileName) {
     remove(hdfFileName.c_str());
-    file = H5Fcreate(hdfFileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    // Close the groups left open by the writers when the file is closed, so that the file
+    // is complete as soon as the destructor returns.
+    hid_t fapl = H5Pcreate(H5P_FILE_ACCESS);
+    H5Pset_fclose_degree(fapl, H5F_CLOSE_STRONG);
+    file = H5Fcreate(hdfFileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    H5Pclose(fapl);
 }
 
 eshdfFile::~eshdfFile() {
@@ -75,7 +80,7 @@ int eshdfFile::wrapped(int i, int size) const {
 // This handles all orbitals for one spin state and kpoint
 void eshdfFile::handleSpinGroup(int kidx, int spin_idx, hid_t groupLoc, double& nocc, fftContainer& cont) {
 
-    vector<double> eigvals;
+    vector<double> eigvals, occs;
     nocc = 0.0;
 
     for (int chIdx = 0; chIdx < ct.num_states; chIdx++)
@@ -96,6 +101,7 @@ void eshdfFile::handleSpinGroup(int kidx, int spin_idx, hid_t groupLoc, double& 
 
         // RMG Porting note - need to know QMCPACK units
         eigvals.push_back(eig_val);
+        occs.push_back(wf_occ);
         nocc += wf_occ;
 
         // write eigfcn to proper place
@@ -110,6 +116,7 @@ void eshdfFile::handleSpinGroup(int kidx, int spin_idx, hid_t groupLoc, double& 
     }
     writeNumsToHDF("number_of_states", ct.num_states, groupLoc);
     writeNumsToHDF("eigenvalues", eigvals, groupLoc);
+    writeNumsToHDF("occupations", occs, groupLoc);
 }
 
 void eshdfFile::readInEigFcn(std::string& wfname, double& eig_value, double& wf_occ, fftContainer& cont) {
@@ -386,6 +393,13 @@ void eshdfFile::writeElectrons(void) {
     vector<int> nels;
     int nup_int = static_cast<int>(std::floor(avgNup+0.1));
     int ndn_int = static_cast<int>(std::floor(avgNdn+0.1));
+    if(!ct.noncoll) {
+        std::vector<int> counts = QmcpackElectronCounts(avgNup, avgNdn);
+        nup_int = counts[0];
+        ndn_int = counts[1];
+        std::vector<double> avg{avgNup, avgNdn};
+        writeNumsToHDF("average_number_of_electrons", avg, electrons_group);
+    }
     if(ct.noncoll) {
         //check if avgNup == avgNdn
         if(nup_int != ndn_int) {
@@ -731,3 +745,18 @@ void eshdfFile::handleRho(hid_t groupLoc) {
     }
 }
 
+
+
+// Integer electron counts for the ES-HDF number_of_electrons field from the k-point averaged
+// occupations of each spin. With smearing and a free moment the averages are not integers
+// (e.g. 21.6 and 20.4). Rounding each one down separately can lose an electron, so the total
+// is rounded and the spin-up count is the nearest integer to its average, with spin down
+// taking the rest. The exact averages are written to average_number_of_electrons and the
+// occupation of every state to the occupations dataset of each spin group.
+std::vector<int> QmcpackElectronCounts(double avgNup, double avgNdn)
+{
+    int ntot = static_cast<int>(std::lround(avgNup + avgNdn));
+    int nup = static_cast<int>(std::lround(avgNup));
+    nup = std::max(0, std::min(nup, ntot));
+    return std::vector<int>{nup, ntot - nup};
+}

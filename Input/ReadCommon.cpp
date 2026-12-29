@@ -1364,7 +1364,22 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "the processor topology used during a restart run ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("write_qmcpack_restart", &lc.write_qmcpack_restart, false,
-            "If true then a QMCPACK restart file is written as well as a serial restart file.", CONTROL_OPTIONS);
+            "If true then a QMCPACK restart file is written at the end of the run. "
+            "The legacy writer (qmcpack_restart_parallel = \"false\") also writes serial restart files. "
+            "This also sets localize_localpp = \"false\" for the whole run, which changes the total "
+            "energy slightly; set localize_localpp = \"false\" in runs without the QMCPACK file "
+            "whose energies are compared with it.", CONTROL_OPTIONS);
+
+    If.RegisterInputKey("qmcpack_restart_parallel", &lc.qmcpack_restart_parallel, true,
+            "If true the QMCPACK restart file is written by all MPI ranks directly from memory, "
+            "without serial restart files. Runs with spinors, AFM, coalescing or several images "
+            "use the legacy writer.", CONTROL_OPTIONS);
+
+    If.RegisterInputKey("qmcpack_restart_states", &lc.qmcpack_restart_states, 0, INT_MAX, 0,
+            CHECK_AND_FIX, OPTIONAL,
+            "Number of states per k-point and spin written to the QMCPACK restart file by the parallel writer. "
+            "0 writes all states.",
+            "qmcpack_restart_states must be 0 or positive. Resetting to 0. ", CONTROL_OPTIONS);
 
     If.RegisterInputKey("write_qmcpack_restart_localized", &lc.write_qmcpack_restart_localized, false,
             "If true then a QMCPACK restart file for localized orbitals", CONTROL_OPTIONS);

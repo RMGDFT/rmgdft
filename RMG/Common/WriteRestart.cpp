@@ -201,7 +201,14 @@ void WriteRestart (char *name, double * vh, double * rho, double * rho_oppo, dou
 
     fflush(NULL);
 
-    if(ct.write_serial_restart || ct.write_qmcpack_restart)
+    // The parallel QMCPACK writer works from memory, so only the legacy writer needs the serial files.
+    bool write_serial = ct.write_serial_restart;
+#if QMCPACK_SUPPORT
+    if(ct.write_qmcpack_restart && !QmcpackParallelWriterUsable()) write_serial = true;
+#else
+    if(ct.write_qmcpack_restart) write_serial = true;
+#endif
+    if(write_serial)
     {
 	    std::string serial_file(name);
 	    WriteSerialData (serial_file, vh, rho, vxc, Kptr);
