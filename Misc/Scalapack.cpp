@@ -119,7 +119,15 @@ again:
     // blocks, and the blocks differ between spins (and k-point groups or images), so one spin could
     // enter Cblacs_gridmap alone and deadlock against the other spin in GetOppositeEigvals (collinear
     // bcc Fe, multigrid with 4 mucycles).
-    int sys_context = Csys2blacs_handle(this->root_comm);
+    // The ON and NEGF branches keep the MPI_COMM_WORLD context: the spin-polarized ON test
+    // (RMG_ON/atomO_polarized) hangs near the end of the run with per-group contexts.
+    const bool group_context = (ct.rmg_branch == RMG_BASE);
+    MPI_Comm sys_comm = group_context ? this->root_comm : MPI_COMM_WORLD;
+    int sys_context;
+    if(group_context)
+        sys_context = Csys2blacs_handle(this->root_comm);
+    else
+        Cblacs_get (0, 0, &sys_context);
 
 
     // Split PEs into two groups. Color=1 is used for scalapack
@@ -149,9 +157,8 @@ again:
     // Group rank array
     for (int i = 0; i < this->npes;i++) tgmap[i] = i;
 
-    // Ranks in the BLACS map are ranks in the system context's communicator (root_comm above).
-    // grp_world keeps its name but now holds the root_comm group.
-    MPI_Comm_group (this->root_comm, &this->grp_world);
+    // Ranks in the BLACS map are ranks in the communicator of the system context (sys_comm above).
+    MPI_Comm_group (sys_comm, &this->grp_world);
     MPI_Comm_group (this->comm, &this->grp_this);
     MPI_Comm_size (this->comm, &this->scalapack_npes);
     MPI_Group_translate_ranks (this->grp_this, this->scalapack_npes, tgmap, this->grp_world, pmap);

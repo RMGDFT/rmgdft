@@ -21,6 +21,8 @@
 */
 
 
+#include <cstdlib>
+#include <algorithm>
 #include <stdio.h>
 #include <time.h>
 #include <math.h>
@@ -424,8 +426,11 @@ void WriteHeader (void)
                 fprintf(ct.logfile, "Broyden  (Order:%d Scale:%4.2f", ct.charge_broyden_order, ct.mix);
                 if(ct.nspin > 1)
                 {
-                    double BroydenMagWeightScale(void);
-                    fprintf(ct.logfile, " Magnetization weight:%4.2f/pi", BroydenMagWeightScale());
+                    // Same rule as BroydenMagWeightScale in RMG/Common/BroydenPotential.cpp, which the
+                    // ON and NEGF executables do not link: RMG_BROYDEN_MAG_WEIGHT overrides the key.
+                    const char *e = std::getenv("RMG_BROYDEN_MAG_WEIGHT");
+                    double mag_weight = e ? std::max(0.0, std::atof(e)) : ct.charge_broyden_mag_weight;
+                    fprintf(ct.logfile, " Magnetization weight:%4.2f/pi", mag_weight);
                 }
                 fprintf(ct.logfile, ")\n");
             }
