@@ -1,7 +1,3 @@
- -- A Real Space Multigrid Electronic structure code --
- --      More information at www.rmgdft.org          --
-
-
 [\[Introduction \] ](#introduction)
 [\[Control options\] ](#control-options)
 [\[Cell parameter options\] ](#cell-parameter-options)
@@ -375,8 +371,12 @@
     <b>Expert:</b>       No
     <b>Experimental:</b> No
     <b>Default:</b>      "false"
-    <b>Description:</b>  If set to true SCF output is immediately flushed to stdout which 
-                  can be useful for debugging but can degrade performance. 
+    <b>Description:</b>  If set to true SCF output is immediately flushed to stdout and the 
+                  log file is synced to storage (fsync) after every SCF step, which 
+                  can be useful for debugging or for following a run that may crash, 
+                  but can degrade performance badly on a busy parallel file system. 
+                  Without it the log is still flushed after every SCF step and can 
+                  be followed while the run goes on. 
 
     <b>Key name:</b>     freeze_ldaU_steps
     <b>Required:</b>     no
@@ -552,6 +552,27 @@
     <b>Description:</b>  Number of bands written for the QMCPACK interface. 0 (the default) 
                   writes all states. 
 
+    <b>Key name:</b>     qmcpack_restart_parallel
+    <b>Required:</b>     no
+    <b>Key type:</b>     boolean
+    <b>Expert:</b>       No
+    <b>Experimental:</b> No
+    <b>Default:</b>      "true"
+    <b>Description:</b>  If true the QMCPACK restart file is written by all MPI ranks 
+                  directly from memory, without serial restart files. Runs with 
+                  spinors, AFM, coalescing or several images use the legacy writer. 
+
+    <b>Key name:</b>     qmcpack_restart_states
+    <b>Required:</b>     no
+    <b>Key type:</b>     integer
+    <b>Expert:</b>       No
+    <b>Experimental:</b> No
+    <b>Min value:</b>    0
+    <b>Max value:</b>    2147483647
+    <b>Default:</b>      0
+    <b>Description:</b>  Number of states per k-point and spin written to the QMCPACK 
+                  restart file by the parallel writer. 0 writes all states. 
+
     <b>Key name:</b>     read_serial_restart
     <b>Required:</b>     no
     <b>Key type:</b>     boolean
@@ -724,8 +745,12 @@
     <b>Expert:</b>       No
     <b>Experimental:</b> No
     <b>Default:</b>      "false"
-    <b>Description:</b>  If true then a QMCPACK restart file is written as well as a serial 
-                  restart file. 
+    <b>Description:</b>  If true then a QMCPACK restart file is written at the end of the 
+                  run. The legacy writer (qmcpack_restart_parallel = "false") also 
+                  writes serial restart files. This also sets localize_localpp = 
+                  "false" for the whole run, which changes the total energy 
+                  slightly; set localize_localpp = "false" in runs without the 
+                  QMCPACK file whose energies are compared with it. 
 
     <b>Key name:</b>     write_qmcpack_restart_localized
     <b>Required:</b>     no
@@ -1202,8 +1227,16 @@
     <b>Min value:</b>    1
     <b>Max value:</b>    6
     <b>Default:</b>      3
-    <b>Description:</b>  Number of mu (also known as W) cycles to use in the kohn-sham 
-                  multigrid preconditioner. 
+    <b>Description:</b>  Number of multigrid preconditioned updates of the orbitals in each 
+                  SCF step with the multigrid Kohn-Sham solver. Each update applies 
+                  the Hamiltonian, the multigrid preconditioner and an 
+                  orthogonalization. More updates converge the orbitals further per 
+                  SCF step at a higher cost per step. For metals, if Broyden or 
+                  Pulay mixing stalls or the residual oscillates late in the SCF, 
+                  increasing this value (e.g. to 6) usually restores convergence, 
+                  often in fewer SCF steps: the density mixing needs the orbitals 
+                  converged well beyond the change in the density from step to step. 
+                  Linear mixing is less sensitive to this. 
 
     <b>Key name:</b>     kohn_sham_post_smoothing
     <b>Required:</b>     no
@@ -1666,13 +1699,41 @@
                   negative value) uses 20% of the number of occupied states or 10, 
                   whichever is larger, and at least an estimate from the atomic 
                   configurations that allows for empty d and f shells. RMG prints a 
-                  warning when fewer are given; the multigrid solver converges more 
-                  reliably with enough unoccupied states, especially for metals. 
+                  warning when fewer are given. For metals with the multigrid solver 
+                  the default can be too small: the highest states in the subspace 
+                  converge least well, and with no gap above the Fermi level the 
+                  subspace diagonalization mixes their errors into the partly 
+                  occupied states, which can make convergence slow or fail. Use 
+                  enough unoccupied states that the total number of states exceeds 
+                  the number of LCAO starting orbitals by a margin (16 atom bcc Fe 
+                  with 128 occupied states converged well with 64 unoccupied, 32 
+                  above the 160 LCAO orbitals, and slowly or not at all with fewer). 
+                  The Davidson solver is much less sensitive to this. 
 
 </pre>
 ## Charge density mixing options
 
 <pre>
+    <b>Key name:</b>     charge_broyden_mag_weight
+    <b>Required:</b>     no
+    <b>Key type:</b>     double
+    <b>Expert:</b>       No
+    <b>Experimental:</b> No
+    <b>Min value:</b>    0.000000e+00
+    <b>Max value:</b>    100.000000
+    <b>Default:</b>      1.000000
+    <b>Description:</b>  Weight of the magnetization density in the Broyden mixing metric 
+                  for spin-polarized and noncollinear calculations. The charge 
+                  enters the metric through its Hartree energy; the magnetization 
+                  enters as (weight/pi) times the integral of |dm|^2, so the default 
+                  of 1.0 matches the convention used by Quantum ESPRESSO. With 0 
+                  only the charge is in the metric (the behavior before version 8.0) 
+                  and the magnetization is in effect mixed linearly, which can stall 
+                  or diverge for magnetic systems. Values well below 1 can stall 
+                  close to convergence and large values slow convergence. Ignored 
+                  for non-spin-polarized runs and for Linear and Pulay mixing. The 
+                  environment variable RMG_BROYDEN_MAG_WEIGHT overrides it. 
+
     <b>Key name:</b>     charge_broyden_order
     <b>Required:</b>     no
     <b>Key type:</b>     integer
@@ -1705,9 +1766,14 @@
     <b>Description:</b>  RMG supports Broyden, Pulay and Linear mixing. When the davidson 
                   Kohn-Sham solver is selected Broyden or Pulay are preferred. For 
                   the multigrid solver Broyden is usually the best choice. Auto (the 
-                  default) selects Broyden. With hybrid functionals and slot-vector 
-                  exchange (exx_ace off) the inner EXX loops always use linear 
-                  mixing. 
+                  default) selects Broyden. Broyden and Pulay build a model of the 
+                  response from the previous SCF steps and need the orbitals to be 
+                  well converged in each step. With the multigrid solver for metals, 
+                  if Broyden stalls or the residual oscillates late in the SCF, 
+                  increase kohn_sham_mucycles (e.g. to 6) or use Linear mixing, 
+                  which tolerates less converged orbitals. With hybrid functionals 
+                  and slot-vector exchange (exx_ace off) the inner EXX loops always 
+                  use linear mixing. 
 
     <b>Key name:</b>     charge_pulay_Gspace
     <b>Required:</b>     no
@@ -2253,7 +2319,11 @@
                   each ionic or MD step) starts again in single precision. Larger 
                   values switch earlier (more double precision work, more robust 
                   near convergence); very small values keep the whole run in single 
-                  precision. 
+                  precision. Noncollinear and spin-orbit runs raise values below 
+                  1.0e-7 to 1.0e-7, and ultrasoft pseudopotentials with RMM-DIIS set 
+                  it to 1.0e-1. Because the estimated SCF accuracy is energy-like, 
+                  the switch usually comes well before RMS[dV] reaches the 
+                  threshold. 
 
     <b>Key name:</b>     rmg_threads_per_node
     <b>Required:</b>     no
