@@ -299,6 +299,10 @@ inline int dft_batch_count(int nb, int max_nb)
 #define GPU_STRIP(...) __VA_ARGS__
 // Kernel parameter of a large by-value argument (see gpu_sycl::big_arg_bytes).
 #define GPU_BIG_ARG(...) const __VA_ARGS__ &
+// The launch passes large arguments by value and gpu_sycl::launch moves them to device memory.
+#define GPU_BIG_ARG_PASS(x, stream) (x)
+#define GPU_BIG_ARG_REF(x) (x)
+#define GPU_CHECK_LAUNCH(name) do { } while(0)
 
 // Statically sized shared memory of a block.
 #define GPU_SHARED_ARRAY(T, name, N) \

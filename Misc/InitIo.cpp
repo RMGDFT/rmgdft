@@ -567,87 +567,46 @@ void InitIo (int argc, char **argv, std::unordered_map<std::string, InputKey *>&
     if(ct.num_usable_gpu_devices == 0)
         rmg::error("No usable GPU devices were found on the system. Exiting.\n");
 
-    // Now we have to decide how to allocate the GPU's to MPI procs if we have more than
-    // one GPU/node.
-    if((ct.num_usable_gpu_devices == pct.numa_nodes_per_host) && (pct.numa_nodes_per_host == pct.procs_per_host))
+    // Assign GPUs by each process's rank among all processes of the job on this host. pct.local_rank
+    // and pct.procs_per_host count only the processes of this grid group (InitHybridModel runs on
+    // pct.grid_comm), so with k-point or spin groups every group's rank 0 picked the same GPU, and a
+    // CUDA run with fewer grid-group processes per host than GPUs never created its cuBLAS handle.
+    // More processes than GPUs: round robin. Fewer: one GPU each, the others unused.
     {
-        gpuSetDevice(ct.gpu_device_ids[pct.local_rank]);
+        MPI_Comm node_comm;
+        MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED, 0, MPI_INFO_NULL, &node_comm);
+        int node_rank = 0, node_procs = 1;
+        MPI_Comm_rank(node_comm, &node_rank);
+        MPI_Comm_size(node_comm, &node_procs);
+        MPI_Comm_free(&node_comm);
+        int my_gpu = ct.gpu_device_ids[node_rank % ct.num_usable_gpu_devices];
+        gpuSetDevice(my_gpu);
 #if CUDA_ENABLED
+        if( CUDA_SUCCESS != cuDeviceGet( &ct.cu_dev, my_gpu ) ) {
+            rmg::error("CUDA: Cannot get the device\n");
+        }
         if( CUBLAS_STATUS_SUCCESS != cublasCreate(&ct.cublas_handle) ) {
             rmg::error("CUBLAS: Handle not created\n");
         }
         if( CUBLAS_STATUS_SUCCESS != cublasXtCreate(&ct.cublasxt_handle) ) {
             rmg::error("CUBLAS: Handle not created\n");
         }
-        cublasXtDeviceSelect(ct.cublasxt_handle, 1, &ct.gpu_device_ids[pct.local_rank]);
+        cublasXtDeviceSelect(ct.cublasxt_handle, 1, &my_gpu);
         cublasXtSetBlockDim(ct.cublasxt_handle, 2048);
         ct.gpublas_handle = ct.cublas_handle;
 #endif
 #if HIP_ENABLED
-        ct.hip_dev = ct.gpu_device_ids[pct.local_rank];
+        ct.hip_dev = my_gpu;
         rmg::error(hipDeviceReset());
         rmg::error(hipSetDeviceFlags(hipDeviceScheduleAuto));
         if( HIPBLAS_STATUS_SUCCESS != hipblasCreate(&ct.hipblas_handle) ) {
             rmg::error("HIPBLAS: Handle not created\n");
         }
         ct.gpublas_handle = ct.hipblas_handle;
-#endif
-
-    }
-    else if(pct.procs_per_host >= ct.num_usable_gpu_devices)
-    {
-        // Round robin
-        int next_gpu = 0;
-        for(int rank = 0;rank < pct.procs_per_host;rank++)
-        {
-            if(rank == pct.local_rank)
-            {
-                gpuSetDevice(ct.gpu_device_ids[next_gpu]);
-#if CUDA_ENABLED
-                if( CUBLAS_STATUS_SUCCESS != cublasCreate(&ct.cublas_handle) ) {
-                    rmg::error("CUBLAS: Handle not created\n");
-                }
-                if( CUBLAS_STATUS_SUCCESS != cublasXtCreate(&ct.cublasxt_handle) ) {
-                    rmg::error("CUBLAS: Handle not created\n");
-                }
-                cublasXtDeviceSelect(ct.cublasxt_handle, 1, &ct.gpu_device_ids[next_gpu]);
-                cublasXtSetBlockDim(ct.cublasxt_handle, 2048);
-                ct.gpublas_handle = ct.cublas_handle;
-#endif
-#if HIP_ENABLED
-                ct.hip_dev = ct.gpu_device_ids[next_gpu];
-                gpuDeviceReset();
-                rmg::error(hipSetDeviceFlags(hipDeviceScheduleAuto));
-                if( HIPBLAS_STATUS_SUCCESS != hipblasCreate(&ct.hipblas_handle) ) {
-                    rmg::error("HIPBLAS: Handle not created\n");
-                }
-                ct.gpublas_handle = ct.hipblas_handle;
-#endif
-            }
-            next_gpu++;
-            next_gpu = next_gpu % ct.num_usable_gpu_devices;
-        }
-
-    }
-    else
-    {
-#if CUDA_ENABLED
-        if( CUDA_SUCCESS != cuDeviceGet( &ct.cu_dev, 0 ) ) {
-            rmg::error("CUDA: Cannot get the device\n");
-        }
-        gpuSetDevice(ct.cu_dev);
-#endif
-#if HIP_ENABLED
-        // Still need to figure out a way to handle this case
-        gpuSetDevice(ct.hip_dev);
-        gpuDeviceReset();
-        gpuSetDeviceFlags(hipDeviceScheduleAuto);
-        if( HIPBLAS_STATUS_SUCCESS != hipblasCreate(&ct.hipblas_handle) ) {
-            rmg::error("HIPBLAS: Handle not created\n");
-        }
-        ct.gpublas_handle = ct.hipblas_handle;
         hipsolverCreate(&ct.hipsolver_handle);
 #endif
+        if(pct.worldrank == 0)
+            rmg::printlog("GPU assignment: %d processes and %d usable GPUs per host.\n", node_procs, ct.num_usable_gpu_devices);
     }
 
 #if CUDA_ENABLED
@@ -703,10 +662,8 @@ void InitIo (int argc, char **argv, std::unordered_map<std::string, InputKey *>&
 #if CUDA_ENABLED
     //if(ct.num_usable_gpu_devices == 1 )
     {
-        if( CUDA_SUCCESS != cuDeviceGet( &ct.cu_dev, pct.local_rank) ) {
-            rmg::error("CUDA: Cannot get the device\n");
-        }
-        gpuSetDevice(ct.cu_dev);
+        // ct.cu_dev is the device assigned above; selecting by pct.local_rank here moved grid-group
+        // rank r to GPU r after its cuBLAS handle had been created on another device.
         rmg_device_pool = new rmg::dev_allocate(ct.cu_dev, 16384*4096);
     }
 #endif
