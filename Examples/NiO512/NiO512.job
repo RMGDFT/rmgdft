@@ -1,14 +1,65 @@
 #!/bin/bash
-#SBATCH -A MAT151
-#SBATCH -J NiO512
+#
+# Change to your account
+# Also change in the srun command below
+##SBATCH -A MAT151
+#SBATCH -A MAT201
+#
+# Job naming stuff
+#SBATCH -J rmg_input
 #SBATCH -o %x-%j.out
-#SBATCH -t 00:30:00
-#SBATCH -p batch
-#SBATCH -N 48
+#SBATCH -e %x-%j.err
+##SBATCH -o /dev/null
+##SBATCH -e /dev/null
+#
+# Requested time
+#SBATCH -t 0:10:00
+#
+# Requested queue
+##SBATCH -p batch
+#SBATCH -q debug
+#
+# Number of frontier nodes to use.
+#SBATCH -N 30
+#
+# OMP num threads. Frontier reserves 8 of 64 cores on a node
+# for the system. There are 8 logical GPUs per node so we use
+# 8 MPI tasks/node with 7 OMP threads per node
 export OMP_NUM_THREADS=7
+export OMP_WAIT_POLICY=passive
+#
+# RMG threads. Max of 7 same as for OMP_NUM_THREADS but in some
+# cases running with fewer may yield better performance because
+# of cache effects.
 export RMG_NUM_THREADS=5
-MPICH_GPU_SUPPORT_ENABLED="0"
-export HSA_XNACK=0
+#
+# Don't change these
+#export MPICH_OFI_NIC_POLICY=NUMA
+export MPICH_OFI_NIC_POLICY=GPU
+#
+# Load modules
+# Ensure GPU-aware MPI is activated. Must be set before loading modules.
+export MPICH_GPU_SUPPORT_ENABLED=1
+module reset
+module load PrgEnv-gnu
+module load cpe/26.03
+module load cray-mpich/9.1.0
+module load rocm/7.0.2
+module load craype-accel-amd-gfx90a
+module swap rocm/7.0.2 rocm/7.2.0
+module load craype-x86-trento
+module load boost/1.88.0
+module load cray-fftw
+module load cray-hdf5-parallel
 
-srun -AMAT189_crusher --ntasks=384 -u -c7 --gpus-per-node=8 --ntasks-per-node=8 --gpus-per-task=1 --gpu-bind=single:1 --cpu-bind=sockets  ./rmg-gpu-frontier input
+# Ensure the HPE GPU Transport Layer handles the symbols correctly
+export LD_LIBRARY_PATH=$CRAY_LD_LIBRARY_PATH:$LD_LIBRARY_PATH
+
+# Set variables
+RMG_BINARY=~/bin/rmg-gpu
+NNODES=30
+GPUS_PER_NODE=8
+
+
+srun -A MAT739 --ntasks=$(($GPUS_PER_NODE * $NNODES)) -u -c7 -m cyclic --cpu-bind=cores --threads-per-core=1 --gpus-per-node=$GPUS_PER_NODE  --ntasks-per-gpu=1 --gpu-bind=closest $RMG_BINARY input
 
