@@ -83,7 +83,7 @@ void PsiUpdate (int nstates, int pbasis_noncoll, KpointType *distAij, int dist_l
         int this_block_size_row;
         this_block_size_row = std::min(mb, nstates - mb * ib);
 
-        RT1 = new RmgTimer("4-Diagonalization: Update orbitals: gather");
+        RT1 = new RmgTimer("4-Diagonalization: Update psi: gather");
         size_t size_mat = this_block_size_row * nstates;
 
         gpu_psi_gather<KpointType>(block_matrix.data(), d_distAij.data(), this_block_size_row, nstates, num_blocks,
@@ -94,7 +94,7 @@ void PsiUpdate (int nstates, int pbasis_noncoll, KpointType *distAij, int dist_l
 //        for(int i = 0; i < this_block_size_row; i++) matrix_diag[i] = bptr[i * nstates + ib*mb + i];
         delete RT1;
 
-        RT1 = new RmgTimer("4-Diagonalization: Update orbitals: gemm");
+        RT1 = new RmgTimer("4-Diagonalization: Update psi: gemm");
         rmg::gemm(trans_n, trans_n, pbasis_noncoll, this_block_size_row, nstates, alpha,
                 psi_dev, pbasis_noncoll, block_matrix.data(), nstates,
                 beta, &hpsi[ib*nb*pbasis_noncoll], pbasis_noncoll);
@@ -113,7 +113,7 @@ void PsiUpdate (int nstates, int pbasis_noncoll, KpointType *distAij, int dist_l
         int this_block_size_row;
         this_block_size_row = std::min(mb, nstates - mb * ib);
 
-        RT1 = new RmgTimer("4-Diagonalization: Update orbitals: gather");
+        RT1 = new RmgTimer("4-Diagonalization: Update psi: gather");
         size_t size_mat = this_block_size_row * nstates;
         for(size_t i = 0; i < size_mat; i++) block_matrix[i] = 0.0;
         for(int jb = 0; jb < num_blocks; jb++)
@@ -145,7 +145,7 @@ void PsiUpdate (int nstates, int pbasis_noncoll, KpointType *distAij, int dist_l
 
 
 
-        RT1 = new RmgTimer("4-Diagonalization: Update orbitals: gemm");
+        RT1 = new RmgTimer("4-Diagonalization: Update psi: gemm");
         rmg::gemm(trans_n, trans_n, pbasis_noncoll, this_block_size_row, nstates, alpha, 
                 psi_dev, pbasis_noncoll, block_matrix.data(), nstates, 
                 beta, &hpsi[ib*nb*pbasis_noncoll], pbasis_noncoll);

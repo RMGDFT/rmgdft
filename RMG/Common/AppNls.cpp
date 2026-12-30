@@ -147,7 +147,7 @@ void AppNls_0xyz(Kpoint<KpointType> *kpoint, KpointType *sintR,
 
 
     RmgTimer *RT1 = new RmgTimer("AppNls: data_rearrange");
-    RmgTimer *RT2 = new RmgTimer("AppNls: data_rearrange: alloc and zeros");
+    RmgTimer *RT2 = new RmgTimer("AppNls: data_rearrange: alloc/zeros");
     size_t alloc = (size_t)num_tot_proj * (size_t)num_states * ct.noncoll_factor;
     size_t M_cols = (size_t)num_tot_proj * ct.noncoll_factor;
     size_t alloc1 = (size_t)ct.max_nl * (size_t)M_cols * ct.noncoll_factor;

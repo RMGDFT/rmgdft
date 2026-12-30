@@ -114,7 +114,9 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
 template <class KpointType>
 void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_psi, double *vxc_psi)
 {
-    RmgTimer RT0("3-MgridSubspace"), *RT1;
+    // Called once per state block from MgridSubspaceBlocked, which already times "3-MgridSubspace";
+    // a timer of the same name here counted the cycle time twice.
+    RmgTimer RT0("3-MgridSubspace: cycles"), *RT1;
     BaseThread *T = BaseThread::getBaseThread(0);
     int cfac = 1;
     if(ct.coalesce_states) cfac = pct.coalesce_factor;
