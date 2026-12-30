@@ -320,7 +320,10 @@ void GetQI (void)
     MPI_Allreduce(&ct.q_alloc[0], &ct.q_alloc[2], 1, MPI_LONG, MPI_MAX, pct.grid_comm);
 
     MPI_Allreduce(MPI_IN_PLACE, &ct.q_alloc[0], 1, MPI_LONG, MPI_SUM, pct.grid_comm);
-    ct.q_alloc[0] *= (size_t)pct.pe_kpoint;
+    // k-point and spin groups
+    int img_npes;
+    MPI_Comm_size(pct.img_comm, &img_npes);
+    ct.q_alloc[0] *= (size_t)(img_npes / pct.grid_npes);
 
     delete [](Aiz);
     delete [](Aiy);

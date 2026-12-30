@@ -1208,13 +1208,16 @@ template <class KpointType> void Kpoint<KpointType>::get_nlop(int projector_type
     int num_nonloc_ions = this->BetaProjector->get_num_nonloc_ions();
 
     this->nl_weight_size = (size_t)this->BetaProjector->get_num_tot_proj() * (size_t)this->pbasis + 128;
-    ct.beta_alloc[0] = this->nl_weight_size * sizeof(KpointType);
+    ct.beta_alloc[0] = this->stress_factor * this->nl_weight_size * sizeof(KpointType);
     MPI_Allreduce(&ct.beta_alloc[0], &ct.beta_alloc[1], 1, MPI_LONG, MPI_MIN, grid_comm);
     MPI_Allreduce(&ct.beta_alloc[0], &ct.beta_alloc[2], 1, MPI_LONG, MPI_MAX, grid_comm);
     MPI_Allreduce(MPI_IN_PLACE, &ct.beta_alloc[0], 1, MPI_LONG, MPI_SUM, grid_comm);
-    ct.beta_alloc[0] *= (size_t)(ct.num_kpts_pe * pct.pe_kpoint * ct.nspin);
-    ct.beta_alloc[1] *= (size_t)(ct.num_kpts_pe * pct.pe_kpoint * ct.nspin);
-    ct.beta_alloc[2] *= (size_t)(ct.num_kpts_pe * pct.pe_kpoint * ct.nspin);
+    // Min and max are per MPI task. The total is over all the grid communicators (k-point and spin groups).
+    int img_npes;
+    MPI_Comm_size(pct.img_comm, &img_npes);
+    ct.beta_alloc[0] *= (size_t)ct.num_kpts_pe * (size_t)(img_npes / pct.grid_npes);
+    ct.beta_alloc[1] *= (size_t)ct.num_kpts_pe;
+    ct.beta_alloc[2] *= (size_t)ct.num_kpts_pe;
 
     // when we calculate stress, we need beta and x*beta, y*beta, z*beta, so that allocate memory for 4 timrs of nl_weight_size
 

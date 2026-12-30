@@ -268,11 +268,18 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
         }
     }
 
-    ct.psi_alloc[0] = sizeof(OrbitalType) * (size_t)kpt_storage * (size_t)ct.alloc_states * (size_t)P0_BASIS * ct.noncoll_factor + (size_t)1024;
+    // Memory report. Min and max are per MPI task, the total is over all the grid communicators of the
+    // image (k-point and spin groups).
+    int img_npes;
+    MPI_Comm_size(pct.img_comm, &img_npes);
+    const size_t grid_groups = (size_t)(img_npes / pct.grid_npes);
+
+    ct.psi_alloc[0] = sizeof(OrbitalType) * ((size_t)kpt_storage * (size_t)ct.alloc_states * (size_t)P0_BASIS * (size_t)ct.noncoll_factor + (size_t)1024);
+    if(ct.forceflag == TDDFT_CVE) ct.psi_alloc[0] *= 3;    // previous and next orbitals
     MPI_Allreduce(&ct.psi_alloc[0], &ct.psi_alloc[1], 1, MPI_LONG, MPI_MIN, pct.grid_comm);
     MPI_Allreduce(&ct.psi_alloc[0], &ct.psi_alloc[2], 1, MPI_LONG, MPI_MAX, pct.grid_comm);
     MPI_Allreduce(MPI_IN_PLACE, &ct.psi_alloc[0], 1, MPI_LONG, MPI_SUM, pct.grid_comm);
-    ct.psi_alloc[0] *= (size_t)(pct.pe_kpoint * ct.nspin);
+    ct.psi_alloc[0] *= grid_groups;
 
     OrbitalType *rptr_k;
     rptr_k = rptr;
@@ -290,7 +297,8 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
         ct.vexx_alloc[0] = sizeof(OrbitalType) * valloc;
         MPI_Allreduce(&ct.vexx_alloc[0], &ct.vexx_alloc[1], 1, MPI_LONG, MPI_MIN, pct.grid_comm);
         MPI_Allreduce(&ct.vexx_alloc[0], &ct.vexx_alloc[2], 1, MPI_LONG, MPI_MAX, pct.grid_comm);
-        MPI_Allreduce(MPI_IN_PLACE, &ct.vexx_alloc, 1, MPI_LONG, MPI_SUM, pct.grid_comm);
+        MPI_Allreduce(MPI_IN_PLACE, &ct.vexx_alloc[0], 1, MPI_LONG, MPI_SUM, pct.grid_comm);
+        ct.vexx_alloc[0] *= grid_groups;
     }
     for (int kpt = 0; kpt < ct.num_kpts_pe; kpt++)
     {
