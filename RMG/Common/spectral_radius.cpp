@@ -86,7 +86,7 @@ template <typename OrbitalType> double spectral_radius (fgobj<double> &vtot, spi
     for(int its=0;its < 20;its++)
     {
         kptr->BetaProjector->project(kptr, kptr->newsint_local, 0, 
-                0, kptr->nl_weight);
+                0, kptr->nl_weight_gpu);
         AppNls(kptr, kptr->newsint_local, sp->psi, kptr->nv, kptr->ns, 0, 1);
         ApplyHamiltonian<OrbitalType,OrbitalType> (kptr, sp, sp->istate, sp->psi, Hu.data(),
                      vtot_psi.data(), vxc_psi, kptr->nv, false);

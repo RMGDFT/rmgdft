@@ -118,9 +118,7 @@ template <class KpointType> Kpoint<KpointType>::Kpoint(KSTRUCT &kpin, int kindex
     this->grid_comm = newcomm;
     this->kidx = kindex;
     this->nl_weight = NULL;
-#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     this->nl_weight_gpu = NULL;
-#endif
     this->orbital_weight = NULL;
     this->BetaProjector = NULL;
     this->OrbitalProjector = NULL;
@@ -1222,10 +1220,16 @@ template <class KpointType> void Kpoint<KpointType>::get_nlop(int projector_type
 
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     this->nl_weight = (KpointType *)RmgMallocHost(stress_factor * this->nl_weight_size * sizeof(KpointType));
+#if CUDA_ENABLED || HIP_ENABLED
     gpuMalloc((void **)&this->nl_weight_gpu, stress_factor * this->nl_weight_size * sizeof(KpointType));
+#else
+    // The SYCL code paths only use nl_weight.
+    this->nl_weight_gpu = this->nl_weight;
+#endif
     for(size_t idx = 0;idx < stress_factor * this->nl_weight_size;idx++) this->nl_weight[idx] = 0.0;
 #else
     this->nl_weight = new KpointType[stress_factor * this->nl_weight_size]();
+    this->nl_weight_gpu = this->nl_weight;
 #endif
 
     int factor = 2;
@@ -1253,14 +1257,16 @@ template <class KpointType> void Kpoint<KpointType>::reset_beta_arrays(void)
 
     if (this->nl_weight != NULL) {
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
+        if(this->nl_weight_gpu != this->nl_weight) gpuFree(this->nl_weight_gpu);
+        this->nl_weight_gpu = NULL;
         gpuFreeHost(this->nl_weight);
-        gpuFree(this->nl_weight_gpu);
         if (this->newsint_local)
             RmgFreeHost(this->newsint_local);
         if (this->oldsint_local)
             RmgFreeHost(this->oldsint_local);
 #else
         delete [] this->nl_weight;
+        this->nl_weight_gpu = NULL;
         if (this->newsint_local)
             delete [] this->newsint_local;
         if (this->oldsint_local)

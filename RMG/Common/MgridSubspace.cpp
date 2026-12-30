@@ -106,7 +106,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
 
     // wavefunctions have changed, projectors have to be recalculated */
     RT1 = new RmgTimer("3-MgridSubspace: Beta x psi");
-    this->BetaProjector->project(this, this->newsint_local, 0, nstates * ct.noncoll_factor, this->nl_weight);
+    this->BetaProjector->project(this, this->newsint_local, 0, nstates * ct.noncoll_factor, this->nl_weight_gpu);
     delete(RT1);
 
 }

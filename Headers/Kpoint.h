@@ -193,9 +193,10 @@ public:
     int nl_first_state;  // first state in the buffer
 
     // Pointers to weight and Bweight
+    // nl_weight_gpu: what the projector gemms should use. A device copy, or nl_weight itself when there is none.
     KpointType *nl_weight;
-#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     KpointType *nl_weight_gpu;
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     GpuSolverBridge< KpointType > *mg_bridge = nullptr;
 #endif
