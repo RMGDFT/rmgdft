@@ -1282,7 +1282,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
 #if CUDA_ENABLED || HIP_ENABLED
     If.RegisterInputKey("use_cublasxt", &lc.use_cublasxt, false,
-            "This flag enables the use of the cublasxt library in place of the standard cublas library with cuda enabled builds. Intended for use when GPU memory is constrained.", CONTROL_OPTIONS);
+            "This flag enables the use of the cublasxt library in place of the standard cublas library with cuda enabled builds. With hip enabled builds matrix multiplications use the Tiled-MM library instead. Intended for use when GPU memory is constrained.", CONTROL_OPTIONS);
 #endif
 
     If.RegisterInputKey("use_rmm_diis", &lc.use_rmm_diis, true,

@@ -155,7 +155,7 @@ std::tuple<int, int, int> get_tile_sizes(tiled_matrix<Scalar>& a,
     tile_size_m = tile_c.rows();
     tile_size_n = tile_c.cols();
 
-    auto a_tile = a.tile_dimensions({m_tile_id, k_tile_id});
+    auto a_tile = a.tile_dimensions(swap_if_transposed(trans_a, m_tile_id, k_tile_id));
     int temp_m = a_tile.rows();
     int temp_k = a_tile.cols();
 
@@ -532,20 +532,20 @@ void gemm(mm_handle<Scalar>& handle,
         // auto start = std::chrono::steady_clock::now();
         auto status = gpu::runtime_api::host_register(
                 a,
-                ld_a * a_subn * sizeof(Scalar),
+                (std::size_t)ld_a * a_subn * sizeof(Scalar),
                 gpu::runtime_api::flag::HostRegisterDefault);
         gpu::check_runtime_status(status);
         // pin matrix B
         status = gpu::runtime_api::host_register(
                 b,
-                ld_b * b_subn * sizeof(Scalar),
+                (std::size_t)ld_b * b_subn * sizeof(Scalar),
                 gpu::runtime_api::flag::HostRegisterDefault);
         gpu::check_runtime_status(status);
         // pin matrix C
         if (copy_c_back == true || std::abs(beta) >0) {
             status = gpu::runtime_api::host_register(
                     c,
-                    ld_c * c_subn * sizeof(Scalar),
+                    (std::size_t)ld_c * c_subn * sizeof(Scalar),
                     gpu::runtime_api::flag::HostRegisterDefault);
             gpu::check_runtime_status(status);
         }

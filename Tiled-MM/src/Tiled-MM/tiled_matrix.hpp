@@ -3,6 +3,7 @@
 #include "tile_coord.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace gpu {
 
@@ -22,7 +23,8 @@ public:
 
     Scalar* data();
 
-    int tile_offset(tile_coord t_coord);
+    // 64 bit: the offset can exceed 2^31 elements
+    std::ptrdiff_t tile_offset(tile_coord t_coord);
 
     Scalar* tile_data(tile_coord tile);
 

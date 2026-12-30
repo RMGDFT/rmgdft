@@ -59,10 +59,10 @@ Scalar* tiled_matrix<Scalar>::data() {
 }
 
 template<typename Scalar>
-int tiled_matrix<Scalar>::tile_offset(tile_coord t_coord) {
-    int tile_offset_global = (t_coord.col_index() * tile.cols()) * ld;
-    int el_offset_global = t_coord.row_index() * tile.rows();
-    int offset = tile_offset_global + el_offset_global;
+std::ptrdiff_t tiled_matrix<Scalar>::tile_offset(tile_coord t_coord) {
+    std::ptrdiff_t tile_offset_global = (std::ptrdiff_t)t_coord.col_index() * tile.cols() * ld;
+    std::ptrdiff_t el_offset_global = (std::ptrdiff_t)t_coord.row_index() * tile.rows();
+    std::ptrdiff_t offset = tile_offset_global + el_offset_global;
     return offset;
 }
 

@@ -47,7 +47,7 @@ T* device_buffer<T>::stream_buffer(int stream_id) {
         std::runtime_error("stream id in device buffer has to be in the range [0, n_streams)");
     }
     int tile_size = tile_.size();
-    int offset = stream_id * tile_size;
+    std::size_t offset = (std::size_t)stream_id * tile_size;
     assert(tile_size > 0);
     assert(d_vec.size() >= offset);
     return d_vec.data() + offset;
@@ -61,13 +61,13 @@ T* device_buffer<T>::data() {
 template<typename T>
 void device_buffer<T>::set_num_streams(int streams) {
     n_streams = streams;
-    d_vec.resize(n_streams * tile_.size());
+    d_vec.resize((std::size_t)n_streams * tile_.size());
 }
 
 template<typename T>
 void device_buffer<T>::set_tile_sizes(tile_dim tile) {
     tile_ = tile;
-    d_vec.resize(n_streams * tile_.size());
+    d_vec.resize((std::size_t)n_streams * tile_.size());
 }
 
 template<typename T>
@@ -79,6 +79,6 @@ template<typename T>
 void device_buffer<T>::set_streams_and_tiles(int streams, tile_dim tile) {
     tile_ = tile;
     n_streams = streams;
-    d_vec.resize(n_streams * tile_.size());
+    d_vec.resize((std::size_t)n_streams * tile_.size());
 }
 }

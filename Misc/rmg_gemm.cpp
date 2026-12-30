@@ -23,7 +23,9 @@
 #if HIP_ENABLED
 #include "tiled_mm.hpp"
 #endif
+#include <cctype>
 #include <complex>
+#include <memory>
 #include <typeinfo>
 #include <string.h>
 
@@ -192,6 +194,24 @@ void cgemm(const char *, const char *, int *, int *, int *, std::complex<float> 
 #endif
 
 
+#if HIP_ENABLED
+// Tiled-MM: moves A, B and C through the GPU in tiles, so only the tile buffers need device memory.
+// A, B and C may be host or device pointers and C is up to date when this returns.
+template <typename DataType>
+static void tiled_gemm(const char *transa, const char *transb, int m, int n, int k,
+                       DataType alpha, DataType *A, int lda, DataType *B, int ldb, DataType beta,
+                       DataType *C, int ldc)
+{
+    char trans_a = std::toupper(static_cast<unsigned char>(transa[0]));
+    char trans_b = std::toupper(static_cast<unsigned char>(transb[0]));
+
+    // can probably tune these
+    static std::unique_ptr<gpu::mm_handle<DataType>> ctx;
+    if(!ctx) ctx = gpu::make_context<DataType>(2, 5000, 5000, 5000);
+    gpu::gemm<DataType>(*ctx, trans_a, trans_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, false, true);
+}
+#endif
+
 /*
   These functions are used to hide the details of the matrix multiplication data types and GPU 
   utilization from the higher level routines.
@@ -221,6 +241,9 @@ template <typename DataType> void rmg::gemm(char *transa, char *transb, int m, i
                              DataType alpha, DataType *A, int lda, DataType *B, int ldb, DataType beta, 
                              DataType *C, int ldc)
 {
+
+    // C is empty: nothing to do. Without this the GPU paths would still copy A or B to the device.
+    if(m == 0 || n == 0) return;
 
 #if BLAS_PROFILE
     if(typeid(DataType) == typeid(std::complex<double>))
@@ -396,32 +419,13 @@ template <typename DataType> void rmg::gemm(char *transa, char *transb, int m, i
     return;
 
 #elif HIP_ENABLED
-    // For Tiled-MM
-    if(ct.use_cublasxt)
+    // For Tiled-MM, which cannot tile empty matrices. When A, B and C are all on the device already
+    // tiling saves no memory and only adds copies, so the regular gemm below is used.
+    if(ct.use_cublasxt && m > 0 && n > 0 && k > 0 &&
+       !(rmg::is_dev_buf(A) && rmg::is_dev_buf(B) && rmg::is_dev_buf(C)))
     {
-       static std::unique_ptr<gpu::mm_handle<DataType>> ctx;
-
-       char trans_a = 'N', trans_b = 'N';
-       if(!strcmp(transa, "n")) trans_a = 'N';
-       if(!strcmp(transb, "n")) trans_b = 'N';
-       if(!strcmp(transa, "t")) trans_a = 'T';
-       if(!strcmp(transb, "t")) trans_b = 'T';
-       if(!strcmp(transa, "c")) trans_a = 'C';
-       if(!strcmp(transb, "c")) trans_b = 'C';
-       if(!strcmp(transa, "C")) trans_a = 'C';
-       if(!strcmp(transb, "C")) trans_b = 'C';
-
-       // can probably tune these
-       if(!ctx) ctx = gpu::make_context<DataType>(2, 5000, 5000, 5000);
-       gpu::gemm<DataType>(*ctx,
-          trans_a, trans_b,
-          m, n, k,
-          alpha,
-          A, lda, 
-          B, ldb, 
-          beta,
-          C, ldc, false, true);
-          return;
+        tiled_gemm(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+        return;
     }
 
     //hipDeviceSynchronize();

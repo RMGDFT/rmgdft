@@ -27,6 +27,7 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <utility>
 
 #if defined(TILED_MM_CUDA)
@@ -190,10 +191,31 @@ inline auto memcpy_2d(ARGS... args) -> StatusType {
   return GPU_PREFIX(Memcpy2D)(std::forward<ARGS>(args)...);
 }
 
+#ifdef TILED_MM_ROCM
+// hipMemcpy2DAsync returns hipErrorInvalidValue when the region is not inside one memory object. A
+// buffer in address space that was mapped in several pieces (hipMemMap), such as RMG's device pool
+// with ROCm 7, consists of several objects. hipMemcpyAsync does accept those, so a rejected copy is
+// halved until the parts fit; a single column across a boundary is copied with hipMemcpyAsync.
+// The arguments are checked before anything is queued, so retrying is safe.
+inline auto memcpy_2d_async(void* dst, std::size_t dst_pitch, const void* src,
+                            std::size_t src_pitch, std::size_t width, std::size_t height,
+                            hipMemcpyKind kind, StreamType stream) -> StatusType {
+  auto status = hipMemcpy2DAsync(dst, dst_pitch, src, src_pitch, width, height, kind, stream);
+  if (status != hipErrorInvalidValue || height == 0) return status;
+  if (height == 1) return hipMemcpyAsync(dst, src, width, hipMemcpyDefault, stream);
+  const std::size_t half = height / 2;
+  status = memcpy_2d_async(dst, dst_pitch, src, src_pitch, width, half, kind, stream);
+  if (status != hipSuccess) return status;
+  return memcpy_2d_async(static_cast<char*>(dst) + half * dst_pitch, dst_pitch,
+                         static_cast<const char*>(src) + half * src_pitch, src_pitch, width,
+                         height - half, kind, stream);
+}
+#else
 template <typename... ARGS>
 inline auto memcpy_2d_async(ARGS... args) -> StatusType {
   return GPU_PREFIX(Memcpy2DAsync)(std::forward<ARGS>(args)...);
 }
+#endif
 
 template <typename... ARGS>
 inline auto get_device(ARGS... args) -> StatusType {
