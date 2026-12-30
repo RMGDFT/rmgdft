@@ -125,7 +125,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
     int my_pe_offset = my_pe_x % cfac;
 
     KpointType *weight = this->nl_weight;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     weight = this->nl_weight_gpu;
 #endif
     bool potential_acceleration = (ct.potential_acceleration_constant_step > 0.0);
@@ -381,7 +381,7 @@ void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, doubl
     this->mg_bridge->update_stencil_taps(fine_taps_8th, coarse_taps_2nd);
 
     KpointType *weight = this->nl_weight;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     weight = this->nl_weight_gpu;
 #endif
     int pbasis_noncoll = pbasis * ct.noncoll_factor;

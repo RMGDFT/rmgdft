@@ -138,15 +138,10 @@ template <class KpointType> void Kpoint<KpointType>::GetLocalizedWeight (void)
         this->GetLocalizedWeight_xyz();
     }
 
-#if HIP_ENABLED || CUDA_ENABLED
-    int stress_factor = 1;
-    if(ct.stress || ct.LOPTICS || ct.forceflag == TDDFT)
-    {
-        stress_factor = 4;
-    }
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     // the same buffer with projectors_on_host
     if(nl_weight_gpu != nl_weight)
-        gpuMemcpy(nl_weight_gpu, nl_weight, stress_factor * nl_weight_size*sizeof(KpointType), gpuMemcpyHostToDevice);
+        gpuMemcpy(nl_weight_gpu, nl_weight, (size_t)this->stress_factor * nl_weight_size*sizeof(KpointType), gpuMemcpyHostToDevice);
 #endif
 
 

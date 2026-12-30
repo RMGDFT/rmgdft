@@ -1223,18 +1223,19 @@ template <class KpointType> void Kpoint<KpointType>::get_nlop(int projector_type
 
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     this->nl_weight = (KpointType *)RmgMallocHost(stress_factor * this->nl_weight_size * sizeof(KpointType));
-    // nl_weight_gpu is nl_weight itself when the projectors stay on the host. The SYCL code paths only
-    // use nl_weight.
+    // nl_weight_gpu is nl_weight itself when the projectors stay on the host.
     this->nl_weight_gpu = this->nl_weight;
-#if CUDA_ENABLED || HIP_ENABLED
     if(!ct.projectors_on_host)
     {
         size_t weight_bytes = stress_factor * this->nl_weight_size * sizeof(KpointType);
         this->nl_weight_gpu = NULL;
 #if HIP_ENABLED
         bool alloc_ok = (hipMalloc((void **)&this->nl_weight_gpu, weight_bytes) == hipSuccess);
-#else
+#elif CUDA_ENABLED
         bool alloc_ok = (cudaMalloc((void **)&this->nl_weight_gpu, weight_bytes) == cudaSuccess);
+#else
+        this->nl_weight_gpu = (KpointType *)sycl::malloc_device(weight_bytes, ct.sycl_Q);
+        bool alloc_ok = (this->nl_weight_gpu != NULL);
 #endif
         if(!alloc_ok || !this->nl_weight_gpu)
         {
@@ -1246,7 +1247,6 @@ template <class KpointType> void Kpoint<KpointType>::get_nlop(int projector_type
             rmg::error(msg);
         }
     }
-#endif
     for(size_t idx = 0;idx < stress_factor * this->nl_weight_size;idx++) this->nl_weight[idx] = 0.0;
 #else
     this->nl_weight = new KpointType[stress_factor * this->nl_weight_size]();

@@ -189,7 +189,7 @@ template <class KpointType> void Kpoint<KpointType>::GetDelocalizedOrbital (int 
         {
 
             size_t alloc = num_orbitals * pbasis;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
             this->BetaProjector->project(this, this->orbital_weight, this->newsint_local, 0,
                     num_orbitals, this->nl_weight_gpu);
 #else

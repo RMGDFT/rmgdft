@@ -95,7 +95,7 @@ void MolecularDynamics (Kpoint<KpointType> **Kptr, spinobj<double> &vxc, fgobj<d
         }
         for(int kpt = 0; kpt < ct.num_kpts_pe; kpt++)
         { 
-    #if HIP_ENABLED || CUDA_ENABLED
+    #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
             Kptr[kpt]->BetaProjector->project(Kptr[kpt], Kptr[kpt]->newsint_local, 0,
                     Kptr[kpt]->nstates * ct.noncoll_factor, Kptr[kpt]->nl_weight_gpu);
     #else

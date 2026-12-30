@@ -111,7 +111,7 @@ void AppNls_0xyz(Kpoint<KpointType> *kpoint, KpointType *sintR,
         throw RmgFatalException() << "AppNls called with num_states > non_local_block_size in " << __FILE__ << " at line " << __LINE__ << "\n";
 
     KpointType *weight = kpoint->nl_weight + ixyz * kpoint->nl_weight_size;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     weight = kpoint->nl_weight_gpu + ixyz * kpoint->nl_weight_size;
 #endif
 
@@ -377,7 +377,7 @@ void AppS(Kpoint<KpointType> *kpoint, KpointType *sintR,
         throw RmgFatalException() << "AppS called with num_states > non_local_block_size in " << __FILE__ << " at line " << __LINE__ << "\n";
 
     KpointType *weight = kpoint->nl_weight;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     weight = kpoint->nl_weight_gpu;
 #endif
 

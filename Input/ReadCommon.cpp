@@ -1288,7 +1288,7 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Keep the nonlocal projectors (beta functions) in host memory only instead of also storing a copy in GPU memory. "
             "Delocalized projectors in large cells can need more GPU memory than everything else combined. Requires "
             "use_cublasxt=\"true\", which moves them through the GPU in tiles. This is slower than keeping them on the "
-            "GPU, so use it only when they do not fit. SYCL builds always keep the projectors in host memory. ", CONTROL_OPTIONS);
+            "GPU, so use it only when they do not fit. ", CONTROL_OPTIONS);
 #endif
 
     If.RegisterInputKey("use_rmm_diis", &lc.use_rmm_diis, true,
