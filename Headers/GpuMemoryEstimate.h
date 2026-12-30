@@ -57,7 +57,7 @@ inline int prolong_state_chunk(int num_states, size_t fine_vol)
 // RMM-DIIS history depth of DynamicPrecisionGpuSolver (MAX_DIIS).
 constexpr int kSolverDiisDepth = 3;
 
-// Tiled-MM (use_cublasxt with HIP): number of streams and largest tile, used by rmg::gemm.
+// Tiled-MM (use_cublasxt with HIP and SYCL): number of streams and largest tile, used by rmg::gemm.
 constexpr int kTileStreams = 2;
 constexpr int kTileSize = 5000;
 

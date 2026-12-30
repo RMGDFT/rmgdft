@@ -595,7 +595,7 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
                                 !ct.gpu_density_on_host;
         double dens = gpu_density_path ? (double)m.density : 0.0;
         double tiles = 0.0;
-#if HIP_ENABLED
+#if HIP_ENABLED || SYCL_ENABLED
         if(ct.use_cublasxt)
         {
             size_t num_proj = Kptr[0]->BetaProjector ? (size_t)Kptr[0]->BetaProjector->get_num_tot_proj() : 0;

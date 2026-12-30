@@ -20,7 +20,7 @@
  *
 */
 
-#if HIP_ENABLED
+#if HIP_ENABLED || SYCL_ENABLED
 #include "tiled_mm.hpp"
 #endif
 #include "GpuMemoryEstimate.h"
@@ -195,7 +195,17 @@ void cgemm(const char *, const char *, int *, int *, int *, std::complex<float> 
 #endif
 
 
-#if HIP_ENABLED
+#if SYCL_ENABLED
+// Tiled-MM has its own queues. They must share the context of ct.sycl_Q, since device pointers are
+// only valid there, and they do not wait for work that is still queued on ct.sycl_Q.
+static void tiled_mm_use_rmg_queue(void)
+{
+    static const bool queue_set = (gpu::runtime_api::set_default_queue(ct.sycl_Q), true);
+    (void)queue_set;
+}
+#endif
+
+#if HIP_ENABLED || SYCL_ENABLED
 // Tiled-MM: moves A, B and C through the GPU in tiles, so only the tile buffers need device memory.
 // A, B and C may be host or device pointers and C is up to date when this returns.
 template <typename DataType>
@@ -205,6 +215,11 @@ static void tiled_gemm(const char *transa, const char *transb, int m, int n, int
 {
     char trans_a = std::toupper(static_cast<unsigned char>(transa[0]));
     char trans_b = std::toupper(static_cast<unsigned char>(transb[0]));
+
+#if SYCL_ENABLED
+    tiled_mm_use_rmg_queue();
+    ct.sycl_Q.wait_and_throw();
+#endif
 
     // can probably tune these (GpuMemoryEstimate.h)
     static std::unique_ptr<gpu::mm_handle<DataType>> ctx;
@@ -535,6 +550,16 @@ template <typename DataType> void rmg::gemm(char *transa, char *transb, int m, i
 
     //hipDeviceSynchronize();
 #elif SYCL_ENABLED
+
+    // For Tiled-MM, which cannot tile empty matrices. When A, B and C are all on the device already
+    // tiling saves no memory and only adds copies, so the regular gemm below is used.
+    if(ct.use_cublasxt && m > 0 && n > 0 && k > 0 &&
+       !(is_device_accessible(A, ct.sycl_Q) && is_device_accessible(B, ct.sycl_Q) &&
+         is_device_accessible(C, ct.sycl_Q)))
+    {
+        tiled_gemm(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+        return;
+    }
 
 sycl_gemm(
     ct.sycl_Q,

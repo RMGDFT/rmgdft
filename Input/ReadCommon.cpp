@@ -1280,9 +1280,9 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 
     // Booleans next. Booleans are never required.
 
-#if CUDA_ENABLED || HIP_ENABLED
+#if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     If.RegisterInputKey("use_cublasxt", &lc.use_cublasxt, false,
-            "This flag enables the use of the cublasxt library in place of the standard cublas library with cuda enabled builds. With hip enabled builds matrix multiplications use the Tiled-MM library instead. Intended for use when GPU memory is constrained.", CONTROL_OPTIONS);
+            "This flag enables the use of the cublasxt library in place of the standard cublas library with cuda enabled builds. With hip and sycl enabled builds matrix multiplications use the Tiled-MM library instead. Intended for use when GPU memory is constrained.", CONTROL_OPTIONS);
 
     If.RegisterInputKey("projectors_on_host", &lc.projectors_on_host, false,
             "Keep the nonlocal projectors (beta functions) in host memory only instead of also storing a copy in GPU memory. "

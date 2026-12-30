@@ -27,6 +27,10 @@
  */
 #pragma once
 
+#if defined(TILED_MM_SYCL)
+#include <Tiled-MM/gpu_runtime_api_sycl.hpp>
+#else
+
 #include <cstddef>
 #include <utility>
 
@@ -39,7 +43,7 @@
 #define GPU_PREFIX(val) hip##val
 
 #else
-#error Either TILED_MM_CUDA or TILED_MM_ROCM must be defined!
+#error One of TILED_MM_CUDA, TILED_MM_ROCM or TILED_MM_SYCL must be defined!
 #endif
 
 namespace gpu {
@@ -263,3 +267,5 @@ inline auto device_synchronize() -> StatusType { return GPU_PREFIX(DeviceSynchro
 
 }  // namespace runtime_api
 }  // namespace gpu
+
+#endif // TILED_MM_SYCL

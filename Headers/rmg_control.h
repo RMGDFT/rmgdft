@@ -909,6 +909,7 @@ public:
     std::vector<cl::sycl::device> sycl_devs;
     cl::sycl::queue sycl_Q;
     int host_dev;
+    bool use_cublasxt;
 #endif
 
     /* RMG2BGW options */

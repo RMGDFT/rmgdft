@@ -53,7 +53,7 @@ void CheckSetDefault(void)
     int my_rank;
     MPI_Comm_rank(MPI_COMM_WORLD, &my_rank);
 
-#if CUDA_ENABLED || HIP_ENABLED
+#if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     // Without tiling every projector gemm would copy all the projectors to the GPU.
     if(ct.projectors_on_host && !ct.use_cublasxt)
         rmg::error("projectors_on_host = \"true\" requires use_cublasxt = \"true\".\n");
