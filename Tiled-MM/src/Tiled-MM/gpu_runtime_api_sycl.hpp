@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <mutex>
 #include <string>
@@ -220,11 +221,53 @@ inline StatusType memcpy(void* dst, const void* src, std::size_t bytes, int) {
   });
 }
 
+namespace detail {
+
+// Copies on the device. The pitches, the width and the pointers are multiples of sizeof(Word).
+template <typename Word>
+inline void copy_2d_kernel(sycl::queue& q, void* dst, std::size_t dst_pitch, const void* src,
+                           std::size_t src_pitch, std::size_t width, std::size_t height) {
+  auto* d = static_cast<Word*>(dst);
+  auto* s = static_cast<const Word*>(src);
+  const std::size_t dp = dst_pitch / sizeof(Word), sp = src_pitch / sizeof(Word);
+  q.parallel_for(sycl::range<2>(height, width / sizeof(Word)), [=](sycl::id<2> i) {
+    d[i[0] * dp + i[1]] = s[i[0] * sp + i[1]];
+  });
+}
+
+template <typename Word>
+inline bool multiple_of(void* dst, const void* src, std::size_t a, std::size_t b, std::size_t c) {
+  return (reinterpret_cast<std::uintptr_t>(dst) | reinterpret_cast<std::uintptr_t>(src) | a | b |
+          c) % sizeof(Word) == 0;
+}
+
+}  // namespace detail
+
+// ext_oneapi_memcpy2d is very slow between host and device on Level Zero: unless the backend has
+// native 2D copies, which are off by default, it submits one copy and one event for each row (here a
+// matrix column) and then waits for all of them. So use a single copy for contiguous data and a
+// kernel when the device can access both sides. Only ordinary (malloc) host memory is left to it.
 inline StatusType memcpy_2d_async(void* dst, std::size_t dst_pitch, const void* src,
                                   std::size_t src_pitch, std::size_t width, std::size_t height,
                                   int, StreamType stream) {
   return detail::guard([&] {
-    get_queue(stream).ext_oneapi_memcpy2d(dst, dst_pitch, src, src_pitch, width, height);
+    if (width == 0 || height == 0) return;
+    auto& q = get_queue(stream);
+    if (height == 1 || (dst_pitch == width && src_pitch == width)) {
+      q.memcpy(dst, src, width * height);
+      return;
+    }
+    auto context = q.get_context();
+    const bool on_device = sycl::get_pointer_type(dst, context) != sycl::usm::alloc::unknown &&
+                           sycl::get_pointer_type(src, context) != sycl::usm::alloc::unknown;
+    if (on_device && detail::multiple_of<std::uint64_t>(dst, src, dst_pitch, src_pitch, width)) {
+      detail::copy_2d_kernel<std::uint64_t>(q, dst, dst_pitch, src, src_pitch, width, height);
+    } else if (on_device &&
+               detail::multiple_of<std::uint32_t>(dst, src, dst_pitch, src_pitch, width)) {
+      detail::copy_2d_kernel<std::uint32_t>(q, dst, dst_pitch, src, src_pitch, width, height);
+    } else {
+      q.ext_oneapi_memcpy2d(dst, dst_pitch, src, src_pitch, width, height);
+    }
   });
 }
 
