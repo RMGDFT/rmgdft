@@ -865,6 +865,12 @@ endif()
 
 if(RMG_SYCL_ENABLED)
     add_subdirectory(Gpufuncs EXCLUDE_FROM_ALL)
+    set(TILEDMM_GPU_BACKEND "SYCL" CACHE STRING "GPU backend" FORCE)
+    add_subdirectory(Tiled-MM EXCLUDE_FROM_ALL)
+    include_directories("${PROJECT_SOURCE_DIR}/Tiled-MM/src/Tiled-MM/")
+    include_directories("${PROJECT_SOURCE_DIR}/Tiled-MM/src/")
+    add_definitions(-DTILED_MM_SYCL=1)
+    list(APPEND RMGLIBS Tiled-MM)
 endif()
 
 if(RMG_HIP_ENABLED)
