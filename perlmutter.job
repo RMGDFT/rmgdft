@@ -1,37 +1,40 @@
 #!/bin/bash
 #SBATCH -A m526
 #SBATCH -C gpu
-#SBATCH -q regular
-#SBATCH -t 0:30:00
+#SBATCH -q debug
+#SBATCH -t 0:10:00
 #SBATCH -N 4
 #SBATCH --ntasks-per-node=4
 #SBATCH -c 32
-#SBATCH --gpus-per-node=4        # CHANGED: Request all 4 GPUs for the node, not per task
-#SBATCH -o stdout
+#SBATCH -J rmg_input
+#SBATCH -o %x-%j.out
+#SBATCH -e %x-%j.err
+##SBATCH -o /dev/null
+##SBATCH -e /dev/null
+#
 
 module purge
-module load PrgEnv-gnu
-module load cmake
 module load craype-x86-milan
 module load cray-fftw
 module load cray-hdf5-parallel
 module load cudatoolkit
 module load nccl
 
-# Enable NERSC's optimized GPU cross-communication protocol over Slingshot
-#export MPICH_GPU_SUPPORT_ENABLED=1
-export NCCL_NET_GDR_LEVEL=5
-export NCCL_DEBUG=INFO
+# GPU-aware MPI + Managed Memory enabled in Cray MPICH
+export MPICH_GPU_SUPPORT_ENABLED=1
 
-export OMP_NUM_THREADS=8
-export RMG_NUM_THREADS=9
-export OMP_WAIT_POLICY="passive"
+# Rank binding
+export MPICH_OFI_NIC_POLICY=GPU
 
-echo "The Job ID is \$SLURM_JOB_ID" > stdout
+# OpenMP and thread settings for Perlmutter (16 physical cores per rank = 32 logical CPUs)
+export OMP_NUM_THREADS=7
+export RMG_NUM_THREADS=5
 
-dir=`pwd`
-cd $dir/Si-8atom-2x2x2-double-tiledMM
+# Performance regression for GPU aware MPI in some versions of Cray MPICH
+# handled by this preload
+export LD_PRELOAD=/global/homes/e/elbriggs/src/cuptrgetattr_override.so
 
-# ADDED: Explicit GPU binding so each rank cleanly pairs with its closest GPU/CPU domain
-srun --cpu_bind=cores ../rmg-gpu input
+# Bind 1 GPU per task BEFORE MPI_Init
+srun --cpu-bind=cores --gpus-per-task=1 --gpu-bind=none ~/bin/rmg-gpu input
+
 
