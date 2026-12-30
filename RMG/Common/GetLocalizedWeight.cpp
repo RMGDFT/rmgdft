@@ -144,7 +144,9 @@ template <class KpointType> void Kpoint<KpointType>::GetLocalizedWeight (void)
     {
         stress_factor = 4;
     }
-    gpuMemcpy(nl_weight_gpu, nl_weight, stress_factor * nl_weight_size*sizeof(KpointType), gpuMemcpyHostToDevice);
+    // the same buffer with projectors_on_host
+    if(nl_weight_gpu != nl_weight)
+        gpuMemcpy(nl_weight_gpu, nl_weight, stress_factor * nl_weight_size*sizeof(KpointType), gpuMemcpyHostToDevice);
 #endif
 
 

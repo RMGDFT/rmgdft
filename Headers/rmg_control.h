@@ -1133,14 +1133,18 @@ public:
    // Memory usage options
    size_t q_alloc[3];
    size_t beta_alloc[3];
+
+   // Keep the beta functions in host memory only (needs use_cublasxt)
+   bool projectors_on_host;
    size_t psi_alloc[3];
 
    /* Estimated device memory per GPU of the coalesced GPU multigrid path (coalesce_type full):
-      [item][min,max,total] in bytes for band, diis, mg, ortho, staging, density, all (see
+      [item][min,max,total] in bytes for band, diis, mg, ortho, staging, density, tiles, all (see
       GpuMemoryEstimate.h), and the smallest free device memory per GPU at startup. */
    bool gpu_path_mem_valid;
-   double gpu_path_mem[7][3];
+   double gpu_path_mem[8][3];
    double gpu_free_mem_min;
+   double gpu_beta_mem[3];      /* device copy of the beta functions per GPU, bytes: min, max, total */
    double gpu_path_over_max;    /* largest (estimate - free) over all GPUs, bytes */
    bool gpu_density_on_host;    /* density built on the host (gpu_density host, or auto when the GPU path would not fit) */
    size_t vexx_alloc[3];

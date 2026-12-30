@@ -749,16 +749,23 @@ void WriteHeader (void)
     }
 
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
+    if(pct.imgpe==0 && ct.beta_alloc[1] > 0)
+    {
+        fprintf(ct.logfile, "\nGPU Memory   (Mbytes):   Min        Max       Total\n");
+        fprintf(ct.logfile, "    beta-functions      %8.2f   %8.2f   %8.2f%s\n",
+                ct.gpu_beta_mem[0] / 1.0e6, ct.gpu_beta_mem[1] / 1.0e6, ct.gpu_beta_mem[2] / 1.0e6,
+                ct.gpu_beta_mem[1] > 0.0 ? "" : "   (in host memory)");
+    }
     if(ct.gpu_path_mem_valid)
     {
         // Estimated device memory of the coalesced GPU multigrid path (GpuMemoryEstimate.h), per GPU.
-        const char *names[7] = {"band buffers", "RMM-DIIS history", "multigrid", "orbital copy",
-                                "MPI staging", "density scratch", "total"};
+        const char *names[8] = {"band buffers", "RMM-DIIS history", "multigrid", "orbital copy",
+                                "MPI staging", "density scratch", "gemm tiles", "total"};
         fprintf(ct.logfile, "\nGPU multigrid path, estimated device memory per GPU (Mbytes):\n");
-        for(int i = 0; i < 7; i++)
+        for(int i = 0; i < 8; i++)
             fprintf(ct.logfile, "    %-20s%8.2f   %8.2f   %8.2f\n", names[i],
                     ct.gpu_path_mem[i][0] / 1.0e6, ct.gpu_path_mem[i][1] / 1.0e6, ct.gpu_path_mem[i][2] / 1.0e6);
-        fprintf(ct.logfile, "    free at startup     %8.2f (smallest over all GPUs)\n", ct.gpu_free_mem_min / 1.0e6);
+        fprintf(ct.logfile, "    free at startup     %8.2f (smallest over all GPUs, after allocating the beta-functions)\n", ct.gpu_free_mem_min / 1.0e6);
         if(ct.gpu_density_on_host && ct.gpu_density == GPU_DENSITY_AUTO)
         {
             const char *msg = "NOTE: the GPU multigrid path fits in device memory only without the density scratch and "
@@ -770,16 +777,24 @@ void WriteHeader (void)
         if(ct.gpu_path_over_max > 0.0)
         {
             double scaling = ct.gpu_path_mem[0][1] + ct.gpu_path_mem[1][1] + ct.gpu_path_mem[2][1] + ct.gpu_path_mem[3][1];
-            double fixed = ct.gpu_path_mem[4][1] + (ct.gpu_density_on_host ? 0.0 : ct.gpu_path_mem[5][1]);
+            double fixed = ct.gpu_path_mem[4][1] + (ct.gpu_density_on_host ? 0.0 : ct.gpu_path_mem[5][1]) + ct.gpu_path_mem[6][1];
             char msg[1024];
             snprintf(msg, sizeof(msg),
                 "WARNING: the GPU multigrid path needs an estimated %.1f GB per GPU, more than the device memory "
                 "free on at least one GPU (by %.1f GB), so the run will probably fail with an out of memory error. "
-                "The solver buffers, %.1f GB, fall in proportion to the number of GPUs; the staging and density "
-                "scratch, %.1f GB, do not. Use more GPUs (nodes) or fewer states per GPU.\n",
-                ct.gpu_path_mem[6][1] / 1.0e9, ct.gpu_path_over_max / 1.0e9, scaling / 1.0e9, fixed / 1.0e9);
+                "The solver buffers, %.1f GB, fall in proportion to the number of GPUs; the staging, density "
+                "scratch and gemm tiles, %.1f GB, do not. Use more GPUs (nodes) or fewer states per GPU.\n",
+                ct.gpu_path_mem[7][1] / 1.0e9, ct.gpu_path_over_max / 1.0e9, scaling / 1.0e9, fixed / 1.0e9);
             fprintf(ct.logfile, "\n%s", msg);
             printf("\n%s", msg);
+            if(ct.gpu_beta_mem[1] > 0.0)
+            {
+                snprintf(msg, sizeof(msg),
+                    "The nonlocal projectors already use up to %.1f GB per GPU. projectors_on_host = \"true\" with "
+                    "use_cublasxt = \"true\" keeps them in host memory instead (slower).\n", ct.gpu_beta_mem[1] / 1.0e9);
+                fprintf(ct.logfile, "%s", msg);
+                printf("%s", msg);
+            }
         }
     }
 #endif

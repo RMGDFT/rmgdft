@@ -57,6 +57,22 @@ inline int prolong_state_chunk(int num_states, size_t fine_vol)
 // RMM-DIIS history depth of DynamicPrecisionGpuSolver (MAX_DIIS).
 constexpr int kSolverDiisDepth = 3;
 
+// Tiled-MM (use_cublasxt with HIP): number of streams and largest tile, used by rmg::gemm.
+constexpr int kTileStreams = 2;
+constexpr int kTileSize = 5000;
+
+// Largest device memory of the Tiled-MM buffers of one data type. There are three buffers (A, B and C),
+// each with room for one tile per stream plus 20%. In the gemms of the projectors and orbitals A is any
+// pair of the three dimensions, and one dimension of B and of C is the number of states.
+inline size_t tile_buffer_memory(size_t pbasis, size_t num_proj, size_t num_states, size_t elem_size)
+{
+    const size_t t = (size_t)kTileSize;
+    const size_t p = std::min(pbasis, t), k = std::min(num_proj, t), s = std::min(num_states, t);
+    const size_t bc = s * std::max({p, k, s});
+    const size_t a = std::max(bc, p * k);
+    return (size_t)(1.2 * (double)((size_t)kTileStreams * (a + 2 * bc) * elem_size));
+}
+
 struct GpuPathMemory
 {
     size_t band = 0;        // solver band buffers (psi, Vnl psi, r, p in 64 bit; r, e in 32 bit)

@@ -1283,6 +1283,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
 #if CUDA_ENABLED || HIP_ENABLED
     If.RegisterInputKey("use_cublasxt", &lc.use_cublasxt, false,
             "This flag enables the use of the cublasxt library in place of the standard cublas library with cuda enabled builds. With hip enabled builds matrix multiplications use the Tiled-MM library instead. Intended for use when GPU memory is constrained.", CONTROL_OPTIONS);
+
+    If.RegisterInputKey("projectors_on_host", &lc.projectors_on_host, false,
+            "Keep the nonlocal projectors (beta functions) in host memory only instead of also storing a copy in GPU memory. "
+            "Delocalized projectors in large cells can need more GPU memory than everything else combined. Requires "
+            "use_cublasxt=\"true\", which moves them through the GPU in tiles. This is slower than keeping them on the "
+            "GPU, so use it only when they do not fit. SYCL builds always keep the projectors in host memory. ", CONTROL_OPTIONS);
 #endif
 
     If.RegisterInputKey("use_rmm_diis", &lc.use_rmm_diis, true,

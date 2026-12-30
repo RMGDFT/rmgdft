@@ -1223,11 +1223,29 @@ template <class KpointType> void Kpoint<KpointType>::get_nlop(int projector_type
 
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     this->nl_weight = (KpointType *)RmgMallocHost(stress_factor * this->nl_weight_size * sizeof(KpointType));
-#if CUDA_ENABLED || HIP_ENABLED
-    gpuMalloc((void **)&this->nl_weight_gpu, stress_factor * this->nl_weight_size * sizeof(KpointType));
-#else
-    // The SYCL code paths only use nl_weight.
+    // nl_weight_gpu is nl_weight itself when the projectors stay on the host. The SYCL code paths only
+    // use nl_weight.
     this->nl_weight_gpu = this->nl_weight;
+#if CUDA_ENABLED || HIP_ENABLED
+    if(!ct.projectors_on_host)
+    {
+        size_t weight_bytes = stress_factor * this->nl_weight_size * sizeof(KpointType);
+        this->nl_weight_gpu = NULL;
+#if HIP_ENABLED
+        bool alloc_ok = (hipMalloc((void **)&this->nl_weight_gpu, weight_bytes) == hipSuccess);
+#else
+        bool alloc_ok = (cudaMalloc((void **)&this->nl_weight_gpu, weight_bytes) == cudaSuccess);
+#endif
+        if(!alloc_ok || !this->nl_weight_gpu)
+        {
+            char msg[512];
+            snprintf(msg, sizeof(msg),
+                "The nonlocal projectors need %.1f GB of GPU memory per k-point on this GPU and the allocation failed. "
+                "Use more GPUs, or set projectors_on_host = \"true\" and use_cublasxt = \"true\" to keep them in "
+                "host memory (slower).\n", (double)weight_bytes / 1.0e9);
+            rmg::error(msg);
+        }
+    }
 #endif
     for(size_t idx = 0;idx < stress_factor * this->nl_weight_size;idx++) this->nl_weight[idx] = 0.0;
 #else

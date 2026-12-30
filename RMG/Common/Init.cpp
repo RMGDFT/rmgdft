@@ -564,6 +564,20 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
     }
 
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
+    // Device copy of the beta functions. It was allocated in ReinitIonicPotentials, so the free memory
+    // read below is already without it.
+    {
+        double beta_mem = 0.0;
+        for(int kpt = 0; kpt < ct.num_kpts_pe; kpt++)
+        {
+            if(Kptr[kpt]->nl_weight_gpu != Kptr[kpt]->nl_weight)
+                beta_mem += (double)Kptr[kpt]->stress_factor * (double)Kptr[kpt]->nl_weight_size * (double)sizeof(OrbitalType);
+        }
+        MPI_Allreduce(&beta_mem, &ct.gpu_beta_mem[0], 1, MPI_DOUBLE, MPI_MIN, pct.img_comm);
+        MPI_Allreduce(&beta_mem, &ct.gpu_beta_mem[1], 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
+        MPI_Allreduce(&beta_mem, &ct.gpu_beta_mem[2], 1, MPI_DOUBLE, MPI_SUM, pct.img_comm);
+    }
+
     // Device memory of the coalesced GPU multigrid path, for the memory report and a startup check
     // against the free device memory (GpuMemoryEstimate.h).
     ct.gpu_path_mem_valid = false;
@@ -580,9 +594,18 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
                                 (ct.prolong_order % 2 == 0) && get_FG_RATIO() == 2 && !ct.xc_is_meta &&
                                 !ct.gpu_density_on_host;
         double dens = gpu_density_path ? (double)m.density : 0.0;
-        double v[7] = {(double)m.band, (double)m.diis, (double)m.mg, (double)m.ortho,
-                       (double)m.staging, dens, (double)m.total() - (double)m.density + dens};
-        for(int i = 0; i < 7; i++)
+        double tiles = 0.0;
+#if HIP_ENABLED
+        if(ct.use_cublasxt)
+        {
+            size_t num_proj = Kptr[0]->BetaProjector ? (size_t)Kptr[0]->BetaProjector->get_num_tot_proj() : 0;
+            tiles = (double)rmg_gpu_mem::tile_buffer_memory((size_t)get_P0_BASIS() * ct.noncoll_factor, num_proj,
+                                                            (size_t)ct.num_states * ct.noncoll_factor, sizeof(OrbitalType));
+        }
+#endif
+        double v[8] = {(double)m.band, (double)m.diis, (double)m.mg, (double)m.ortho, (double)m.staging, dens,
+                       tiles, (double)m.total() - (double)m.density + dens + tiles};
+        for(int i = 0; i < 8; i++)
         {
             MPI_Allreduce(&v[i], &ct.gpu_path_mem[i][0], 1, MPI_DOUBLE, MPI_MIN, pct.img_comm);
             MPI_Allreduce(&v[i], &ct.gpu_path_mem[i][1], 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
@@ -591,7 +614,7 @@ template <typename OrbitalType> void Init (fgobj<double> &vh, spinobj<double> &r
         size_t free_mem = 0, total_mem = 0;
         if(gpuMemGetInfo(&free_mem, &total_mem) != gpuSuccess) free_mem = 0;
         double fm = (double)free_mem;
-        double over[2] = {v[6] - fm, v[6] - v[5] - fm};    // with and without the GPU density part
+        double over[2] = {v[7] - fm, v[7] - v[5] - fm};    // with and without the GPU density part
         double over_max[2];
         MPI_Allreduce(&fm, &ct.gpu_free_mem_min, 1, MPI_DOUBLE, MPI_MIN, pct.img_comm);
         MPI_Allreduce(over, over_max, 2, MPI_DOUBLE, MPI_MAX, pct.img_comm);

@@ -23,6 +23,7 @@
 #if HIP_ENABLED
 #include "tiled_mm.hpp"
 #endif
+#include "GpuMemoryEstimate.h"
 #include <cctype>
 #include <complex>
 #include <memory>
@@ -205,9 +206,10 @@ static void tiled_gemm(const char *transa, const char *transb, int m, int n, int
     char trans_a = std::toupper(static_cast<unsigned char>(transa[0]));
     char trans_b = std::toupper(static_cast<unsigned char>(transb[0]));
 
-    // can probably tune these
+    // can probably tune these (GpuMemoryEstimate.h)
     static std::unique_ptr<gpu::mm_handle<DataType>> ctx;
-    if(!ctx) ctx = gpu::make_context<DataType>(2, 5000, 5000, 5000);
+    if(!ctx) ctx = gpu::make_context<DataType>(rmg_gpu_mem::kTileStreams, rmg_gpu_mem::kTileSize,
+                                                     rmg_gpu_mem::kTileSize, rmg_gpu_mem::kTileSize);
     gpu::gemm<DataType>(*ctx, trans_a, trans_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, false, true);
 }
 #endif
