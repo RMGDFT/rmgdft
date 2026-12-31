@@ -20,28 +20,26 @@
  *
 */
 
+// Fills a device array with a value. One source for CUDA and HIP.
 
+#if HIP_ENABLED || CUDA_ENABLED
 
-#if CUDA_ENABLED
-#include <cuda.h>
-#include "Gpufuncs.h"
+#include "GpufuncsCommon.h"
 
 template <typename RmgType>
-__global__ void FillMatrix(RmgType *matrix, int n, RmgType val)
+__global__ void FillMatrix(RmgType *matrix, size_t n, RmgType val)
 {
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    for (int i = idx; i < n; i += gridDim.x * blockDim.x) matrix[i]=val;
+    size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    for (size_t i = idx; i < n; i += (size_t)gridDim.x * blockDim.x) matrix[i] = val;
 }
 
-
-// Fills a device pointer with a floating point value
+// Fills a device pointer with a floating point value. The fill is complete on return.
 void GpuFill(double *dptr, int n, double fillval)
 {
-    cudaDeviceSynchronize();
+    gpuStream_t stream = getGpuStream();
     int blockSize = 256;
-    int numBlocks = (n + blockSize - 1) / n;
-    FillMatrix<<<numBlocks, blockSize>>>(dptr, n, fillval);
-    cudaDeviceSynchronize();
+    FillMatrix<<<gpu_num_blocks(n, blockSize), blockSize, 0, stream>>>(dptr, (size_t)n, fillval);
+    gpuStreamSynchronize(stream);
 }
 
 #endif

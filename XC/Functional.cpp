@@ -37,7 +37,7 @@
 #include "RmgException.h"
 #include "RmgTimer.h"
 #include "FiniteDiff.h"
-#include "RmgSumAll.h"
+#include "rmg_sum_all.h"
 #include "RmgParallelFft.h"
 #include "transition.h"
 #if USE_LIBXC
@@ -55,6 +55,7 @@
 #define get_exx_fraction        RMG_FC_MODULE(dft_setting_routines,xclib_get_exx_fraction,mod_FUNCT,GET_EXX_FRACTION)
 #define set_exx_fraction        RMG_FC_MODULE(dft_setting_routines,xclib_set_exx_fraction,mod_FUNCT,SET_EXX_FRACTION)
 #define set_rmg_epsg_guard      RMG_FC_MODULE(dft_setting_routines,set_rmg_epsg_guard,mod_FUNCT,SET_RMG_EPSG_GUARD)
+#define set_rmg_epsg_guard_spin RMG_FC_MODULE(dft_setting_routines,set_rmg_epsg_guard_spin,mod_FUNCT,SET_RMG_EPSG_GUARD_SPIN)
 #define igcc_is_lyp             RMG_FC_MODULE(dft_setting_routines,igcc_is_lyp,mod_FUNCT,IGCC_IS_LYP)
 #define dft_has_finite_size_correction RMG_FC_MODULE(dft_setting_routines,dft_has_finite_size_correction,mod_FUNCT,DFT_HAS_FINITE_SIZE_CORRECTION)
 #define dft_is_nonlocc          RMG_FC_MODULE(funct,dft_is_nonlocc,mod_FUNCT,DFT_IS_NONLOCC)
@@ -75,9 +76,6 @@
 #define get_screening_parameter       RMG_FC_MODULE(dft_setting_routines,get_screening_parameter,mod_FUNCT,GET_SCREENING_PARAMETER)
 #define set_screening_parameter       RMG_FC_MODULE(dft_setting_routines,set_screening_parameter,mod_FUNCT,SET_SCREENING_PARAMETER)
 
-double *Functional::ke_density;
-double *Functional::ke_taur;
-double *Functional::ke_taur_wf;
 
 extern "C" void set_dft_from_name( const char *name, std::size_t len );
 extern "C" char *get_dft_name(void);
@@ -89,6 +87,7 @@ extern "C" bool dft_is_hybrid(void);
 extern "C" double get_exx_fraction(void);
 extern "C" void set_exx_fraction(double *frac);
 extern "C" void set_rmg_epsg_guard(double *epsg_guard);
+extern "C" void set_rmg_epsg_guard_spin(double *epsg_guard_spin);
 extern "C" bool igcc_is_lyp(void);
 extern "C" bool dft_has_finite_size_correction(void);
 extern "C" bool dft_is_nonlocc(void);
@@ -99,7 +98,7 @@ extern "C" void tau_xc (int *length, double *arho, double *grho2, double *atau, 
                         double *v1c, double *v2c, double *v3c);
 extern "C" void xc_metagcx( int *length, int *ione, int *np, double *rho, double *grhof, 
                    double *ked, double *ex, double *ec, double *v1x, double *v2x, double *v3x,
-                   double *v1c, double *v2c, double *v3c, bool *gargs );
+                   double *v1c, double *v2c, double *v3c, int *gargs );
 
 extern "C" void xc_spin (double *rho, double *zeta, double *ex, double *ec, double *vxup, double *vxdw, double *vcup, double *vcdw);
 
@@ -120,7 +119,7 @@ extern "C" double get_screening_parameter(void);
 extern "C" void set_screening_parameter(double *);
 #if __LIBXC
 #define xclib_init_libxc        RMG_FC_MODULE(dft_setting_routines,xclib_init_libxc,mod_FUNCT,XCLIB_INIT_LIBXC)
-extern "C" void xclib_init_libxc(int *nspin, bool *domag);
+extern "C" void xclib_init_libxc(int *nspin, int *domag);
 #endif
 
 bool Functional::dft_set=false;
@@ -159,7 +158,7 @@ void CstrToFortran(char* fstring, std::size_t flen, const char* cstring)
 
 
 Functional::Functional (
-            BaseGrid &G,
+            rmg::grid &G,
             Lattice &L,
             TradeImages &T,
             bool gamma_flag)
@@ -167,7 +166,8 @@ Functional::Functional (
     RmgTimer RT0("5-Functional");
 #if __LIBXC
     static bool initialized;
-    bool domag = false;
+    int domag = false;
+    if(ct.nspin >= 2) domag = true;
     if(!initialized)
     {
         xclib_init_libxc(&ct.nspin, &domag);
@@ -206,14 +206,14 @@ Functional::~Functional(void)
 
 void Functional::set_dft_from_name_rmg(char *newdft_name) 
 {
-    if(!this->dft_set) {
+    if(!Functional::dft_set) {
         set_dft_from_name(newdft_name, std::strlen(newdft_name) );
         saved_dft_name = newdft_name;
     }
     else {
         std::cout << "Warning! You have attempted to reset the dft type which is a programming error. Ignoring." << std::endl;
     }
-    this->dft_set = true;
+    Functional::dft_set = true;
 }
 
 const std::string &Functional::get_dft_name_rmg(void)
@@ -243,14 +243,14 @@ bool Functional::is_exx_active(void)
 
 void Functional::set_dft_from_name_rmg(std::string newdft_name)
 {
-    if(!this->dft_set) {
+    if(!Functional::dft_set) {
         set_dft_from_name(newdft_name.c_str(), std::strlen(newdft_name.c_str()) );
         saved_dft_name = newdft_name;
     }
     else {
         std::cout << "Warning! You have attempted to reset the dft type which is a programming error. Ignoring." << std::endl;
     }
-    this->dft_set = true;
+    Functional::dft_set = true;
 }
 
 bool Functional::dft_is_gradient_rmg(void)
@@ -281,6 +281,11 @@ void Functional::set_exx_fraction_rmg(double frac)
 void Functional::set_epsg_guard(double epsg_guard)
 {
     set_rmg_epsg_guard(&epsg_guard);
+}
+
+void Functional::set_epsg_guard_spin(double epsg_guard_spin)
+{
+    set_rmg_epsg_guard_spin(&epsg_guard_spin);
 }
 double Functional::get_gau_parameter_rmg(void)
 {
@@ -321,7 +326,6 @@ extern Kpoint<double> **Kptr_g;
 void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vtxc, double *v_out, int nspin)
 {
     RmgTimer RT0("5-Functional");
-    RmgTimer RT1("5-Functional: vxc");
     int ione = 1;
     int itwo = 2;
     int ifour = 4;
@@ -332,17 +336,16 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
     vtxc = 0.0;
     for(int ix = 0;ix < nspin*this->pbasis;ix++) v_out[ix] = 0.0;
 
-    double rhoneg[2]{0.0,0.0};
-    double *rho_up=NULL, *rho_down=NULL;
-    double *v_up=NULL, *v_down=NULL;
+    double *rho_up=NULL, *rho_dw=NULL;
+    double *v_up=NULL, *v_dw=NULL;
 
 
 
     // First get the local exchange and correlation
-    RmgTimer *RT2 = new RmgTimer("5-Functional: vxc local");
+    RmgTimer *RT2 = new RmgTimer("5-Functional: 1ocal");
     if(nspin==1) {
 
-        double etxcl=0.0, vtxcl=0.0, rhonegl=0.0;
+        double rhonegl=0.0;
         // spin unpolarized  
         fgobj<double> ex, ec, vx, vc;
         int length = ex.pbasis;
@@ -377,15 +380,15 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
         if(pct.spinpe == 0) {
             for(int ix=0;ix < this->pbasis;ix++) trho.dw[ix] = rho_in[ix] - rho_in[ix+this->pbasis];
             rho_up = rho_in;
-            rho_down = &rho_in[this->pbasis];
+            rho_dw = &rho_in[this->pbasis];
             v_up = v_out;
-            v_down = &v_out[this->pbasis];
+            v_dw = &v_out[this->pbasis];
         }
         else {
             for(int ix=0;ix < this->pbasis;ix++) trho.dw[ix] = rho_in[ix+this->pbasis] - rho_in[ix];
-            rho_down = rho_in;
+            rho_dw = rho_in;
             rho_up = &rho_in[this->pbasis];
-            v_down = v_out;
+            v_dw = v_out;
             v_up = &v_out[this->pbasis];
         }
 
@@ -397,11 +400,11 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
             if(atrho > SMALL_CHARGE)
             {
                 v_up[ix] = vx.up[ix] + vc.up[ix];
-                v_down[ix] = vx.dw[ix] + vc.dw[ix];
+                v_dw[ix] = vx.dw[ix] + vc.dw[ix];
                 etxcl += (ex[ix] + ec[ix])*trho.up[ix];
                 trho.up[ix] -= rho_core[ix];
-                vtxcl += ((v_up[ix] + v_down[ix])*trho.up[ix] +
-                          (v_up[ix] - v_down[ix])*trho.dw[ix] )*0.5;
+                vtxcl += ((v_up[ix] + v_dw[ix])*trho.up[ix] +
+                          (v_up[ix] - v_dw[ix])*trho.dw[ix] )*0.5;
             }
         }
         etxc += etxcl;
@@ -464,30 +467,71 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
 
 
     // Next add in any gradient corrections
-    RmgTimer *RT3 = new RmgTimer("5-Functional: vxc grad");
+    RmgTimer *RT3 = new RmgTimer("5-Functional: grad");
     if(nspin == 1) {
         this->gradcorr(rho_in, rho_core, etxc, vtxc, v_out);
     }
     else if(nspin == 2) {
-        this->gradcorr_spin(rho_up, rho_down, rho_core, etxc, vtxc, v_up, v_down);
+        this->gradcorr_spin(rho_up, rho_dw, rho_core, etxc, vtxc, v_up, v_dw);
     }
     else if(nspin == 4)
     {
         spinobj<double> trho, rho(rho_in), v(v_out), vtmp;
         double mrho;
         vtmp.set(0.0);
+
+        // The gradient correction works on rho_up/dw = (rho +- mu)/2. With mu = |m| the up and down
+        // labels swap wherever the magnetization reverses, and |m| has a kink there, so the finite
+        // difference gradients and the divergence of the gradient term are wrong in those regions
+        // (in Fe for example, where the absolute magnetization exceeds the total). As in QE
+        // (compute_ux / compute_rho with segni) a signed magnitude mu = s|m|, s = sign(m.ux), is used
+        // when the starting moments of all atoms lie along one axis ux. It is smooth through the nodes
+        // and gives exactly the collinear result for a moment along ux. Otherwise s = 1 (|m|).
+        double ux[3] = {0.0, 0.0, 0.0};
+        bool lsign = false;
+        {
+            const double *ref = NULL;
+            double refnorm = 0.0;
+            bool collinear = true;
+            for(auto &Atom : Atoms)
+            {
+                double a[3] = {Atom.init_spin_x, Atom.init_spin_y, Atom.init_spin_z};
+                double an = std::sqrt(a[0]*a[0] + a[1]*a[1] + a[2]*a[2]);
+                if(an < 1.0e-8) continue;
+                if(!ref)
+                {
+                    ref = &Atom.init_spin_x;
+                    refnorm = an;
+                    for(int i = 0;i < 3;i++) ux[i] = a[i] / an;
+                    continue;
+                }
+                double cx = a[1]*ux[2] - a[2]*ux[1];
+                double cy = a[2]*ux[0] - a[0]*ux[2];
+                double cz = a[0]*ux[1] - a[1]*ux[0];
+                if(std::sqrt(cx*cx + cy*cy + cz*cz) > 1.0e-6 * an) collinear = false;
+            }
+            lsign = (ref != NULL) && collinear && (refnorm > 0.0);
+        }
+
+        std::vector<double> segni(this->pbasis, 1.0);
         for(int ix = 0; ix < this->pbasis; ix++)
         {
             mrho = rho.cx[ix]*rho.cx[ix] + rho.cy[ix]*rho.cy[ix] + rho.cz[ix]*rho.cz[ix];
             mrho = std::sqrt(mrho);
-            trho.up[ix] = 0.5*(rho.c0[ix] + mrho);
-            trho.dw[ix] = 0.5*(rho.c0[ix] - mrho);
+            if(lsign)
+            {
+                double proj = rho.cx[ix]*ux[0] + rho.cy[ix]*ux[1] + rho.cz[ix]*ux[2];
+                segni[ix] = (proj < 0.0) ? -1.0 : 1.0;
+            }
+            trho.up[ix] = 0.5*(rho.c0[ix] + segni[ix]*mrho);
+            trho.dw[ix] = 0.5*(rho.c0[ix] - segni[ix]*mrho);
         }
         this->gradcorr_spin(trho.up.data(), trho.dw.data(), rho_core, etxc, vtxc, vtmp.up.data(), vtmp.dw.data());
         for(int ix = 0; ix < this->pbasis; ix++)
         {
             double vt = 0.5 * (vtmp.up[ix] + vtmp.dw[ix]);
-            double vd = 0.5 * (vtmp.up[ix] - vtmp.dw[ix]);
+            // d(E)/d(mu); with mu = s|m|, d(mu)/d(m) = s m/|m|.
+            double vd = 0.5 * (vtmp.up[ix] - vtmp.dw[ix]) * segni[ix];
 
             mrho = rho.cx[ix]*rho.cx[ix] + rho.cy[ix]*rho.cy[ix] + rho.cz[ix]*rho.cz[ix];
             mrho = std::sqrt(mrho);
@@ -506,7 +550,7 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
     delete RT3;
 
     // And finally any non-local corrections
-    RmgTimer *RT4 = new RmgTimer("5-Functional: vxc nonlocal");
+    RmgTimer *RT4 = new RmgTimer("5-Functional: nonlocal");
     if(this->dft_is_nonlocc_rmg()) {
         if(nspin == 4) 
         {
@@ -530,33 +574,37 @@ void Functional::v_xc(double *rho_in, double *rho_core, double &etxc, double &vt
     }
     delete RT4;
 
+    RmgTimer *RT5 = new RmgTimer("5-Functional: FFT filter");
     vtxc = vtxc * L->omega / (double)this->N;
     etxc = etxc * L->omega / (double)this->N;
 
-    vtxc = RmgSumAll(vtxc, this->T->get_MPI_comm());
-    etxc = RmgSumAll(etxc, this->T->get_MPI_comm());
+    vtxc = rmg::sum_all(vtxc, this->T->get_MPI_comm());
+    etxc = rmg::sum_all(etxc, this->T->get_MPI_comm());
 
     if(Rmg_G->default_FG_RATIO > 1)
     {
-        for(int is = 0; is < nspin; is++)
-            FftFilter(&v_out[is*pbasis], *fine_pwaves, *coarse_pwaves, LOW_PASS);
+        // Two spin components go through one complex transform pair
+        if(nspin == 2)
+            FftFilterPair(v_out, &v_out[pbasis], *fine_pwaves, *coarse_pwaves);
+        else
+            for(int is = 0; is < nspin; is++)
+                FftFilter(&v_out[is*pbasis], *fine_pwaves, *coarse_pwaves, LOW_PASS);
     }
+    delete RT5;
 
 }
 
 void Functional::v_xc_meta(double *rho_in, double *rho_core, double &etxc, double &vtxc, double *v, double *ked, int nspin)
 {
     double eps8 = 1.0e-8, eps12 = 1.0e-12;
-    double tpiba = 2.0 * PI / Rmg_L.celldm[0];
     etxc = 0.0;
     vtxc = 0.0;
-    double rhoneg[2];
     int np = 1;
-    int ione = 1;
-    int itwo = 2;
-    bool gargs = false;
+    int ione = 1, itwo = 2;
+    int gargs = false;
     if(nspin == 2) np=3;
 
+    spinobj<double> ke_taur;
     if(nspin == 1)
     {
         fgobj<double> rho, grho2, lrho, d2rho;
@@ -572,7 +620,6 @@ void Functional::v_xc_meta(double *rho_in, double *rho_core, double &etxc, doubl
         CToF_2d(this->pbasis, gx, grhof);
 
         for(int ix=0;ix < this->pbasis;ix++) grho2[ix] = gx[ix]*gx[ix] + gy[ix]*gy[ix] + gz[ix]*gz[ix];
-        //ApplyLaplacian (rho.data(), lrho.data(), fd_order, "Fine");
 
         int length = this->pbasis;
         xc_metagcx( &length, &ione, &np, rho.data(), grhof, ked, 
@@ -584,7 +631,6 @@ void Functional::v_xc_meta(double *rho_in, double *rho_core, double &etxc, doubl
             double arho = std::abs(rho[ix]);
             double atau = ked[ix];
             if ((arho > eps8) && (grho2[ix] > eps12) && (std::abs(atau) > eps8))
-//if(1)
             {
                 v[ix] +=  (v1x[ix] + v1c[ix]);
                 // h contains D(rho*Exc)/D(|grad rho|) * (grad rho) / |grad rho|
@@ -593,7 +639,7 @@ void Functional::v_xc_meta(double *rho_in, double *rho_core, double &etxc, doubl
                 hz[ix] =  (v2c[ix] + v2x[ix])*gz[ix];
                 ke_taur[ix] =  (v3x[ix] + v3c[ix]) * 0.5;
                 etxc = etxc +  (ex[ix] + ec[ix]); // * segno
-                vtxc = vtxc +  0.5*(v1x[ix]+v1c[ix])*rho_in[ix];
+                vtxc = vtxc +  (v1x[ix]+v1c[ix])*rho_in[ix];
             }
             else
             {
@@ -605,43 +651,40 @@ void Functional::v_xc_meta(double *rho_in, double *rho_core, double &etxc, doubl
             }
         }
 
-#if 1
+        // A custom function could speed these three operations up but not sure its worth it
         ApplyGradient (hx.data(), dh1.data(), dh2.data(), dh3.data(), fd_order, "Fine");
         for(int ix=0;ix < rho.pbasis;ix++)
         {
-             double dh = hx[ix]*dh1[ix];
-dh = dh1[ix];
+             double dh = dh1[ix];
              v[ix] -= dh;
              vtxc -= dh * rho_in[ix];
         }
         ApplyGradient (hy.data(), dh1.data(), dh2.data(), dh3.data(), fd_order, "Fine");
         for(int ix=0;ix < rho.pbasis;ix++)
         {
-             double dh = hy[ix]*dh2[ix];
-dh = dh2[ix];
+             double dh = dh2[ix];
              v[ix] -= dh;
              vtxc -= dh * rho_in[ix];
         }
         ApplyGradient (hz.data(), dh1.data(), dh2.data(), dh3.data(), fd_order, "Fine");
         for(int ix=0;ix < rho.pbasis;ix++)
         {
-             double dh = hz[ix]*dh3[ix];
-dh = dh3[ix];
+             double dh = dh3[ix];
              v[ix] -= dh;
              vtxc -= dh * rho_in[ix];
         }
-#endif
+
         delete [] grhof;
         delete [] gx;
     }
     else if(nspin == 2)
     {
-#if 0
         fgobj<double> ex, ec;
-        spinobj<double> v1x, v2x, v3x, v1c, v2c, v3c;
-        spinobj<double> rho, grho2;
+        spinobj<double> v1x, v2x, v3x, v1c, v3c, trho;
+        spinobj<double> rho, grho2, hx, hy, hz;
+        fgobj<double> dh, dd1, dd2;
         double *rho_up, *rho_dw, *v_up, *v_dw;
-
+        
         double *gx_up = new double[6*this->pbasis];
         double *gy_up = gx_up + this->pbasis;
         double *gz_up = gy_up + this->pbasis;
@@ -649,6 +692,8 @@ dh = dh3[ix];
         double *gy_dw = gx_dw + this->pbasis;
         double *gz_dw = gy_dw + this->pbasis;
         double *grhof = new double[6*this->pbasis];
+        double *v2c = new double[6*this->pbasis];
+
         if(pct.spinpe == 0) {
             rho_up = rho_in;
             rho_dw = &rho_in[this->pbasis];
@@ -661,47 +706,91 @@ dh = dh3[ix];
             v_dw = v;
             v_up = &v[this->pbasis];
         }
-        for(int ix=0;ix < this->pbasis;ix++)
-        {
-            rho.up[ix] = rho_up[ix] + 0.5*rho_core[ix];
-            rho.dw[ix] = rho_dw[ix] + 0.5*rho_core[ix];
-        }
-        ApplyGradient (rho.up.data(), gx_up, gy_up, gz_up, fd_order, "Fine");
-        ApplyGradient (rho.dw.data(), gx_dw, gy_dw, gz_dw, fd_order, "Fine");
+        for(int ix=0;ix < this->pbasis;ix++) trho.up[ix] = rho_up[ix] + 0.5*rho_core[ix];
+        for(int ix=0;ix < this->pbasis;ix++) trho.dw[ix] = rho_dw[ix] + 0.5*rho_core[ix];
+
+        ApplyGradient (trho.up.data(), gx_up, gy_up, gz_up, fd_order, "Fine");
+        ApplyGradient (trho.dw.data(), gx_dw, gy_dw, gz_dw, fd_order, "Fine");
         CToF_2d(this->pbasis, gx_up, grhof);
         CToF_2d(this->pbasis, gx_dw, grhof+3*this->pbasis);
         int length = this->pbasis;
-        xc_metagcx( &length, &itwo, &np, rho.data(), grhof, ked, 
+        xc_metagcx( &length, &itwo, &np, trho.data(), grhof, ked, 
                    ex.data(), ec.data(), v1x.data(), v2x.data(), v3x.data(),
-                   v1c.data(), v2c.data(), v3c.data(), &gargs );
+                   v1c.data(), v2c, v3c.data(), &gargs );
 
         for(int ix=0;ix < this->pbasis;ix++)
         {
             v_up[ix] = v1x.up[ix] + v1c.up[ix];
             v_dw[ix] = v1x.dw[ix] + v1c.dw[ix];
 
-                // h contains D(rho*Exc)/D(|grad rho|) * (grad rho) / |grad rho|
-                hx_up[ix] =  (v2x.up[ix] + v2c.up[ix])*gx_up[ix];
-                hy_up[ix] =  (v2x.up[ix] + v2c.up[ix])*gy_up[ix];
-                hz_up[ix] =  (v2x.up[ix] + v2c.up[ix])*gz_up[ix];
-                hx_dw[ix] =  (v2x.dw[ix] + v2c.dw[ix])*gx_dw[ix];
-                hy_dw[ix] =  (v2x.dw[ix] + v2c.dw[ix])*gy_dw[ix];
-                hz_dw[ix] =  (v2x.dw[ix] + v2c.dw[ix])*gz_dw[ix];
-                ke_taur[ix] =  (v3x.up[ix] + v3c.up[ix]) * 0.5;
-                ke_taur[ix+this->pbasis] = (v3x.dw[ix] + v3c.dw[ix]) * 0.5;
-                etxc = etxc +  (ex[ix] + ec[ix]);
-                vtxc = vtxc +  (v1x.up[ix]+v1c.up[ix])*rho_in[ix] +
-                               (v1x.dw[ix]+v1c.dw[ix])*rho_in[ix];
+            // h contains D(rho*Exc)/D(|grad rho|) * (grad rho) / |grad rho|
+            hx.up[ix] =  gx_up[ix]*v2x.up[ix] + v2c[0 + ix*3];
+            hy.up[ix] =  gy_up[ix]*v2x.up[ix] + v2c[1 + ix*3];
+            hz.up[ix] =  gz_up[ix]*v2x.up[ix] + v2c[2 + ix*3];
+            hx.dw[ix] =  gx_dw[ix]*v2x.dw[ix] + v2c[0 + ix*3 + 3*this->pbasis];
+            hy.dw[ix] =  gy_dw[ix]*v2x.dw[ix] + v2c[1 + ix*3 + 3*this->pbasis];
+            hz.dw[ix] =  gz_dw[ix]*v2x.dw[ix] + v2c[2 + ix*3 + 3*this->pbasis];
+
+            ke_taur.up[ix] = (v3x.up[ix] + v3c.up[ix]) * 0.5;
+            ke_taur.dw[ix] = (v3x.dw[ix] + v3c.dw[ix]) * 0.5;
+            etxc = etxc +  (ex[ix] + ec[ix]);
+            vtxc = vtxc +  (v1x.up[ix]+v1c.up[ix])*rho_up[ix] +
+                           (v1x.dw[ix]+v1c.dw[ix])*rho_dw[ix];
 
         }
-#endif
+
+        // A custom function could speed these three operations up but not sure its worth it
+        ApplyGradient<double> (hx.up.data(), dh.data(), NULL, NULL, fd_order, "Fine");
+        for(int ix=0;ix < rho.pbasis;ix++)
+        {
+             v[ix] -= dh[ix];
+             vtxc -= dh[ix] * rho[ix];
+        }
+        ApplyGradient<double> (hy.up.data(), NULL, dh.data(), NULL, fd_order, "Fine");
+        for(int ix=0;ix < rho.pbasis;ix++)
+        {
+             v[ix] -= dh[ix];
+             vtxc -= dh[ix] * rho[ix];
+        }
+        ApplyGradient<double> (hz.up.data(), NULL, NULL, dh.data(), fd_order, "Fine");
+        for(int ix=0;ix < rho.pbasis;ix++)
+        {
+             v[ix] -= dh[ix];
+             vtxc -= dh[ix] * rho[ix];
+        }
+
+        ApplyGradient<double> (hx.dw.data(), dh.data(), NULL, NULL, fd_order, "Fine");
+        for(int ix=0;ix < rho.pbasis;ix++)
+        {
+             v[ix+this->pbasis] -= dh[ix];
+             vtxc -= dh[ix] * rho[ix+this->pbasis];
+        }
+        ApplyGradient<double> (hy.dw.data(), NULL, dh.data(), NULL, fd_order, "Fine");
+        for(int ix=0;ix < rho.pbasis;ix++)
+        {
+             v[ix+this->pbasis] -= dh[ix];
+             vtxc -= dh[ix] * rho[ix+this->pbasis];
+        }
+
+        ApplyGradient<double> (hz.dw.data(), NULL, NULL, dh.data(), fd_order, "Fine");
+        for(int ix=0;ix < rho.pbasis;ix++)
+        {
+             v[ix+this->pbasis] -= dh[ix];
+             vtxc -= dh[ix] * rho[ix+this->pbasis];
+        }
+
+        get_rho_oppo(v, &v[this->pbasis]);
+
+        delete [] v2c;
+        delete [] grhof;
     } 
+
 
     vtxc = vtxc * L->omega / (double)this->N;
     etxc = etxc * L->omega / (double)this->N;
 
-    vtxc = RmgSumAll(vtxc, this->T->get_MPI_comm());
-    etxc = RmgSumAll(etxc, this->T->get_MPI_comm());
+    vtxc = rmg::sum_all(vtxc, this->T->get_MPI_comm());
+    etxc = rmg::sum_all(etxc, this->T->get_MPI_comm());
 
     if(Rmg_G->default_FG_RATIO > 1)
     {
@@ -710,7 +799,7 @@ dh = dh3[ix];
         {
             FftFilter(&v[is*pbasis], *fine_pwaves, *coarse_pwaves, LOW_PASS);
             GetVtotPsi (&ke_taur_wf[is*wf_pbasis], 
-                        &ke_taur[is*pbasis], Rmg_G->default_FG_RATIO);
+                        ke_taur.data() + is*pbasis, Rmg_G->default_FG_RATIO);
         }
     }
 }
@@ -740,15 +829,12 @@ void Functional::gradcorr(double *rho, double *rho_core, double &etxc, double &v
 {
     if(!this->dft_is_gradient_rmg()) return;
 
-    const double epsr=1.0e-6;
-    const double epsg = 1.0e-10;
-    double epsg_guard = ct.epsg_guard;
     int ione = 1;
     double etxcgc = 0.0;
     double vtxcgc = 0.0;
     bool gargs = false;
 
-    fgobj<double> rhoout, sx, sc, v1x, v2x, v1c, v2c, d2rho;
+    fgobj<double> rhoout, sx, sc, v1x, v2x, v1c, v2c, dh;
     double *grho = new double[3*this->pbasis]();
     double *gx = grho;
     double *gy = gx + this->pbasis;
@@ -760,17 +846,13 @@ void Functional::gradcorr(double *rho, double *rho_core, double &etxc, double &v
     for(int ix=0;ix < this->pbasis;ix++) rhoout[ix] = rho[ix] + rho_core[ix];
 
     // calculate the gradient of rho + rho_core
-    RmgTimer *RT2 = new RmgTimer("5-Functional: apply gradient");
+    RmgTimer *RT2 = new RmgTimer("5-Functional: grad: apply gradient");
     ApplyGradient (rhoout.data(), gx, gy, gz, fd_order, "Fine");
     //FftGradientFine(rhoout.data(), gx, gy, gz);
-
-    // and the Laplacian
-    RmgTimer *RT3 = new RmgTimer("5-Functional: apply laplacian");
-    //FftLaplacianFine(rhoout.data(), d2rho.data());
-    ApplyLaplacian (rhoout.data(), d2rho.data(), fd_order, "Fine");
-    delete RT3;
+    delete RT2;
 
     // Have to convert 2D array to Fortran order for QE routine.
+    RmgTimer *RT4 = new RmgTimer("5-Functional: grad: gcx");
     CToF_2d(this->pbasis, grho, grhof);
     double *v2dummy=NULL;
     xc_gcx( &this->pbasis, &ione, rhoout.data(), grhof, sx.data(), sc.data(), v1x.data(),
@@ -785,31 +867,51 @@ void Functional::gradcorr(double *rho, double *rho_core, double &etxc, double &v
         vtxcgc += (v1x[k] + v1c[k]) * (rhoout[k] - rho_core[k]);
         etxcgc += sx[k] + sc[k];
     } 
+    delete RT4;
 
     // 
     // ... second term of the gradient correction :
     // ... \sum_alpha (D / D r_alpha) ( D(rho*Exc)/D(grad_alpha rho) )
-    // 
-    RmgTimer *RT5 = new RmgTimer("5-Functional: apply gradient");
-    double *h = grhof;
-    ApplyGradient (vxc2, h, &h[this->pbasis], &h[2*this->pbasis], fd_order, "Fine");
-    delete RT5;
+    //
+    // It is evaluated as the divergence of h = vxc2 * grad(rho), as in gradcorr_spin and in the
+    // meta-GGA path, and not in the expanded form grad(vxc2).grad(rho) + vxc2*lap(rho). The expanded
+    // form needs grad(vxc2), and vxc2 is not smooth: gcxc sets it to 0 at points cut by the density and
+    // gradient thresholds (|grad rho|^2 <= 1e-10 at critical points of the density, e.g. bond centres)
+    // and, for screened hybrids, to the short-range term there. The finite-difference grad(vxc2) then
+    // spreads a spike from every cut point to its neighbours, so the expanded form was skipped at points
+    // with rho <= 1e-6 or |grad rho|^2 <= 1e-10, which is not consistent with the energy. For HSE the cut
+    // set changes from one SCF step to the next (rounding noise in the gradient at symmetric points) and
+    // the potential jumped with it: unpolarized HSE did not converge in the EXX loop for Diamond8.
+    // h is continuous through the cut points (grad rho is ~0 there), so the divergence form needs no
+    // test and gives unpolarized results equal to spin-polarized ones at zero moment.
+    RmgTimer *RT5 = new RmgTimer("5-Functional: grad: apply gradient");
+    double *hx = grhof;
+    double *hy = hx + this->pbasis;
+    double *hz = hy + this->pbasis;
+    for(int ix=0;ix < this->pbasis;ix++) {
+        hx[ix] = vxc2[ix] * gx[ix];
+        hy[ix] = vxc2[ix] * gy[ix];
+        hz[ix] = vxc2[ix] * gz[ix];
+    }
 
     double vtxcgc_1 = 0.0;
-//#pragma omp parallel for reduction(+:vtxcgc_1)
+    ApplyGradient<double> (hx, dh.data(), NULL, NULL, fd_order, "Fine");
     for(int ix=0;ix < this->pbasis;ix++) {
-        double arho = fabs(rhoout[ix]);
-        double grho2 = gx[ix]*gx[ix] + gy[ix]*gy[ix] + gz[ix]*gz[ix];
-        if(arho > epsr && grho2 > epsg)
-        {
-            double gdot =  ( h[ix] * gx[ix] +
-                    h[ix+this->pbasis] * gy[ix] + 
-                    h[ix+2*this->pbasis] * gz[ix] ) ;
-            v[ix] -= gdot;
-            v[ix] -= vxc2[ix] * d2rho[ix];
-            vtxcgc_1 -= rho[ix]*(gdot + vxc2[ix] * d2rho[ix]);
-        }
+        v[ix] -= dh[ix];
+        vtxcgc_1 -= rho[ix] * dh[ix];
     }
+    ApplyGradient<double> (hy, NULL, dh.data(), NULL, fd_order, "Fine");
+    for(int ix=0;ix < this->pbasis;ix++) {
+        v[ix] -= dh[ix];
+        vtxcgc_1 -= rho[ix] * dh[ix];
+    }
+    ApplyGradient<double> (hz, NULL, NULL, dh.data(), fd_order, "Fine");
+    for(int ix=0;ix < this->pbasis;ix++) {
+        v[ix] -= dh[ix];
+        vtxcgc_1 -= rho[ix] * dh[ix];
+    }
+    delete RT5;
+
     vtxc = vtxc + vtxcgc + vtxcgc_1;
     etxc = etxc + etxcgc;
 
@@ -828,9 +930,9 @@ void Functional::gradcorr_spin(double *rho_up, double *rho_down, double *rho_cor
     double etxcgc = 0.0;
     double vtxcgc = 0.0;
 
-    const double epsr=1.0e-6;
-    const double epsg = 1.0e-10;
-    double epsg_guard = ct.epsg_guard;
+    //const double epsr=1.0e-6;
+    //const double epsg = 1.0e-10;
+    //double epsg_guard = ct.epsg_guard;
 
     double *grho_up = new double[6*this->pbasis];
     double *grho_down = grho_up + 3*this->pbasis;
@@ -852,12 +954,13 @@ void Functional::gradcorr_spin(double *rho_up, double *rho_down, double *rho_cor
     for(int ix=0;ix < this->pbasis;ix++) rhoout_down[ix] = rho_down[ix] + 0.5*rho_core[ix];
 
     // calculate the gradient of rho + rho_core up
-    RmgTimer *RT2 = new RmgTimer("5-Functional: apply gradient");
+    RmgTimer *RT2 = new RmgTimer("5-Functional: grad: apply gradient");
     ApplyGradient (rhoout_up, gx_up, gy_up, gz_up, fd_order, "Fine");
     ApplyGradient (rhoout_down, gx_down, gy_down, gz_down, fd_order, "Fine");
 
     delete RT2;
 
+    RmgTimer *RT3 = new RmgTimer("5-Functional: grad: gcx");
     fgobj<double> ex, ec;
     spinobj<double> v1x, v2x, v1c, v2c, trho;
 
@@ -871,16 +974,17 @@ void Functional::gradcorr_spin(double *rho_up, double *rho_down, double *rho_cor
     xc_gcx(&this->pbasis, &itwo, trho.data(), grhof, ex.data(), ec.data(),
             v1x.data(), v2x.data(), v1c.data(), v2c.data(), v2cud, &gargs);
     delete [] grhof;
+    delete RT3;
 
-    RmgTimer *RT4 = new RmgTimer("5-Functional: libxc");
+    RmgTimer *RT4 = new RmgTimer("5-Functional: grad: libxc");
 ///#pragma omp parallel for reduction(+:etxcgc,vtxcgc)
     for(int k=0;k < this->pbasis;k++) {
-        double arho_up = fabs(rhoout_up[k]);
-        double arho_down = fabs(rhoout_down[k]);
-        double arho = arho_up + arho_down;
-        double grho2[2];
-        grho2[0] = gx_up[k]*gx_up[k] + gy_up[k]*gy_up[k] + gz_up[k]*gz_up[k];
-        grho2[1] = gx_down[k]*gx_down[k] + gy_down[k]*gy_down[k] + gz_down[k]*gz_down[k];
+        //double arho_up = fabs(rhoout_up[k]);
+        //double arho_down = fabs(rhoout_down[k]);
+        //double arho = arho_up + arho_down;
+        //double grho2[2];
+        //grho2[0] = gx_up[k]*gx_up[k] + gy_up[k]*gy_up[k] + gz_up[k]*gz_up[k];
+        //grho2[1] = gx_down[k]*gx_down[k] + gy_down[k]*gy_down[k] + gz_down[k]*gz_down[k];
 
 //        if((arho_up > epsr) && (arho_down > epsr) && (grho2[0] > epsg) && (grho2[1] > epsg))
         {
@@ -924,7 +1028,7 @@ void Functional::gradcorr_spin(double *rho_up, double *rho_down, double *rho_cor
     }
 
     // second term of the gradient correction
-    RmgTimer *RT5 = new RmgTimer("5-Functional: apply gradient");
+    RmgTimer *RT5 = new RmgTimer("5-Functional: grad: apply gradient");
     ApplyGradient (hx_up, gx_up, gy_up, gz_up, fd_order, "Fine");
     ApplyGradient (hx_dw, gx_down, gy_down, gz_down, fd_order, "Fine");
 #pragma omp parallel for 

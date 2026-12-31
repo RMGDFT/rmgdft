@@ -29,21 +29,24 @@
 #include "rmgthreads.h"
 #include "RmgTimer.h"
 #include "RmgThread.h"
-#include "GlobalSums.h"
+#include "rmg_reduce.h"
 #include "Kpoint.h"
-#include "RmgGemm.h"
+#include "rmg_gemm.h"
 #include "Gpufuncs.h"
 #include "Subdiag.h"
 #include "GpuAlloc.h"
-#include "ErrorFuncs.h"
+
 #include "blas.h"
 #include "Solvers.h"
 #include "Functional.h"
+#include <cstdlib>
 #include "RmgMatrix.h"
+#include "blas_driver.h"
 
 #include "common_prototypes.h"
 #include "common_prototypes1.h"
 #include "transition.h"
+#include "rmg_hvector.h"
 
 #if CUDA_ENABLED
 #include <cuda.h>
@@ -76,10 +79,9 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     // Apply operators on each wavefunction
     RmgTimer *RT1 = new RmgTimer("4-Diagonalization: Hpsi");
     KpointType *h_psi = (KpointType *)tmp_arrayT;
-       ApplyHamiltonianBlock<KpointType> (this, 0, nstates, h_psi, vtot_eig, vxc_psi);
-//    ComputeHpsi(vtot_eig, vxc_psi, h_psi);
+    ApplyBlockedHamiltonian(this, h_psi, vtot_eig, vxc_psi);
     delete(RT1);
-    DeviceSynchronize();
+    rmg::sync_device();
 
     // Operators applied and we now have h_psi:  A|psi> + BV|psi> + B|beta>dnm<beta|psi>
     // The distributed solvers are handled in a different routine now
@@ -105,40 +107,26 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     }
 
     // We pad Bij since we use it as scratch space for the all reduce ops on Hij and Sij
-    KpointType *gmatrix = (KpointType *)ct.get_gmatrix(nstates * nstates * sizeof(KpointType));
+    rmg::hvector<KpointType> gmatrix(nstates*nstates);
+    rmg::hvector<KpointType> Hij(nstates*nstates);
+    rmg::hvector<KpointType> Bij(nstates*nstates);
+    rmg::hvector<KpointType> Sij(nstates*nstates);
 
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
-    KpointType *Hij = (KpointType *)GpuMallocHost(nstates * nstates * sizeof(KpointType));
-    KpointType *Bij = (KpointType *)GpuMallocHost(nstates * nstates * sizeof(KpointType));
-    KpointType *Sij = (KpointType *)GpuMallocHost(nstates * nstates * sizeof(KpointType));
     double *eigs;
     gpuMallocHost((void **)&eigs, 2*nstates * sizeof(double));
 #else
-    KpointType *Hij = new KpointType[nstates * nstates];
-    KpointType *Bij = new KpointType[nstates * nstates];
-    KpointType *Sij = new KpointType[nstates * nstates];
     double *eigs = new double[2*nstates];
 #endif
 
     KpointType *D = new KpointType[2*nstates];
 
-    //  For CPU only case and CUDA with managed memory psi_d is the same as orbital_storage but
-    //  for HIP its a GPU buffer.
+    //  For CPU only case psi_d is the same as orbital_storage but
+    //  for HIP or CUDA its a GPU buffer.
     KpointType *psi_d = orbital_storage;
-#if HIP_ENABLED
-    // For HIP which does not yet have managed memory copy wavefunctions into array on GPU
-    // and use it repeatedly to compute the matrix elements. This is much faster but puts
-    // more pressure on GPU memory. A blas implementation that overlapped communication and
-    // computation would make this unnecessary.
+#if HIP_ENABLED || CUDA_ENABLED
     gpuMalloc((void **)&psi_d, nstates * pbasis_noncoll * sizeof(KpointType));
     gpuMemcpy(psi_d, orbital_storage, nstates * pbasis_noncoll * sizeof(KpointType), gpuMemcpyHostToDevice);
-#endif
-#if CUDA_ENABLED
-    if(ct.gpu_managed_memory == false && ct.use_cublasxt == false)
-    {
-        gpuMalloc((void **)&psi_d, nstates * pbasis_noncoll * sizeof(KpointType));
-        gpuMemcpy(psi_d, orbital_storage, nstates * pbasis_noncoll * sizeof(KpointType), gpuMemcpyHostToDevice);
-    }
 #endif
 
     char *trans_t = "t";
@@ -154,15 +142,61 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     KpointType beta(0.0);
 
     if(ct.is_gamma)
-        RmgSyrkx("L", "T", nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, tmp_arrayT, pbasis_noncoll, beta, Hij, nstates);
+        rmg::syrkx("L", "T", nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, tmp_arrayT, pbasis_noncoll, beta, Hij.data(), nstates);
     else
-        RmgGemm(trans_a, trans_n, nstates, nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, tmp_arrayT, pbasis_noncoll, beta, Hij, nstates);
+        rmg::gemm(trans_a, trans_n, nstates, nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, tmp_arrayT, pbasis_noncoll, beta, Hij.data(), nstates);
+
+    // The off-diagonal elements of H and S are summed across ranks in single precision while the SCF is
+    // far from convergence. Single-precision rounding of about 1e-7 relative sets a floor on how far the
+    // SCF can converge (AlN with the LAPACK driver: the energy estimate stalled at 1e-10..3e-10 Ha and the
+    // run took 27 SCF steps instead of 17), and limits exact exchange, which rotates the orbitals and the
+    // stored vexx vectors by that much every diagonalization. Use double precision once the previous step's
+    // energy change estimate is below 1e-6 Ha (well above that floor; RMG_SUBDIAG_DOUBLE_REDUCE_THR
+    // changes it), once the multigrid solver has switched to double, and whenever exact exchange is active.
+    // RMG_SUBDIAG_DOUBLE_REDUCE=1 always uses double, =0 only with exact exchange.
+    static const int double_reduce_env = [](){ const char *e = std::getenv("RMG_SUBDIAG_DOUBLE_REDUCE");
+                                               return e ? std::atoi(e) : -1; }();
+    static const double double_reduce_thr = [](){ const char *e = std::getenv("RMG_SUBDIAG_DOUBLE_REDUCE_THR");
+                                                  return e ? std::atof(e) : 1.0e-6; }();
+    bool dbl_reduce = (ct.xc_is_hybrid && Functional::is_exx_active());
+    if(double_reduce_env > 0) dbl_reduce = true;
+    else if(double_reduce_env < 0)
+    {
+        if(MgUseDoublePrecision()) dbl_reduce = true;
+        if(ct.scf_steps > 0 && (std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < double_reduce_thr) dbl_reduce = true;
+    }
+    const bool is_cmplx = (typeid(KpointType) == typeid(std::complex<double>));
+    const size_t tr_count = (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2;
+    auto pack_tr = [&](KpointType *sq, KpointType *tr) {
+        if(dbl_reduce) {
+            if(is_cmplx) PackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<double> *)tr);
+            else         PackSqToTr("L", nstates, (double *)sq, nstates, (double *)tr);
+        } else {
+            if(is_cmplx) PackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<float> *)tr);
+            else         PackSqToTr("L", nstates, (double *)sq, nstates, (float *)tr);
+        }
+    };
+    auto unpack_tr = [&](KpointType *sq, KpointType *tr) {
+        if(dbl_reduce) {
+            if(is_cmplx) UnPackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<double> *)tr);
+            else         UnPackSqToTr("L", nstates, (double *)sq, nstates, (double *)tr);
+        } else {
+            if(is_cmplx) UnPackSqToTr("L", nstates, (std::complex<double> *)sq, nstates, (std::complex<float> *)tr);
+            else         UnPackSqToTr("L", nstates, (double *)sq, nstates, (float *)tr);
+        }
+    };
+    auto reduce_tr = [&](KpointType *tr) {
+        if(dbl_reduce) rmg::block_allreduce((double *)tr, tr_count, grid_comm);
+        else           rmg::block_allreduce((float *)tr, tr_count, grid_comm);
+    };
+#if HAVE_ASYNC_ALLREDUCE
+    auto ireduce_tr = [&](KpointType *tr, MPI_Request *req) {
+        MPI_Iallreduce(MPI_IN_PLACE, tr, (int)tr_count, dbl_reduce ? MPI_DOUBLE : MPI_FLOAT, MPI_SUM, grid_comm, req);
+    };
+#endif
 
     // Hij is symmetric or Hermetian so pack into triangular array for reduction call. Use Bij for scratch space
-    if(typeid(KpointType) == typeid(std::complex<double>))
-        PackSqToTr("L", nstates, (std::complex<double> *)Hij, nstates, (std::complex<float> *)Bij);
-    else
-        PackSqToTr("L", nstates, (double *)Hij, nstates, (float *)Bij);
+    pack_tr(Hij.data(), Bij.data());
 
     // Save diagonal elements
     for(int i=0;i < nstates;i++) D[i] = Hij[i*nstates + i];
@@ -172,40 +206,37 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     MPI_Request MPI_reqHij;
     MPI_Request MPI_reqSij;
     if(ct.use_async_allreduce)
-        MPI_Iallreduce(MPI_IN_PLACE, (float *)Bij, (nstates+2) * nstates * factor / 2, MPI_FLOAT, MPI_SUM, grid_comm, &MPI_reqHij);
+        ireduce_tr(Bij.data(), &MPI_reqHij);
     else
-        BlockAllreduce((float *)Bij, (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+        reduce_tr(Bij.data());
 #else
-    BlockAllreduce((float *)Bij, (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+    reduce_tr(Bij.data());
 #endif
 
     // Compute S matrix
     if(ct.norm_conserving_pp && ct.is_gamma)
     {
-        RmgSyrkx("L", "T", nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll,  psi_d, pbasis_noncoll, beta, Sij, nstates);
+        rmg::syrkx("L", "T", nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll,  psi_d, pbasis_noncoll, beta, Sij.data(), nstates);
     }
     else
     {
-        RmgGemm (trans_a, trans_n, nstates, nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, ns, pbasis_noncoll, beta, Sij, nstates);
+        rmg::gemm (trans_a, trans_n, nstates, nstates, pbasis_noncoll, alphavel, psi_d, pbasis_noncoll, ns, pbasis_noncoll, beta, Sij.data(), nstates);
     }
 
     // Save diagonal elements
     for(int i=0;i < nstates;i++) D[i+nstates] = Sij[i*nstates + i];
 
     // Sij is symmetric or Hermetian so pack into triangular array for reduction call. Use gmatrix for scratch space
-    if(typeid(KpointType) == typeid(std::complex<double>))
-        PackSqToTr("L", nstates, (std::complex<double> *)Sij, nstates, (std::complex<float> *)gmatrix);
-    else
-        PackSqToTr("L", nstates, (double *)Sij, nstates, (float *)gmatrix);
+    pack_tr(Sij.data(), gmatrix.data());
 
 #if HAVE_ASYNC_ALLREDUCE
     // Asynchronously reduce Sij request
     if(ct.use_async_allreduce)
-        MPI_Iallreduce(MPI_IN_PLACE, (float *)gmatrix, (nstates+2) * nstates * factor / 2, MPI_FLOAT, MPI_SUM, grid_comm, &MPI_reqSij);
+        ireduce_tr(gmatrix.data(), &MPI_reqSij);
     else
-        BlockAllreduce((float *)gmatrix, (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+        reduce_tr(gmatrix.data());
 #else
-    BlockAllreduce((float *)gmatrix, (size_t)(nstates+2)*(size_t)nstates * (size_t)factor / 2, grid_comm);
+    reduce_tr(gmatrix.data());
 #endif
 
 
@@ -215,22 +246,13 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     if(ct.use_async_allreduce) MPI_Wait(&MPI_reqSij, MPI_STATUS_IGNORE);
 #endif
 
-    if(typeid(KpointType) == typeid(std::complex<double>))
-    {
-        UnPackSqToTr("L", nstates, (std::complex<double> *)Hij, nstates, (std::complex<float> *)Bij);
-        UnPackSqToTr("L", nstates, (std::complex<double> *)Sij, nstates, (std::complex<float> *)gmatrix);
-    }
-    else
-    {
-        UnPackSqToTr("L", nstates, (double *)Hij, nstates, (float *)Bij);
-        UnPackSqToTr("L", nstates, (double *)Sij, nstates, (float *)gmatrix);
-    }
+    unpack_tr(Hij.data(), Bij.data());
+    unpack_tr(Sij.data(), gmatrix.data());
 
     // Reduce diagonal elements in double precision
     MPI_Allreduce(MPI_IN_PLACE, (double *)D, 2 * nstates * factor, MPI_DOUBLE, MPI_SUM, grid_comm);
     for(int i=0;i < nstates;i++)
     {
-        State<KpointType> *sp = &Kstates[i];
         Hij[i*nstates + i] = D[i];
         //if( ct.scf_steps == (ct.max_scf_steps-1))
         //    Hij[i*nstates + i] = D[i] + sp->vnuc_correction + sp->vxc_correction + sp->vh_correction;
@@ -238,7 +260,7 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     for(int i=0;i < nstates;i++) Sij[i*nstates + i] = D[i+nstates];
 
     // Fill in upper triangle of S
-    Scalapack::FillUpper(Sij, nstates);
+    Scalapack::FillUpper(Sij.data(), nstates);
     delete(RT1);
 
     // Dispatch to correct subroutine, eigs will hold eigenvalues on return and gmatrix will hold the eigenvectors.
@@ -249,28 +271,49 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     switch(subdiag_driver) {
 
         case SUBDIAG_LAPACK:
-            trans_b = Subdiag_Lapack (this, Hij, Bij, Sij, eigs, gmatrix);
+            trans_b = Subdiag_Lapack (this, Hij.data(), Bij.data(), Sij.data(), eigs, gmatrix.data());
             break;
 #if MAGMA_LIBS
         case SUBDIAG_MAGMA:
-            trans_b = Subdiag_Magma (this, Hij, Bij, Sij, eigs, gmatrix);
+            trans_b = Subdiag_Magma (this, Hij.data(), Bij.data(), Sij.data(), eigs, gmatrix.data());
             break;
 #endif
 #if CUDA_ENABLED
         case SUBDIAG_CUSOLVER:
-            trans_b = Subdiag_Cusolver (this, Hij, Bij, Sij, eigs, gmatrix);
+            trans_b = Subdiag_Cusolver (this, Hij.data(), Bij.data(), Sij.data(), eigs, gmatrix.data());
             break;
 #endif
 #if HIP_ENABLED
         case SUBDIAG_ROCSOLVER:
-            trans_b = Subdiag_Rocsolver (this, Hij, Bij, Sij, eigs, gmatrix);
+            trans_b = Subdiag_Rocsolver (this, Hij.data(), Bij.data(), Sij.data(), eigs, gmatrix.data());
             break;
 #endif
         default:
-            rmg_error_handler(__FILE__, __LINE__, "Invalid subdiag_driver type");
+            rmg::error("Invalid subdiag_driver type");
 
     } // end switch
     delete(RT1);
+
+    // The serial eigensolvers above run on one rank per host and only broadcast within that host
+    // (pct.local_comm), so with more than one host each host computes its own eigenvectors. Threaded
+    // LAPACK, GPU solvers and MPI reductions need not give bitwise identical results on different hosts,
+    // and within a degenerate group of states a tiny difference can select a completely different set
+    // of eigenvectors. Every host would then rotate its part of the grid differently. Broadcast the
+    // result of grid rank 0 to the whole grid communicator so every rank applies the same rotation.
+    // RMG_SUBDIAG_GRID_BCAST=0 turns this off and =1 forces it on a single host.
+    {
+        static const int grid_bcast_env = [](){ const char *e = std::getenv("RMG_SUBDIAG_GRID_BCAST");
+                                                return e ? std::atoi(e) : -1; }();
+        bool grid_bcast = (pct.total_hosts > 1);
+        if(grid_bcast_env == 0) grid_bcast = false;
+        if(grid_bcast_env > 0) grid_bcast = true;
+        if(grid_bcast)
+        {
+            RmgTimer RTB("4-Diagonalization: Eigensolver: grid bcast");
+            MPI_Bcast(gmatrix.data(), factor * nstates * nstates, MPI_DOUBLE, 0, grid_comm);
+            MPI_Bcast(eigs, nstates, MPI_DOUBLE, 0, grid_comm);
+        }
+    }
 
     // If subspace diagonalization is used every step, use eigenvalues obtained here 
     // as the correct eigenvalues
@@ -279,12 +322,14 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
             Kstates[st1].eig[0] = eigs[st1];
         }
     }
+    // Eigenvalues of the last diagonalization (sorted, the same on every rank): BlockDiag splits on these.
+    for (int st1 = 0; st1 < nstates; st1++) Kstates[st1].oldeig[0] = eigs[st1];
 
     // Update the orbitals
     RT1 = new RmgTimer("4-Diagonalization: Update orbitals");
 
-    RmgGemm(trans_n, trans_b, pbasis_noncoll, nstates, nstates, alpha, 
-            psi_d, pbasis_noncoll, gmatrix, nstates, beta, tmp_arrayT, pbasis_noncoll);
+    rmg::gemm(trans_n, trans_b, pbasis_noncoll, nstates, nstates, alpha, 
+            psi_d, pbasis_noncoll, gmatrix.data(), nstates, beta, tmp_arrayT, pbasis_noncoll);
 
     // And finally copy them back
     size_t istart = 0;
@@ -314,13 +359,12 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
 
     memcpy(&orbital_storage[istart], &tmp_arrayT[istart], tlen);
 
-    // Rotate EXX
-    if(ct.xc_is_hybrid && Functional::is_exx_active())
+    // Rotate EXX (slot vectors only: the ACE operator does not follow the orbitals)
+    if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)
     {
         tlen = nstates * pbasis_noncoll * sizeof(KpointType);
-        // vexx is not in managed memory yet so that might create an issue
-        RmgGemm(trans_n, trans_b, pbasis_noncoll, nstates, nstates, alpha, 
-                this->vexx, pbasis_noncoll, gmatrix, nstates, beta, tmp_arrayT, pbasis_noncoll);
+        rmg::gemm(trans_n, trans_b, pbasis_noncoll, nstates, nstates, alpha, 
+                this->vexx, pbasis_noncoll, gmatrix.data(), nstates, beta, tmp_arrayT, pbasis_noncoll);
         memcpy(this->vexx, tmp_arrayT, tlen);
     }
 
@@ -329,29 +373,12 @@ template <class KpointType> void Kpoint<KpointType>::Subdiag (double *vtot_eig, 
     delete [] D;
 
 #if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
-#if CUDA_ENABLED
-    if(ct.gpu_managed_memory == false && ct.use_cublasxt == false)
-    {
-        gpuFree(psi_d);
-    }
-#endif
-#if HIP_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED
     gpuFree(psi_d);
 #endif
     gpuFreeHost(eigs);
-    GpuFreeHost(Sij);
-    GpuFreeHost(Bij);
-    GpuFreeHost(Hij);
 #else
     delete [] eigs;
-    delete [] Sij;
-    delete [] Bij;
-    delete [] Hij;
-#endif
-
-#if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
-    // After the first step this matrix does not need to be as large
-    if(ct.scf_steps == 0) {gpuFreeHost(ct.gmatrix);ct.gmatrix = NULL;}
 #endif
 
 }

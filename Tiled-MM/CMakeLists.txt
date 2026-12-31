@@ -52,9 +52,11 @@ elseif(TILEDMM_GPU_BACKEND STREQUAL "ROCM")
     # TODO: it should be possible to remove this (and adapt the cpp code
     # accordingly). Recent rocblas supports all types
     list(APPEND TILEDMM_DEFINITIONS TILED_MM_ROCBLAS_HAS_SGEMM
-      TILED_MM_ROCBLAS_HAS_DGEMM TILED_MM_ROCBLAS_HAS_ZGEMM)
+      TILED_MM_ROCBLAS_HAS_DGEMM TILED_MM_ROCBLAS_HAS_CGEMM TILED_MM_ROCBLAS_HAS_ZGEMM)
+elseif(TILEDMM_GPU_BACKEND STREQUAL "SYCL")
+    list(APPEND TILEDMM_DEFINITIONS TILED_MM_SYCL)
 else()
-    message(FATAL_ERROR "TILED_MM: GPU Backend must be CUDA or ROCM!")
+    message(FATAL_ERROR "TILED_MM: GPU Backend must be CUDA, ROCM or SYCL!")
 endif()
 
 # Tiled-MM

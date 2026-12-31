@@ -25,7 +25,7 @@
 #include "rmgtypedefs.h"
 #include "typedefs.h"
 #include "RmgException.h"
-#include "GlobalSums.h"
+#include "rmg_reduce.h"
 #include "Symmetry.h"
 #include "rmg_error.h"
 #include "blas.h"
@@ -130,7 +130,7 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
     sym_rotate.resize(9 * nrot);
 
 
-    if(ct.verbose && pct.gridpe==0) rmg_printf("nsym_atom = %d\n",nrot);
+    if(ct.verbose && pct.gridpe==0) rmg::printlog("nsym_atom = %d\n",nrot);
 
     if(!ct.time_reversal) time_reversal = false;
     if(ct.BerryPhase) time_reversal = false;
@@ -228,12 +228,49 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
             }
             if(!find_atom)
             {
-                rmg_printf("\n Equivalent atom not found %d %d %d %d %e %e %e \n", ion, ionb,isym, nsym, xtal[0],xtal[1], xtal[2]);
-                rmg_error_handler(__FILE__, __LINE__, "Exiting.\n");
+                rmg::printlog("\n Equivalent atom not found %d %d %d %d %e %e %e \n", ion, ionb,isym, nsym, xtal[0],xtal[1], xtal[2]);
+                rmg::error("Exiting.\n");
             }
         }
     }
 
+    //remove the symmetry operaion which break constrained relaxation
+    {
+        bool sym_break;
+        for(int isym = nsym_atom-1; isym > 0; isym--)
+        {
+            sym_break=false;
+
+            for (int ion1 = 0; ion1 < ct.num_ions; ion1++)
+            {
+                int ion2 = sym_atom[isym * ct.num_ions + ion1];
+                if(ion1 == ion2 ) continue;
+                int move1 = (Atoms[ion1].movable[0]<<2) + (Atoms[ion1].movable[1]<<1) + Atoms[ion1].movable[2];
+                int move2 = (Atoms[ion2].movable[0]<<2) + (Atoms[ion2].movable[1]<<1) + Atoms[ion2].movable[2];
+
+                // move = 0: atom fix in all directions
+                // move = 7: atom relax in all directions
+                if( (move1 != move2)  || (move1 > 0 && move1 < 7) )  
+                {
+                    sym_break = true;
+                    break;
+                }
+
+            }
+
+            if(sym_break)
+            {
+                ftau.erase(ftau.begin() + isym *3, ftau.begin() + isym * 3 + 3); 
+                ftau_wave.erase(ftau_wave.begin() + isym *3, ftau_wave.begin() + isym * 3 + 3); 
+                sym_trans.erase(sym_trans.begin() + isym *3, sym_trans.begin() + isym * 3 + 3); 
+                sym_rotate.erase(sym_rotate.begin() + isym *9, sym_rotate.begin() + isym * 9 + 9); 
+                sym_atom.erase(sym_atom.begin() + isym * ct.num_ions, sym_atom.begin() + (isym+1) * ct.num_ions);
+                inv_type.erase(inv_type.begin() + isym, inv_type.begin() + isym + 1);
+                time_rev.erase(time_rev.begin() + isym, time_rev.begin() + isym + 1);
+                translation.erase(translation.begin() + isym *3, translation.begin() + isym * 3 + 3); 
+            }
+        }
+    }
 
     //remove the symmetry operaion which break the symmetry by spin polarization
     if(ct.nspin == 2)
@@ -283,15 +320,15 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
 
         if(ct.verbose && pct.imgpe == 0)
         {
-            rmg_printf("\n sym operation after considering spin polarization# %d",(int) sym_rotate.size()/9);
+            rmg::printlog("\n sym operation after considering spin polarization# %d",(int) sym_rotate.size()/9);
             for(int isym = 0; isym <(int) sym_rotate.size()/9; isym++)
             {
-                rmg_printf("\n symmetry operation # %d:", isym);
+                rmg::printlog("\n symmetry operation # %d:", isym);
                 for(int i = 0; i < 3; i++)
                 {
-                    rmg_printf("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
+                    rmg::printlog("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
                 }
-                rmg_printf("  with translation of (%d %d %d) grids time_rev: %d inv_type: %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], 
+                rmg::printlog("  with translation of (%d %d %d) grids time_rev: %d inv_type: %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], 
                         int(time_rev[isym]), int(inv_type[isym]));
             }
         }
@@ -350,15 +387,15 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
 
         if(ct.verbose && pct.imgpe == 0)
         {
-            rmg_printf("\n sym operation after considering noncollinear spin # %d",(int) sym_rotate.size()/9);
+            rmg::printlog("\n sym operation after considering noncollinear spin # %d",(int) sym_rotate.size()/9);
             for(int isym = 0; isym <(int) sym_rotate.size()/9; isym++)
             {
-                rmg_printf("\n symmetry operation # %d:", isym);
+                rmg::printlog("\n symmetry operation # %d:", isym);
                 for(int i = 0; i < 3; i++)
                 {
-                    rmg_printf("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
+                    rmg::printlog("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
                 }
-                rmg_printf("  with translation of (%d %d %d) grids ", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2]);
+                rmg::printlog("  with translation of (%d %d %d) grids ", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2]);
             }
         }
 
@@ -380,7 +417,8 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
                 }
             }
 
-            if (delta < symprec && time_rev[isym] == time_rev[jsym])
+            //if (delta < symprec && time_rev[isym] == time_rev[jsym])
+            if (delta < symprec)
             {
                 already_in = true;
                 break;
@@ -411,15 +449,15 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
 
     if(ct.verbose && pct.imgpe == 0)
     {
-        rmg_printf("\n sym operation after removing duplicating rotation symmetries with different translation # %d",(int) sym_rotate.size()/9);
+        rmg::printlog("\n sym operation after removing duplicating rotation symmetries with different translation # %d",(int) sym_rotate.size()/9);
         for(int isym = 0; isym <(int) sym_rotate.size()/9; isym++)
         {
-            rmg_printf("\n symmetry operation # %d:", isym);
+            rmg::printlog("\n symmetry operation # %d:", isym);
             for(int i = 0; i < 3; i++)
             {
-                rmg_printf("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
+                rmg::printlog("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
             }
-            rmg_printf("  with translation of (%d %d %d) grids time_rev: %d inv_type: %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], 
+            rmg::printlog("  with translation of (%d %d %d) grids time_rev: %d inv_type: %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], 
                     int(time_rev[isym]), int(inv_type[isym]));
         }
     }
@@ -521,15 +559,15 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
 
     if(ct.verbose && pct.imgpe == 0)
     {
-        rmg_printf("\n sym operation after removing electric field broken %d",(int) sym_rotate.size()/9);
+        rmg::printlog("\n sym operation after removing electric field broken %d",(int) sym_rotate.size()/9);
         for(int isym = 0; isym <(int) sym_rotate.size()/9; isym++)
         {
-            rmg_printf("\n symmetry operation # %d:", isym);
+            rmg::printlog("\n symmetry operation # %d:", isym);
             for(int i = 0; i < 3; i++)
             {
-                rmg_printf("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
+                rmg::printlog("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
             }
-            rmg_printf("  with translation of (%d %d %d) grids time_rev: %d inv_type: %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], 
+            rmg::printlog("  with translation of (%d %d %d) grids time_rev: %d inv_type: %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], 
                     int(time_rev[isym]), int(inv_type[isym]));
         }
     }
@@ -583,7 +621,7 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
     if(nsym > 48)
     {
         std::cout << " too many rotation symmetries nsym = "<< nsym << std::endl;
-        rmg_error_handler(__FILE__, __LINE__, "too many  symmetry .\n");
+        rmg::error("too many  symmetry .\n");
     }
 
     full_sym_rotate.resize(9 * nsym_full);
@@ -673,15 +711,15 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
 
     if(ct.verbose && pct.imgpe == 0)
     {
-        rmg_printf("\n sym operation after real space grid  # %d",(int) sym_rotate.size()/9);
+        rmg::printlog("\n sym operation after real space grid  # %d",(int) sym_rotate.size()/9);
         for(int isym = 0; isym <(int) sym_rotate.size()/9; isym++)
         {
-            rmg_printf("\n symmetry operation # %d:", isym);
+            rmg::printlog("\n symmetry operation # %d:", isym);
             for(int i = 0; i < 3; i++)
             {
-                rmg_printf("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
+                rmg::printlog("\n      %3d  %3d  %3d", sym_rotate[isym * 9 + i *3 + 0],sym_rotate[isym * 9 + i *3 + 1],sym_rotate[isym * 9 + i *3 + 2]);
             }
-            rmg_printf("  with translation of (%d %d %d) grids, time_rev %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], time_rev[isym]);
+            rmg::printlog("  with translation of (%d %d %d) grids, time_rev %d", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2], time_rev[isym]);
         }
     }
 
@@ -695,7 +733,7 @@ Symmetry::Symmetry ( Lattice &L_in, int NX, int NY, int NZ, int density) : L(L_i
     if(n_time_rev == 0 && ct.AFM)
     {
         std::cout << " no AFM symmetry is found from initial spin set up " << std::endl;
-        rmg_error_handler(__FILE__, __LINE__, "no AFM symmetry found Exiting.\n");
+        rmg::error("no AFM symmetry found Exiting.\n");
     }
     rotate_ylm();
     rotate_spin(); 
@@ -759,7 +797,7 @@ void Symmetry::symmetrize_grid_vector(double *object)
 
     /* Call global sums to give everyone the full array */
     size_t length = (size_t)nbasis * 3;
-    BlockAllreduce(da, length, pct.grid_comm);
+    rmg::block_allreduce(da, length, pct.grid_comm);
 
     for(int ix=0;ix < 3 * pbasis;ix++) object[ix] = 0.0;
 
@@ -870,7 +908,7 @@ void Symmetry::symmetrize_grid_object(double *object)
 
     /* Call global sums to give everyone the full array */
     int length = nbasis;
-    GlobalSums ((double *)da, length, pct.grid_comm);
+    rmg::allreduce((double *)da, length, pct.grid_comm);
 
     for(int ix=0;ix < pbasis;ix++) object[ix] = 0.0;
 
@@ -1055,7 +1093,7 @@ void Symmetry::rotate_ylm()
             for(int i = 0; i < 9; i++) work2[i] = sym_rotate[isym*9+i];
             dgemm("N", "N", &three, &three, &three, &one, b, &three, work2, &three, &zero, work1, &three);
             dgemm("N", "T", &three, &three, &three, &one, work1, &three, a, &three, &zero, work2, &three);
-            if(pct.imgpe == 0 && ct.verbose) rmg_printf("\n rotate ylm symm op %d l=%d", isym, l);
+            if(pct.imgpe == 0 && ct.verbose) rmg::printlog("\n rotate ylm symm op %d l=%d", isym, l);
             for(int i = 0; i < 3; i++) 
             {
                 for(int j = 0; j < 3; j++) 
@@ -1080,11 +1118,11 @@ void Symmetry::rotate_ylm()
             dgemm("T", "T", &lm, &lm, &lm, &one, ylm_invert, &lm, ylm_array, &lm, &zero, rot_tem, &lm);
             for (int m1 = 0; m1 < 2*l+1; m1++)
             {
-                if(pct.imgpe == 0 && ct.verbose) rmg_printf("\n ");
+                if(pct.imgpe == 0 && ct.verbose) rmg::printlog("\n ");
                 for (int m2 = 0; m2 < lm; m2++)
                 {
                     rot_ylm[isym][l][m1][m2] = rot_tem[m1 * lm + m2];
-                    if(pct.imgpe == 0 && ct.verbose) rmg_printf(" %7.4f ", rot_ylm[isym][l][m1][m2]);
+                    if(pct.imgpe == 0 && ct.verbose) rmg::printlog(" %7.4f ", rot_ylm[isym][l][m1][m2]);
                 }
             }
 
@@ -1145,9 +1183,9 @@ void Symmetry::rotate_spin()
         }
         if(pct.imgpe == 0 && ct.verbose)
         {
-            rmg_printf("\n\n rotate spin for symm op %d %d %d %d", isym, type_symm(sr), (int)inv_type[isym], (int)time_rev[isym] );
-            for(int i = 0; i < 3; i++) rmg_printf("\n sym %5.2f  %5.2f  %5.2f", sr[i][0], sr[i][1],sr[i][2]);
-            rmg_printf("  with translation of (%d %d %d) grids ", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2]);
+            rmg::printlog("\n\n rotate spin for symm op %d %d %d %d", isym, type_symm(sr), (int)inv_type[isym], (int)time_rev[isym] );
+            for(int i = 0; i < 3; i++) rmg::printlog("\n sym %5.2f  %5.2f  %5.2f", sr[i][0], sr[i][1],sr[i][2]);
+            rmg::printlog("  with translation of (%d %d %d) grids ", ftau[isym*3 + 0],ftau[isym*3 + 1],ftau[isym*3 + 2]);
         }
 
         // improper rotation to proper rotation
@@ -1205,9 +1243,9 @@ void Symmetry::rotate_spin()
             sint = 0.5 * tem;
             if(tem < eps || sint > 1.0 +eps)
             {
-                rmg_printf("\n rotation matrix error: norm = %f \n", tem);
+                rmg::printlog("\n rotation matrix error: norm = %f \n", tem);
                 fflush(NULL);
-                rmg_error_handler(__FILE__, __LINE__, " type of symmetry not defined Exiting.\n");
+                rmg::error(" type of symmetry not defined Exiting.\n");
             }
             axis[0] /= tem;
             axis[1] /= tem;
@@ -1230,9 +1268,9 @@ void Symmetry::rotate_spin()
         }
         else
         {
-            rmg_printf("\n rotation matrix error \n");
+            rmg::printlog("\n rotation matrix error \n");
             fflush(NULL);
-            rmg_error_handler(__FILE__, __LINE__, " type of symmetry not defined Exiting.\n");
+            rmg::error(" type of symmetry not defined Exiting.\n");
         }
 
         angle = 0.5 * angle;
@@ -1259,11 +1297,11 @@ void Symmetry::rotate_spin()
 
         if(pct.imgpe == 0 && ct.verbose)
         {
-            rmg_printf("\n angle: %7.4f  axis: %7.4f %7.4f  %7.4f", angle, axis[0], axis[1], axis[2]);
-            rmg_printf("\n (%7.4f  %7.4f)  ", std::real(rot_spin[isym][0][0]), std::imag(rot_spin[isym][0][0])); 
-            rmg_printf(  " (%7.4f  %7.4f)  ", std::real(rot_spin[isym][0][1]), std::imag(rot_spin[isym][0][1])); 
-            rmg_printf("\n (%7.4f  %7.4f)  ", std::real(rot_spin[isym][1][0]), std::imag(rot_spin[isym][1][0])); 
-            rmg_printf(  " (%7.4f  %7.4f)  ", std::real(rot_spin[isym][1][1]), std::imag(rot_spin[isym][1][1])); 
+            rmg::printlog("\n angle: %7.4f  axis: %7.4f %7.4f  %7.4f", angle, axis[0], axis[1], axis[2]);
+            rmg::printlog("\n (%7.4f  %7.4f)  ", std::real(rot_spin[isym][0][0]), std::imag(rot_spin[isym][0][0])); 
+            rmg::printlog(  " (%7.4f  %7.4f)  ", std::real(rot_spin[isym][0][1]), std::imag(rot_spin[isym][0][1])); 
+            rmg::printlog("\n (%7.4f  %7.4f)  ", std::real(rot_spin[isym][1][0]), std::imag(rot_spin[isym][1][0])); 
+            rmg::printlog(  " (%7.4f  %7.4f)  ", std::real(rot_spin[isym][1][1]), std::imag(rot_spin[isym][1][1])); 
         }
 
     }
@@ -1321,9 +1359,9 @@ int Symmetry::type_symm(double sr[3][3])
     }
     else
     {
-        rmg_printf("\n determinant of the rotation matrix %f\n", det);
+        rmg::printlog("\n determinant of the rotation matrix %f\n", det);
         fflush(NULL);
-        rmg_error_handler(__FILE__, __LINE__, " type of symmetry not defined Exiting.\n");
+        rmg::error(" type of symmetry not defined Exiting.\n");
     }
     return 0; 
 
@@ -1511,7 +1549,7 @@ void Symmetry::symm_nsocc(std::complex<double> *ns_occ_g, int mmax, std::vector<
 
 }
 
-void Symmetry::setgrid(BaseGrid &G, int density)
+void Symmetry::setgrid(rmg::grid &G, int density)
 {
     px_grid = G.get_PX0_GRID(density);
     py_grid = G.get_PY0_GRID(density);
@@ -1567,7 +1605,7 @@ void Symmetry::symmetrize_rho_AFM(double *rho,double *rho_oppo)
 
     /* Call global sums to give everyone the full array */
     size_t length = (size_t)nbasis;
-    BlockAllreduce(da1, length, pct.grid_comm);
+    rmg::block_allreduce(da1, length, pct.grid_comm);
 
     for(int idx = 0; idx < px_grid * py_grid * pz_grid; idx++) rho_oppo[idx] = 0.0;
     for(int isy = 0; isy < nsym; isy++)

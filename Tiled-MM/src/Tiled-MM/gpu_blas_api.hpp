@@ -27,6 +27,10 @@
  */
 #pragma once
 
+#if defined(TILED_MM_SYCL)
+#include <Tiled-MM/gpu_blas_api_sycl.hpp>
+#else
+
 #include <utility>
 #include <stdexcept>
 
@@ -37,7 +41,7 @@
 #include <rocblas/rocblas.h>
 
 #else
-#error Either TILED_MM_CUDA or TILED_MM_ROCM must be defined!
+#error One of TILED_MM_CUDA, TILED_MM_ROCM or TILED_MM_SYCL must be defined!
 #endif
 
 namespace gpu {
@@ -254,3 +258,4 @@ inline auto zgemm(ARGS... args) -> StatusType {
 }  // namespace blas_api
 }  // namespace gpu
 
+#endif // TILED_MM_SYCL

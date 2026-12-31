@@ -80,7 +80,7 @@ template void TradeImages::trade_imagesx_central_local<double>(double*, double*,
 
 
 // Constructor
-TradeImages::TradeImages(BaseGrid *BG, size_t elem_len, bool new_queue_mode, MpiQueue *newQM, int max_coalesce_factor, int images_in)
+TradeImages::TradeImages(rmg::grid *BG, size_t elem_len, bool new_queue_mode, MpiQueue *newQM, int max_coalesce_factor, int images_in)
 {
 
     BaseThread *T = BaseThread::getBaseThread(0);
@@ -117,11 +117,11 @@ TradeImages::TradeImages(BaseGrid *BG, size_t elem_len, bool new_queue_mode, Mpi
      TradeImages::max_alloc = 6 * this->max_images * grid_max1 * grid_max2 * T->get_threads_per_node();
      int retval = MPI_Alloc_mem(sizeof(std::complex<double>) * this->max_alloc , MPI_INFO_NULL, &swbuf1x);
      if(retval != MPI_SUCCESS) {
-         rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Alloc_mem.\n");
+         rmg::error("Error in MPI_Alloc_mem.\n");
      }
      retval = MPI_Alloc_mem(sizeof(std::complex<double>)* this->max_alloc , MPI_INFO_NULL, &swbuf2x);
      if(retval != MPI_SUCCESS) {
-         rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Alloc_mem.\n");
+         rmg::error("Error in MPI_Alloc_mem.\n");
      }
 
      this->local_mode = (this->G->get_PE_X() == 1) && (this->G->get_PE_Y() == 1) && (this->G->get_PE_Z() == 1);
@@ -295,7 +295,7 @@ void TradeImages::trade_imagesx (RmgType * __restrict__ f, RmgType * __restrict_
     alloc = 2 * (xlen + ylen + zlen) * T->get_threads_per_node();
     // Verify that the required memory will fit into the statically allocated storage
     if(alloc > TradeImages::max_alloc)
-        rmg_error_handler (__FILE__, __LINE__, "Not enough memory. This should never happen.");
+        rmg::error("Not enough memory. This should never happen.");
 
 
     /* Load up w with the basic stuff */
@@ -684,7 +684,7 @@ void TradeImages::trade_images (RmgType * mat, int dimx, int dimy, int dimz, int
         alloc = alloc1;
     alloc = alloc * T->get_threads_per_node();
     if(alloc > TradeImages::max_alloc)
-        rmg_error_handler (__FILE__, __LINE__, "Not enough memory. This should never happen.");
+        rmg::error("Not enough memory. This should never happen.");
 
 
     int tid = T->get_thread_tid();
@@ -865,12 +865,6 @@ void TradeImages::trade_images (RmgType * mat, int dimx, int dimy, int dimz, int
     for(int idx = 0;idx < stop;idx++)
         mat[xmax + incx + idx] = swbuf2x_f[tid * stop + idx];
 
-
-    /* For clusters set the boundaries to zero -- this is wrong for the hartree
-     * potential but we'll fix it up later. */
-//    if ((ct.boundaryflag == CLUSTER) || (ct.boundaryflag == SURFACE))
-//        set_bc (mat, dimx, dimy, dimz, 1, 0.0);
-
     if(this->timer_mode) delete RT;
 }
 
@@ -961,14 +955,21 @@ void TradeImages::RMG_MPI_queue_trade(RmgType *buf, int count, int type, int pe_
     qitem.is_completed->store(false);
     BaseThread *T = BaseThread::getBaseThread(0);
     int tid = T->get_thread_tid();
+    int hash = 2003;
     // The actual tag passed to mpi consists of the state index hashed with 2003
     // shifted left 5 bits and the passed tag parameter. 
-    qitem.mpi_tag = ((istate%2003)<<5) + tag;
+    //qitem.mpi_tag = ((istate%11)<<5) + tag;
+    qitem.mpi_tag = ((istate%hash)<<5);
     qitem.target = TradeImages::target_node[pe_x_offset+MAX_CFACTOR][pe_y_offset+1][pe_z_offset+1];
     qitem.type = type;
     qitem.buf = (void *)buf;
     qitem.buflen = sizeof(RmgType)*count;
+    qitem.is_persistent = false;
 
+    if((type == RMG_MPI_IRECV || type == RMG_MPI_ISEND) && T->is_loop_over_states())
+    {
+        qitem.is_persistent = false;
+    }
     // Push it onto the queue
     this->queue->queue[tid]->push(qitem);
 
@@ -998,7 +999,7 @@ void TradeImages::allocate_buffers(double ** &P, int nthreads, int length_per_th
     P = new double * [nthreads];
     int retval = MPI_Alloc_mem(elem_len * nthreads * length_per_thread , MPI_INFO_NULL, &P[0]);
     if(retval != MPI_SUCCESS) {
-        rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Alloc_mem.\n");
+        rmg::error("Error in MPI_Alloc_mem.\n");
     }
     for(int tid = 1;tid < nthreads;tid++) P[tid] = P[tid-1] + factor * length_per_thread;
 #if 0
@@ -1006,7 +1007,7 @@ void TradeImages::allocate_buffers(double ** &P, int nthreads, int length_per_th
     {
         int retval = MPI_Alloc_mem(elem_len * length_per_thread , MPI_INFO_NULL, &P[tid]);
         if(retval != MPI_SUCCESS) {
-            rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Alloc_mem.\n");
+            rmg::error("Error in MPI_Alloc_mem.\n");
         }
     }
 #endif
@@ -1171,6 +1172,7 @@ void TradeImages::trade_imagesx_async (RmgType * __restrict__ f, RmgType * __res
 #endif
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
     int ix, iy, iz, ix1, iy1, iz1, incx, incy, incx0, incy0, index, tim;
     int ixs, iys, ixs2, iys2, c1, c2, c3, idx, idx1, img3;
@@ -1227,7 +1229,7 @@ void TradeImages::trade_imagesx_async (RmgType * __restrict__ f, RmgType * __res
     m0_r_f = (RmgType *)TradeImages::m0_r[0];
 
     if(images > this->max_images) {
-       rmg_error_handler (__FILE__, __LINE__, "Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
+       rmg::error("Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
     }
 
     corner_node_stride = ACTIVE_THREADS * MAX_IMG3; 
@@ -1577,7 +1579,7 @@ void TradeImages::trade_imagesx_async (RmgType * __restrict__ f, RmgType * __res
     // Wait for all the recvs to finish
     if(tid == 0) {
         retval = MPI_Waitall(26, TradeImages::rreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -1781,7 +1783,7 @@ void TradeImages::trade_imagesx_async (RmgType * __restrict__ f, RmgType * __res
     // Finally wait for all the sends to finish
     if(tid == 0) {
         retval = MPI_Waitall(26, TradeImages::sreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -1801,6 +1803,7 @@ void TradeImages::trade_imagesx_central_async (RmgType * __restrict__ f, RmgType
 
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
     int ix, iy, iz, incx, incy, incx0, incy0, index, tim;
     int ixs, iys, ixs2, iys2, c1, idx;
@@ -1825,7 +1828,7 @@ void TradeImages::trade_imagesx_central_async (RmgType * __restrict__ f, RmgType
 
 
     if(images > this->max_images) {
-       rmg_error_handler (__FILE__, __LINE__, "Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
+       rmg::error("Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
     }
 
 
@@ -1976,7 +1979,7 @@ void TradeImages::trade_imagesx_central_async (RmgType * __restrict__ f, RmgType
     // Wait for all the recvs to finish
     if(tid == 0) {
         retval = MPI_Waitall(6, TradeImages::rreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -2055,7 +2058,7 @@ void TradeImages::trade_imagesx_central_async (RmgType * __restrict__ f, RmgType
     // Finally wait for all the sends to finish
     if(tid == 0) {
         retval = MPI_Waitall(6, TradeImages::sreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -2067,7 +2070,7 @@ template <typename RmgType>
 void TradeImages::trade_imagesx_central_async_managed (RmgType * __restrict__ f, RmgType * __restrict__ w, int dimx, int dimy, int dimz, int images)
 {
     if(images > this->max_images) {
-       rmg_error_handler (__FILE__, __LINE__, "Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
+       rmg::error("Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
     }
 
     BaseThread *T = BaseThread::getBaseThread(0);
@@ -2075,6 +2078,7 @@ void TradeImages::trade_imagesx_central_async_managed (RmgType * __restrict__ f,
     if(tid < 0) tid = 0;
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
     int ix, iy, iz, index;
     int ixs, iys, ixs2, iys2, c1, idx;
@@ -2504,6 +2508,7 @@ void TradeImages::trade_images1_async (RmgType * f, int dimx, int dimy, int dimz
 
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
     int ix, iy, iz, incx, incy, index;
     int ixs2, iys2, c1, c2, c3, idx, idx1;
@@ -2843,7 +2848,7 @@ void TradeImages::trade_images1_async (RmgType * f, int dimx, int dimy, int dimz
     // Wait for all the recvs to finish
     if(tid == 0) {
         retval = MPI_Waitall(26, TradeImages::rreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -3010,7 +3015,7 @@ void TradeImages::trade_images1_async (RmgType * f, int dimx, int dimy, int dimz
     // Finally wait for all the sends to finish
     if(tid == 0) {
         retval = MPI_Waitall(26, TradeImages::sreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -3031,6 +3036,7 @@ void TradeImages::trade_images1_central_async (RmgType * f, int dimx, int dimy, 
 
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
     int ix, iy, iz, incx, incy, index;
     int ixs2, iys2, c1, idx;
@@ -3176,7 +3182,7 @@ void TradeImages::trade_images1_central_async (RmgType * f, int dimx, int dimy, 
     // Wait for all the recvs to finish
     if(tid == 0) {
         retval = MPI_Waitall(6, TradeImages::rreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -3255,7 +3261,7 @@ void TradeImages::trade_images1_central_async (RmgType * f, int dimx, int dimy, 
     // Finally wait for all the sends to finish
     if(tid == 0) {
         retval = MPI_Waitall(6, TradeImages::sreqs, MPI_STATUSES_IGNORE);
-        if(retval != MPI_SUCCESS) rmg_error_handler (__FILE__, __LINE__, "Error in MPI_Waitall.\n");
+        if(retval != MPI_SUCCESS) rmg::error("Error in MPI_Waitall.\n");
     }
     T->thread_barrier_wait(false);
 
@@ -3273,6 +3279,7 @@ void TradeImages::trade_images1_central_async_managed (RmgType * f, int dimx, in
     if(tid < 0) tid = 0;
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
 
     int ix, iy, iz, incx, incy, index;
@@ -3640,6 +3647,7 @@ void TradeImages::trade_images1_async_managed (RmgType * f, int dimx, int dimy, 
     if(tid < 0) tid = 0;
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
 
     int ix, iy, iz, index;
@@ -4183,6 +4191,7 @@ void TradeImages::trade_images_async_managed (RmgType * mat, int dimx, int dimy,
     if(tid < 0) tid = 0;
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
 
     int idx;
 
@@ -4370,7 +4379,7 @@ void TradeImages::trade_imagesx_async_managed (RmgType * __restrict__ f, RmgType
 {
 
     if(images > this->max_images) {
-       rmg_error_handler (__FILE__, __LINE__, "Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
+       rmg::error("Images count too high in trade_imagesx_async. Modify and recompile may be required.\n");
     }
 
     int incx, incy, incx0, incy0, tim;
@@ -4383,6 +4392,7 @@ void TradeImages::trade_imagesx_async_managed (RmgType * __restrict__ f, RmgType
     int tid = T->get_thread_tid();
     int istate = T->get_thread_basetag();
     MPI_Comm grid_comm = T->get_unique_comm(istate);
+//    grid_comm = this->comm;
     if(tid < 0) tid = 0;
 
     std::atomic_bool is_completed_r[6];

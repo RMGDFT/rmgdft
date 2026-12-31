@@ -48,16 +48,39 @@
 #include "Kpoint.h"
 #include "RmgException.h"
 #include "blas.h"
-#include "ErrorFuncs.h"
+
 #include "GpuAlloc.h"
 #include "OrbitalProfile.h"
+#include "rmgthreads.h"
 
-extern "C" void zaxpy(int *n, std::complex<double> *alpha, std::complex<double> *x, int *incx, std::complex<double> *y, int *incy);
 
-template Kpoint<double>::Kpoint(KSTRUCT &kpin, int, MPI_Comm, BaseGrid *, TradeImages *, Lattice *, std::unordered_map<std::string, InputKey *>& ControlMap);
-template Kpoint<std::complex <double> >::Kpoint(KSTRUCT &kpin, int, MPI_Comm, BaseGrid *, TradeImages *, Lattice *, std::unordered_map<std::string, InputKey *>& ControlMap);
+template Kpoint<double>::Kpoint(KSTRUCT &kpin, int, MPI_Comm, rmg::grid *, TradeImages *, Lattice *, std::unordered_map<std::string, InputKey *>& ControlMap);
+template Kpoint<std::complex <double> >::Kpoint(KSTRUCT &kpin, int, MPI_Comm, rmg::grid *, TradeImages *, Lattice *, std::unordered_map<std::string, InputKey *>& ControlMap);
 template void Kpoint<double>::set_pool(double *pool);
 template void Kpoint<std::complex <double> >::set_pool(std::complex<double> *pool);
+// Warn (once) when the input gives fewer unoccupied states than the default rule: 10 or 20% of the occupied
+// states, whichever is larger, and at least the estimate from the atomic configurations. With the multigrid
+// solver the unoccupied states are a buffer for the ones that matter and, through random_unoccupied_start,
+// what lets the solver find states the atomic orbitals miss; with few of them the SCF can be slower and in
+// metals or high symmetry cells converge to a wrong, higher energy state.
+static void WarnFewUnoccupied(int given, int rule, int rec, const char *source)
+{
+    static bool done = false;          // init_states runs for every k-point
+    int def = std::max(rule, rec);
+    if(done || given >= def || pct.imgpe != 0) return;
+    done = true;
+    if(ct.kohn_sham_solver != MULTIGRID_SOLVER) return;
+    rmg::printlog("WARNING: %s gives %d unoccupied states, fewer than the default of %d. With the multigrid solver "
+                  "fewer unoccupied states can slow the SCF and, in metals or high symmetry cells, let it converge "
+                  "to a wrong (higher energy) state. The default number of unoccupied states is the most reliable.\n",
+                  source, given, def);
+    if(given < 8)
+        rmg::printlog("WARNING: with fewer than 8 unoccupied states the multigrid solver has very few states with "
+                      "which to find states that the LCAO start misses.\n");
+    if(!ct.random_unoccupied_start)
+        rmg::printlog("WARNING: random_unoccupied_start is off.\n");
+}
+
 template void Kpoint<double>::init_states(void);
 template void Kpoint<std::complex <double> >::init_states(void);
 template int Kpoint<double>::get_nstates(void);
@@ -83,32 +106,33 @@ template void Kpoint<double>::DeleteNvmeArrays(void);
 template void Kpoint<std::complex <double> >::DeleteNvmeArrays(void);
 template void Kpoint<double>::ClearPotentialAcceleration(void);
 template void Kpoint<std::complex <double> >::ClearPotentialAcceleration(void);
+template void Kpoint<std::complex <double> >::save_sint(void);
+template void Kpoint<double>::save_sint(void);
+template void Kpoint<std::complex <double> >::restore_sint(void);
+template void Kpoint<double>::restore_sint(void);
 
 
-template <class KpointType> Kpoint<KpointType>::Kpoint(KSTRUCT &kpin, int kindex, MPI_Comm newcomm, BaseGrid *newG, TradeImages *newT, Lattice *newL, std::unordered_map<std::string, InputKey *>& ControlMap) : kp(kpin), ControlMap(ControlMap)
+template <class KpointType> Kpoint<KpointType>::Kpoint(KSTRUCT &kpin, int kindex, MPI_Comm newcomm, rmg::grid *newG, TradeImages *newT, Lattice *newL, std::unordered_map<std::string, InputKey *>& ControlMap) : kp(kpin), ControlMap(ControlMap)
 {
 
     this->grid_comm = newcomm;
     this->kidx = kindex;
     this->nl_weight = NULL;
-#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     this->nl_weight_gpu = NULL;
-#endif
     this->orbital_weight = NULL;
     this->BetaProjector = NULL;
     this->OrbitalProjector = NULL;
     this->ldaU = NULL;
     this->newsint_local = NULL;
+    this->oldsint_local = NULL;
     this->orbitalsint_local = NULL;
-    this->nvme_weight_fd = -1;
-    this->nvme_ldaU_fd = -1;
     this->G = newG;
     this->T = newT;
     this->L = newL;
     this->pbasis = this->G->get_P0_BASIS(1);
     this->pbasis_noncoll = ct.noncoll_factor * this->pbasis;
     this->stress_factor = 1;
-    if(ct.stress || ct.LOPTICS || ct.forceflag == TDDFT) this->stress_factor = 4;
+    if(ct.stress || ct.LOPTICS || ct.forceflag == TDDFT || ct.forceflag == TDDFT_CVE) this->stress_factor = 4;
 
     // This is a boost pool per thread allocator used in MgEigState. It makes it easy
     // to change the type of the underlying memory (cpu, cuda, hip) by modifying
@@ -166,7 +190,7 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
     {
         repeat_occ =( (strcmp(ct.occupation_str_spin_up, "") != 0) && (strcmp(ct.occupation_str_spin_down, "")!= 0) );
         if( (strcmp(ct.occupation_str_spin_up, "") != 0) + (strcmp(ct.occupation_str_spin_down, "")!= 0) == 1 )
-                rmg_error_handler (__FILE__, __LINE__, "Fixed occupation for both spin up and down must be specified !!!");
+                rmg::error("Fixed occupation for both spin up and down must be specified !!!");
         tbuf[0] = ct.occupation_str_spin_up;
         tbuf[1] = ct.occupation_str_spin_down;
         num_states_spf[0] = 0;
@@ -194,10 +218,15 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
             {
                 count_states[idx] += n;
                 if (nocc[idx] == MAX_NOCC)
-                    rmg_error_handler (__FILE__, __LINE__, "Too many blocks in repeat count for state occupations");
+                    rmg::error("Too many blocks in repeat count for state occupations");
                 /* two block example  3 1.0  4 0.0*/
                 occ[nocc[idx] + MAX_NOCC * idx].n = n;
                 occ[nocc[idx] + MAX_NOCC * idx].occ = strtod (tbuf[idx], &tbuf[idx]);
+                // A noncollinear state is a spinor that holds at most one electron.
+                if(ct.noncoll && (occ[nocc[idx] + MAX_NOCC * idx].occ > 1.0 + 1.0e-10))
+                    rmg::error("Noncollinear and spin-orbit states are spinors with occupations of at most 1.0 "
+                               "but states_count_and_occupation contains a larger value. Double the state counts and "
+                               "halve the occupations used for the equivalent collinear calculation. Terminating.\n");
                 ct.nel += n * occ[nocc[idx] + MAX_NOCC * idx].occ;
                 if(idx == 0)ct.nel_up += n * occ[nocc[idx] + MAX_NOCC * idx].occ;
                 if(idx == 1)ct.nel_down += n * occ[nocc[idx] + MAX_NOCC * idx].occ;
@@ -210,17 +239,18 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
 
         if ( (nspin_occ == 2) && (num_states_spf[0] != num_states_spf[1]) )
         {
-            rmg_printf("number of states for spin up: %d, number of states for spin down %d\n", num_states_spf[0], num_states_spf[1]);
-            rmg_error_handler(__FILE__, __LINE__, "num_of_states_spin_up not equal to num_states_spin_down, you are wasting memory address for extra STATE structures !");
+            rmg::printlog("number of states for spin up: %d, number of states for spin down %d\n", num_states_spf[0], num_states_spf[1]);
+            rmg::error("num_of_states_spin_up not equal to num_states_spin_down, you are wasting memory address for extra STATE structures !");
         }
 
-        int total_occ_states = std::round(ct.nel / (double)ct.nspin);
-        if(num_states_spf[0] < (total_occ_states + P.rec_unoccupied))
-        {
-            num_states_spf[0] = total_occ_states + P.rec_unoccupied;
-            num_states_spf[1] = total_occ_states + P.rec_unoccupied;
-        }
+        // The state count given in the occupation string is used as it is; a warning is printed when it
+        // gives fewer unoccupied states than the default rule (below).
+        double divisor = 2.0 / ct.noncoll_factor;
+        int total_occ_states = std::round(ct.nel / divisor);
+        int given_unocc = num_states_spf[0] - total_occ_states;
         ct.background_charge = ct.nel - ct.ionic_charge;
+        WarnFewUnoccupied(given_unocc, std::max(10, int(ct.nel * 0.5 * 0.2)), P.rec_unoccupied,
+                          "the occupation string (states_count_and_occupation)");
 
     }
     else     /* in case no fixed occupations available, calculate number of states */
@@ -228,9 +258,20 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
         ct.nel = ct.ionic_charge + ct.background_charge;
         if(ct.num_unocc_states < 0)
         {
-            // num of unocc states set to 10 or 10% which is larger
-            ct.num_unocc_states = std::max(10, int(ct.nel * 0.5 * 0.1) );
+            // num of unocc states set to 10 or 20% of the occupied states, whichever is larger, and at
+            // least the estimate from the atomic configurations (OrbitalProfile: empty d and f shells).
+            // The multigrid solver converges the states near the top of the subspace poorly, so the
+            // unoccupied states need a buffer above the ones that matter. With too few the SCF slows down
+            // and its path depends on round-off (AlN, 128 occupied states: with 16 unoccupied the highest
+            // empty states were off by up to 0.1 eV and the SCF needed 18 to 38 steps to 1e-10 Ha from run
+            // to run; with 32 it needed 15 or 16).
+            ct.num_unocc_states = std::max(10, int(ct.nel * 0.5 * 0.2) );
             ct.num_unocc_states = std::max(ct.num_unocc_states, P.rec_unoccupied);
+        }
+        else
+        {
+            WarnFewUnoccupied(ct.num_unocc_states, std::max(10, int(ct.nel * 0.5 * 0.2)), P.rec_unoccupied,
+                              "unoccupied_states_per_kpoint");
         }
 
 
@@ -256,28 +297,55 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
     // Adjust num_states to be an integral multiple of pct.coalesce_factor*active_threas.
     // Whatever value is used for active threads here
     // must match the value used in MgridSubspace
-    int active_threads = ct.MG_THREADS_PER_NODE;
-    if(ct.mpi_queue_mode) active_threads--;
-    if(active_threads < 1) active_threads = 1;
+    int active_threads = rmg::get_active_threads();
     int states_div = (ct.num_states / (active_threads*pct.coalesce_factor)) * active_threads*pct.coalesce_factor;
     int states_rem = ct.num_states % (active_threads*pct.coalesce_factor);
     if(states_rem) ct.num_states = states_div + (active_threads*pct.coalesce_factor);
 
-    // Autoset if needed.
-    if(ct.non_local_block_size <= 0)
+    // Set up non_local blocks and ortho blocks. Autoset if needed.
+    int schunks = ct.num_states / (active_threads*pct.coalesce_factor);
+    if(ct.num_states < 128)
     {
-        if(ct.num_states < 128)
-            ct.non_local_block_size = ct.num_states;
-        else if(ct.num_states >= 128 && ct.num_states < 256)
-            ct.non_local_block_size = ct.num_states/2;
-        else if(ct.num_states >= 256)
-            ct.non_local_block_size = ct.num_states/3;
+        this->ortho_block_sizes.emplace_back(ct.num_states);
     }
-
-    int block_div = (ct.non_local_block_size / (active_threads * pct.coalesce_factor)) * active_threads*pct.coalesce_factor;
-;
-    int block_rem = ct.non_local_block_size % (active_threads*pct.coalesce_factor);
-    if(block_rem) ct.non_local_block_size =  block_div + (active_threads*pct.coalesce_factor);
+    else if(ct.num_states >= 128 && ct.num_states < 256)
+    {
+        schunks = schunks / 2;
+        this->ortho_block_sizes.emplace_back(schunks*(active_threads*pct.coalesce_factor));
+        if(schunks % 2) schunks++;
+        this->ortho_block_sizes.emplace_back(schunks*(active_threads*pct.coalesce_factor));
+    }
+    else if(ct.num_states >= 256)
+    {
+        schunks = schunks / 3;
+        this->ortho_block_sizes.emplace_back(schunks*(active_threads*pct.coalesce_factor));
+        switch(schunks % 3)
+        {
+            case 0:
+                this->ortho_block_sizes.emplace_back(schunks*(active_threads*pct.coalesce_factor));
+                this->ortho_block_sizes.emplace_back(schunks*(active_threads*pct.coalesce_factor));
+                break;
+            case 1:
+                this->ortho_block_sizes.emplace_back((schunks+1)*(active_threads*pct.coalesce_factor));
+                this->ortho_block_sizes.emplace_back(schunks*(active_threads*pct.coalesce_factor));
+                break;
+            case 2:
+                this->ortho_block_sizes.emplace_back((schunks+1)*(active_threads*pct.coalesce_factor));
+                this->ortho_block_sizes.emplace_back((schunks+1)*(active_threads*pct.coalesce_factor));
+                break;
+        }
+    }
+    // non_local_block_size: automatic (about a third of the states) unless set in the input file,
+    // in which case the input value is kept, rounded up to a multiple of
+    // active_threads*coalesce_factor. The input value is captured on the first call, since this
+    // function runs for every k-point and overwrites ct.non_local_block_size. Hybrid functionals
+    // and the davidson solver use all states regardless (Init).
+    static const int input_block_size = ct.non_local_block_size;
+    const int block_mult = active_threads*pct.coalesce_factor;
+    if(input_block_size > 0)
+        ct.non_local_block_size = ((input_block_size + block_mult - 1) / block_mult) * block_mult;
+    else
+        ct.non_local_block_size = (schunks + 1) * block_mult;
 
     // When LCAO init is selected we may use more orbitals during the initialization
     // than during the rest of the run so we need to count the number of atomic orbitals
@@ -296,6 +364,11 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
     if (Verify ("start_mode", "Modified LCAO Start", ControlMap)) {
         ct.init_states = ct.num_states + ct.extra_random_lcao_states;
     }
+
+    // Pad init_states to be an integral multiple of active_threads*pct.coalesce_factor too
+    states_div = (ct.init_states / (active_threads*pct.coalesce_factor)) * active_threads*pct.coalesce_factor;
+    states_rem = ct.init_states % (active_threads*pct.coalesce_factor);
+    if(states_rem) ct.init_states = states_div + (active_threads*pct.coalesce_factor);
 
     ct.run_states = ct.num_states;
 
@@ -319,7 +392,13 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
     if(ct.forceflag == BAND_STRUCTURE) ct.max_states = std::max(ct.max_states, 3*ct.num_states);
     ct.max_states = std::max(ct.max_states, 2*ct.num_states);
 
-
+    int root_pes = static_cast<int>(std::ceil(sqrt((double)pct.grid_npes)));
+    int nb = ct.run_states / ct.scalapack_block_factor;
+    while((root_pes > nb) && (ct.scalapack_block_factor > 2))
+    {
+        ct.scalapack_block_factor /= 2;
+        nb = ct.run_states / ct.scalapack_block_factor;
+    } 
     /* Allocate memory for the state structures */
     this->Kstates.resize(2*ct.max_states);
     this->nstates = ct.init_states;
@@ -429,6 +508,17 @@ template <class KpointType> int Kpoint<KpointType>::get_nstates(void)
 template <class KpointType> int Kpoint<KpointType>::get_index(void)
 {
     return this->kidx;
+}
+
+template <class KpointType> void Kpoint<KpointType>::save_sint(void)
+{   
+    if(oldsint_local)
+        std::copy(this->newsint_local, this->newsint_local+this->sint_alloc, this->oldsint_local);
+}
+template <class KpointType> void Kpoint<KpointType>::restore_sint(void)
+{   
+    if(oldsint_local)
+        std::copy(this->oldsint_local, this->oldsint_local+this->sint_alloc, this->newsint_local);
 }
 
 
@@ -716,7 +806,7 @@ template <class KpointType> void Kpoint<KpointType>::orthogonalize(double *tpsi)
 
                         nidx++;
                         if (nidx >= num_nonloc_ions)
-                            rmg_error_handler(__FILE__,__LINE__,"Could not find matching entry in nonloc_ions_list for owned ion");
+                            rmg::error("Could not find matching entry in nonloc_ions_list for owned ion");
 
                     } while (nonloc_ions_list[nidx] != oion);
 
@@ -751,7 +841,7 @@ template <class KpointType> void Kpoint<KpointType>::orthogonalize(double *tpsi)
             /*Sum coefficients over all processors */
             if (length)
             {
-                global_sums (&cR[ist1 + 1], &length, grid_comm);
+                rmg::allreduce(&cR[ist1 + 1], length, grid_comm);
             }
             /*Update wavefunctions */
             for (int ist2 = ist1 + 1; ist2 < this->nstates; ist2++) {
@@ -871,7 +961,7 @@ template <class KpointType> void Kpoint<KpointType>::orthogonalize(std::complex<
 
                         nidx++;
                         if (nidx >= num_nonloc_ions)
-                            rmg_error_handler(__FILE__,__LINE__,"Could not find matching entry in pct.nonloc_ions_list for owned ion");
+                            rmg::error("Could not find matching entry in pct.nonloc_ions_list for owned ion");
 
                     } while (nonloc_ions_list[nidx] != oion);
 
@@ -912,8 +1002,8 @@ template <class KpointType> void Kpoint<KpointType>::orthogonalize(std::complex<
             /*Sum coefficients over all processors */
             if (length)
             {
-                global_sums (&cR[ist1 + 1], &length, grid_comm);
-                global_sums (&cI[ist1 + 1], &length, grid_comm);
+                rmg::allreduce(&cR[ist1 + 1], length, grid_comm);
+                rmg::allreduce(&cI[ist1 + 1], length, grid_comm);
             }
             /*Update wavefunctions */
             for (int ist2 = ist1 + 1; ist2 < this->nstates; ist2++) {
@@ -966,7 +1056,7 @@ template <class KpointType> void Kpoint<KpointType>::get_ion_orbitals(ION *iptr,
     std::complex<double> *gbptr = (std::complex<double> *)fftw_malloc(sizeof(std::complex<double>) * pbasis);
 
     if ((beptr == NULL) || (gbptr == NULL))
-        rmg_error_handler (__FILE__, __LINE__, "can't allocate memory\n");
+        rmg::error("can't allocate memory\n");
 
     std::complex<double> *fftw_phase = new std::complex<double>[pbasis];
 
@@ -1047,7 +1137,7 @@ template <class KpointType> void Kpoint<KpointType>::get_orbitals(KpointType *or
     std::complex<double> *gbptr = (std::complex<double> *)fftw_malloc(sizeof(std::complex<double>) * pbasis);
 
     if ((beptr == NULL) || (gbptr == NULL))
-        rmg_error_handler (__FILE__, __LINE__, "can't allocate memory\n");
+        rmg::error("can't allocate memory\n");
 
     std::complex<double> *fftw_phase = new std::complex<double>[pbasis];
 
@@ -1067,7 +1157,7 @@ template <class KpointType> void Kpoint<KpointType>::get_orbitals(KpointType *or
         FindPhaseKpoint (this->kp.kvec, nlxdim, nlydim, nlzdim, this->BetaProjector->nlcrds[ion].data(), fftw_phase, false);
 
         /*Temporary pointer to the already calculated forward transform */
-        fptr = (std::complex<double> *)&sp->forward_orbital[this->kidx * sp->num_orbitals * pbasis];
+        fptr = (std::complex<double> *)&sp->forward_orbital[0][this->kidx * sp->num_orbitals * pbasis];
 
         /* Loop over atomic orbitals */
         for (int ip = 0; ip < sp->num_orbitals; ip++)
@@ -1117,86 +1207,65 @@ template <class KpointType> void Kpoint<KpointType>::get_nlop(int projector_type
     this->BetaProjector = new Projector<KpointType>(projector_type, ct.max_nl, BETA_PROJECTOR);
     int num_nonloc_ions = this->BetaProjector->get_num_nonloc_ions();
 
-    if(ct.nvme_weights)
-    {
-        if(nvme_weight_fd != -1) close(nvme_weight_fd);
-
-        nvme_weight_path = ct.nvme_weights_path + std::string("rmg_weight") + std::to_string(pct.spinpe) + "_" +
-            std::to_string(pct.kstart + this->kidx) + "_" + std::to_string(pct.gridpe);
-        nvme_weight_fd = FileOpenAndCreate(nvme_weight_path, O_RDWR|O_CREAT|O_TRUNC, (mode_t)0600);
-    }
-
     this->nl_weight_size = (size_t)this->BetaProjector->get_num_tot_proj() * (size_t)this->pbasis + 128;
-    ct.beta_alloc[0] = this->nl_weight_size * sizeof(KpointType);
+    ct.beta_alloc[0] = this->stress_factor * this->nl_weight_size * sizeof(KpointType);
     MPI_Allreduce(&ct.beta_alloc[0], &ct.beta_alloc[1], 1, MPI_LONG, MPI_MIN, grid_comm);
     MPI_Allreduce(&ct.beta_alloc[0], &ct.beta_alloc[2], 1, MPI_LONG, MPI_MAX, grid_comm);
     MPI_Allreduce(MPI_IN_PLACE, &ct.beta_alloc[0], 1, MPI_LONG, MPI_SUM, grid_comm);
-    ct.beta_alloc[0] *= (size_t)(ct.num_kpts_pe * pct.pe_kpoint * ct.nspin);
-    ct.beta_alloc[1] *= (size_t)(ct.num_kpts_pe * pct.pe_kpoint * ct.nspin);
-    ct.beta_alloc[2] *= (size_t)(ct.num_kpts_pe * pct.pe_kpoint * ct.nspin);
+    // Min and max are per MPI task. The total is over all the grid communicators (k-point and spin groups).
+    int img_npes;
+    MPI_Comm_size(pct.img_comm, &img_npes);
+    ct.beta_alloc[0] *= (size_t)ct.num_kpts_pe * (size_t)(img_npes / pct.grid_npes);
+    ct.beta_alloc[1] *= (size_t)ct.num_kpts_pe;
+    ct.beta_alloc[2] *= (size_t)ct.num_kpts_pe;
 
     // when we calculate stress, we need beta and x*beta, y*beta, z*beta, so that allocate memory for 4 timrs of nl_weight_size
 
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
-    gpuError_t custat;
-    // Managed memory is faster when gpu memory is not constrained but 
-    // pinned memory works better when it is constrained.
-    if(ct.pin_nonlocal_weights)
+    this->nl_weight = (KpointType *)RmgMallocHost(stress_factor * this->nl_weight_size * sizeof(KpointType));
+    // nl_weight_gpu is nl_weight itself when the projectors stay on the host.
+    this->nl_weight_gpu = this->nl_weight;
+    if(!ct.projectors_on_host)
     {
-        custat = gpuMallocHost((void **)&this->nl_weight, stress_factor * this->nl_weight_size * sizeof(KpointType));
-        RmgGpuError(__FILE__, __LINE__, custat, "Error: gpuMallocHost failed.\n");
-    }
-    else
-    {
-        this->nl_weight = (KpointType *)RmgMallocHost(stress_factor * this->nl_weight_size * sizeof(KpointType));
-#if CUDA_ENABLED
-        int _device = -1;
-        gpuGetDevice(&_device);
-#if CUDA_VERSION_MAJOR >= 13
-        struct cudaMemLocation device = {
-                .type = cudaMemLocationTypeDevice,
-                .id = _device,
-        };
+        size_t weight_bytes = stress_factor * this->nl_weight_size * sizeof(KpointType);
+        this->nl_weight_gpu = NULL;
+#if HIP_ENABLED
+        bool alloc_ok = (hipMalloc((void **)&this->nl_weight_gpu, weight_bytes) == hipSuccess);
+#elif CUDA_ENABLED
+        bool alloc_ok = (cudaMalloc((void **)&this->nl_weight_gpu, weight_bytes) == cudaSuccess);
 #else
-        int device = _device;
+        this->nl_weight_gpu = (KpointType *)sycl::malloc_device(weight_bytes, ct.sycl_Q);
+        bool alloc_ok = (this->nl_weight_gpu != NULL);
 #endif
-        cudaMemAdvise ( this->nl_weight, stress_factor * this->nl_weight_size * sizeof(KpointType), cudaMemAdviseSetReadMostly, device);
-        custat = gpuMalloc((void **)&this->nl_weight_gpu, stress_factor * this->nl_weight_size * sizeof(KpointType));
-        RmgGpuError(__FILE__, __LINE__, custat, "Error: gpuMalloc failed.\n");
-#elif HIP_ENABLED
-        int device = -1;
-        gpuGetDevice(&device);
-        hipMemAdvise ( this->nl_weight, stress_factor * this->nl_weight_size * sizeof(KpointType), hipMemAdviseSetReadMostly, device);
-        custat = gpuMalloc((void **)&this->nl_weight_gpu, stress_factor * this->nl_weight_size * sizeof(KpointType));
-        RmgGpuError(__FILE__, __LINE__, custat, "Error: gpuMalloc failed.\n");
-#elif SYCL_ENABLED
-        custat = gpuMalloc((void **)&this->nl_weight_gpu, stress_factor * this->nl_weight_size * sizeof(KpointType));
-
-#endif
+        if(!alloc_ok || !this->nl_weight_gpu)
+        {
+            char msg[512];
+            snprintf(msg, sizeof(msg),
+                "The nonlocal projectors need %.1f GB of GPU memory per k-point on this GPU and the allocation failed. "
+                "Use more GPUs, or set projectors_on_host = \"true\" and use_cublasxt = \"true\" to keep them in "
+                "host memory (slower).\n", (double)weight_bytes / 1.0e9);
+            rmg::error(msg);
+        }
     }
     for(size_t idx = 0;idx < stress_factor * this->nl_weight_size;idx++) this->nl_weight[idx] = 0.0;
 #else
-    if(ct.nvme_weights)
-    {
-        this->nl_weight = (KpointType *)CreateMmapArray(nvme_weight_fd, this->nl_weight_size*sizeof(KpointType));
-        if(!this->nl_weight) rmg_error_handler(__FILE__,__LINE__,"Error: CreateMmapArray failed for weights. \n");
-        madvise(this->nl_weight, stress_factor * this->nl_weight_size*sizeof(KpointType), MADV_NORMAL);
-    }
-    else
-    {
-        this->nl_weight = new KpointType[stress_factor * this->nl_weight_size]();
-    }
+    this->nl_weight = new KpointType[stress_factor * this->nl_weight_size]();
+    this->nl_weight_gpu = this->nl_weight;
 #endif
 
     int factor = 2;
     if(ct.is_gamma) factor = 1; 
-    size_t sint_alloc = (size_t)(factor * num_nonloc_ions * this->BetaProjector->get_pstride() * ct.noncoll_factor);
+    sint_alloc = (size_t)(factor * num_nonloc_ions * this->BetaProjector->get_pstride() * ct.noncoll_factor);
     sint_alloc *= (size_t)ct.max_states;
     sint_alloc += 16;    // In case of lots of vacuum make sure something is allocated otherwise allocation routine may fail
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     this->newsint_local = (KpointType *)RmgMallocHost(sint_alloc * sizeof(KpointType));
+    if(ct.forceflag == TDDFT_CVE)
+        this->oldsint_local = (KpointType *)RmgMallocHost(sint_alloc * sizeof(KpointType));
 #else
     this->newsint_local = new KpointType[sint_alloc]();
+    if(ct.forceflag == TDDFT_CVE)
+        this->oldsint_local = new KpointType[sint_alloc]();
 #endif
 
     MPI_Barrier(grid_comm);
@@ -1209,31 +1278,23 @@ template <class KpointType> void Kpoint<KpointType>::reset_beta_arrays(void)
 
     if (this->nl_weight != NULL) {
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
-        if(ct.pin_nonlocal_weights)
-        {
-            gpuFreeHost(this->nl_weight);
-        }
-        else
-        {
-            gpuFreeHost(this->nl_weight);
-            gpuFree(this->nl_weight_gpu);
-        }
+        if(this->nl_weight_gpu != this->nl_weight) gpuFree(this->nl_weight_gpu);
+        this->nl_weight_gpu = NULL;
+        gpuFreeHost(this->nl_weight);
         if (this->newsint_local)
             RmgFreeHost(this->newsint_local);
+        if (this->oldsint_local)
+            RmgFreeHost(this->oldsint_local);
 #else
-        if(ct.nvme_weights)
-        {
-            munmap(this->nl_weight, stress_factor * this->nl_weight_size*sizeof(double));
-        }
-        else
-        {
-            delete [] this->nl_weight;
-        }
+        delete [] this->nl_weight;
+        this->nl_weight_gpu = NULL;
         if (this->newsint_local)
             delete [] this->newsint_local;
+        if (this->oldsint_local)
+            delete [] this->oldsint_local;
 #endif
         this->nl_weight = NULL;
-        this->newsint_local = NULL;
+        this->oldsint_local = NULL;
     }
 
 }
@@ -1247,15 +1308,8 @@ template <class KpointType> void Kpoint<KpointType>::reset_orbital_arrays(void)
         RmgFreeHost(this->orbital_weight);
         RmgFreeHost(this->orbitalsint_local);
 #else
-        if(ct.nvme_weights)
-        {
-            munmap(this->orbital_weight, this->orbital_weight_size* stress_factor * sizeof(double));
-        }
-        else
-        {
-            delete [] this->orbital_weight;
-            delete [] this->orbitalsint_local;
-        }
+        delete [] this->orbital_weight;
+        delete [] this->orbitalsint_local;
 #endif
         this->orbital_weight = NULL;
         this->orbitalsint_local = NULL;
@@ -1278,52 +1332,15 @@ template <class KpointType> void Kpoint<KpointType>::get_ldaUop(int projector_ty
     this->OrbitalProjector = new Projector<KpointType>(projector_type, ct.max_ldaU_orbitals, ORBITAL_PROJECTOR);
     int num_nonloc_ions = this->OrbitalProjector->get_num_nonloc_ions();
 
-    if(ct.nvme_weights)
-    {
-        if(nvme_ldaU_fd != -1) close(nvme_ldaU_fd);
-
-        nvme_ldaU_path = ct.nvme_weights_path + std::string("rmg_orbital_weight") + std::to_string(pct.spinpe) + "_" +
-            std::to_string(pct.kstart + this->kidx) + "_" + std::to_string(pct.gridpe);
-        nvme_ldaU_fd = FileOpenAndCreate(nvme_ldaU_path, O_RDWR|O_CREAT|O_TRUNC, (mode_t)0600);
-
-    }
-
     this->orbital_weight_size = (size_t)this->OrbitalProjector->get_num_tot_proj() * (size_t)this->pbasis * (size_t)ct.noncoll_factor;
 
 #if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
     this->orbital_weight = (KpointType *)RmgMallocHost(stress_factor * this->orbital_weight_size * sizeof(KpointType));
-#if CUDA_ENABLED
-    int _device = -1;
-    gpuGetDevice(&_device);
-#if CUDA_VERSION_MAJOR >= 13
-    struct cudaMemLocation device = {
-        .type = cudaMemLocationTypeDevice,
-        .id = _device,
-    };
-#else
-    int device = _device;
-#endif
-    cudaMemAdvise ( this->orbital_weight, stress_factor * this->orbital_weight_size * sizeof(KpointType), cudaMemAdviseSetReadMostly, device);
-#elif HIP_ENABLED
-    int device = -1;
-    gpuGetDevice(&device);
-    hipMemAdvise ( this->orbital_weight, stress_factor * this->orbital_weight_size * sizeof(KpointType), hipMemAdviseSetReadMostly, device);
-#endif
 
     for(size_t idx = 0;idx < stress_factor * this->orbital_weight_size;idx++) this->orbital_weight[idx] = 0.0;
 
 #else
-    if(ct.nvme_weights)
-    {
-        this->orbital_weight = (KpointType *)CreateMmapArray(nvme_weight_fd, stress_factor * this->orbital_weight_size*sizeof(KpointType));
-        if(!this->orbital_weight) rmg_error_handler(__FILE__,__LINE__,"Error: CreateMmapArray failed for weights. \n");
-        madvise(this->orbital_weight, stress_factor * this->orbital_weight_size*sizeof(KpointType), MADV_NORMAL);
-
-    }
-    else
-    {
-        this->orbital_weight = new KpointType[stress_factor * this->orbital_weight_size]();
-    }
+    this->orbital_weight = new KpointType[stress_factor * this->orbital_weight_size]();
 #endif
 
 
@@ -1347,30 +1364,6 @@ template <class KpointType> void Kpoint<KpointType>::DeleteNvmeArrays(void)
 {
     reset_beta_arrays();
     reset_orbital_arrays();
-    if(nvme_weight_fd > 0)
-    {
-        std::string weight_path = ct.nvme_weights_path + std::string("rmg_weight") + std::to_string(pct.spinpe) + "_" +
-            std::to_string(pct.kstart + this->kidx) + "_" + std::to_string(pct.gridpe);
-
-        if(std::filesystem::exists(weight_path.c_str()))
-        {
-            unlink(weight_path.c_str());
-        }
-        nvme_weight_fd = -1;
-    }
-
-    if(nvme_ldaU_fd > 0)
-    {
-        std::string orbital_path = ct.nvme_weights_path + std::string("rmg_orbital_weight") + std::to_string(pct.spinpe) + "_" +
-            std::to_string(pct.kstart + this->kidx) + "_" + std::to_string(pct.gridpe);
-
-        if(std::filesystem::exists(orbital_path.c_str()))
-        {
-            unlink(orbital_path.c_str());
-        }
-        nvme_ldaU_fd = -1;
-    }
-
 }
 
 template <class KpointType> void Kpoint<KpointType>::ClearPotentialAcceleration(void)

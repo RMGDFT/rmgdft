@@ -1,3 +1,4 @@
+#pragma once
 /*
  *
  * Copyright (c) 2015, Emil Briggs
@@ -57,10 +58,15 @@
 #if SYCL_ENABLED
     #include <CL/sycl.hpp>
     #include <sycl/queue.hpp>
-    #include <oneapi/mkl/dfti.hpp>
+    // oneMKL 2026 dropped dfti.hpp; dft.hpp declares the same oneapi::mkl::dft API.
+    #if __has_include(<oneapi/mkl/dft.hpp>)
+        #include <oneapi/mkl/dft.hpp>
+    #else
+        #include <oneapi/mkl/dfti.hpp>
+    #endif
 #endif
 
-#include "BaseGrid.h"
+#include "rmg_grid.h"
 #include "Lattice.h"
 #include "fftw3.h"
 #include "fft3d.h"
@@ -106,9 +112,9 @@ private:
     MPI_Comm comm;
 
 public:
-    Pw (BaseGrid &G, Lattice &L, int ratio, bool gamma_flag);
-    Pw (BaseGrid &G, Lattice &L, int ratio, bool gamma_flag, bool create_buffers);
-    void pw_internal (BaseGrid &G, Lattice &L, int ratio, bool gamma_flag, bool create_buffers);
+    Pw (rmg::grid &G, Lattice &L, int ratio, bool gamma_flag);
+    Pw (rmg::grid &G, Lattice &L, int ratio, bool gamma_flag, bool create_buffers);
+    void pw_internal (rmg::grid &G, Lattice &L, int ratio, bool gamma_flag, bool create_buffers);
     void index_to_gvector(int *index, double *gvector);
     size_t count_filtered_gvectors(double filter_factor);
     void remask(void);
@@ -135,8 +141,8 @@ public:
 
     ~Pw(void);
 
-    // BaseGrid class
-    BaseGrid *Grid;
+    // rmg::grid class
+    rmg::grid *Grid;
 
     // Lattice object
     Lattice *L;

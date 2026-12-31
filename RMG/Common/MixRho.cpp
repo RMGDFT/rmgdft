@@ -36,9 +36,9 @@
 #include "RmgParallelFft.h"
 #include "RmgException.h"
 #include "transition.h"
-#include "RmgSumAll.h"
+#include "rmg_sum_all.h"
 #include "blas.h"
-#include "GlobalSums.h"
+#include "rmg_reduce.h"
 #include "Functional.h"
 #include <float.h>
 #include <math.h>
@@ -56,6 +56,12 @@ void mix_johnson(double *xm, double *fm, int NDIM, int ittot);
 void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, double *vh_out, double *rhoc, std::unordered_map<std::string, InputKey *>& ControlMap, bool reset)
 {
     RmgTimer RT0("Mix rho");
+    // A new ACE operator starts a new inner SCF problem: clear the Pulay/Broyden history first.
+    if(ct.exx_ace_mix_reset && !reset)
+    {
+        ct.exx_ace_mix_reset = false;
+        MixRho(new_rho, rho, rhocore, vh_in, vh_out, rhoc, ControlMap, true);
+    }
     double t1, nspin = (ct.spin_flag + 1.0);
     int pbasis = Rmg_G->get_P0_BASIS(Rmg_G->default_FG_RATIO);
 
@@ -64,7 +70,7 @@ void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, dou
     if(Verify ("freeze_occupied", true, ControlMap)) return;
 
     /*Linear Mixing*/
-    if (Verify("charge_mixing_type","Linear", ControlMap) || ct.charge_pulay_order == 1 || ((ct.scf_steps < ct.davidson_premg) && (ct.md_steps == 0) && (ct.runflag != RESTART )) || (ct.xc_is_hybrid && Functional::is_exx_active()))
+    if (Verify("charge_mixing_type","Linear", ControlMap) || ct.charge_pulay_order == 1 || ((ct.scf_steps < ct.davidson_premg) && (ct.md_steps == 0) && (ct.runflag != RESTART )) || (ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active))
     {
         if(reset) return;
         RmgTimer RT1("Mix rho: Linear");
@@ -77,7 +83,7 @@ void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, dou
         int ione = 1;
         daxpy(&pbasis_noncoll, &t1, drho.data(), &ione, rho, &ione);
 
-        rmg_printf("Charge density mixing: Linear with a constant of %.2f \n", t1);
+        rmg::printlog("Charge density mixing: Linear with a constant of %.2f \n", t1);
     }
     else if (Verify("charge_mixing_type","Pulay", ControlMap))
     {
@@ -110,7 +116,7 @@ void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, dou
             Pulay_rho->Mixing(rho, new_rho);
         }
 
-        rmg_printf("Charge density mixing: Pulay\n");
+        rmg::printlog("Charge density mixing: Pulay\n");
 
     }
     else if (Verify("charge_mixing_type","Broyden", ControlMap))
@@ -118,7 +124,7 @@ void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, dou
         RmgTimer RT1("Mix rho: Broyden");
         BroydenPotential(rho, new_rho, rhoc, vh_in, vh_out, ct.charge_broyden_order, reset);
         if(reset) return;
-        rmg_printf("Charge density mixing: Broyden\n");
+        rmg::printlog("Charge density mixing: Broyden\n");
     }
 
 
@@ -144,8 +150,8 @@ void MixRho (double * new_rho, double * rho, double *rhocore, double *vh_in, dou
 
     if (min < ZERO)
     {
-        rmg_printf ("\n charge density is NEGATIVE after interpolation, minimum is %e\n", min);
-        rmg_printf (" minimum charge density with core charge added is %e\n", min2);
+        rmg::printlog ("\n charge density is NEGATIVE after interpolation, minimum is %e\n", min);
+        rmg::printlog (" minimum charge density with core charge added is %e\n", min2);
     }
 
 }
@@ -334,7 +340,28 @@ double AutoMix (void)
 
     double ravg = 0.0;
     int l = 10;
+    // The fit is over the steps of one SCF loop. The history used to carry over from one loop to the next:
+    // in an EXX run every outer step starts a new inner loop with scf_steps from 0 again, so the fit mixed
+    // the energy estimates of several inner loops against repeating step numbers. On an EXX plateau, where
+    // consecutive short loops scatter by orders of magnitude, that can give spurious positive slopes, each
+    // of which halves the mixing and resets the Pulay/Broyden history in mid loop. The fit now needs more
+    // than l+1 steps of the current loop, so short inner loops never trigger it.
+    if(ct.scf_steps == 0)
+    {
+        chist.clear();
+        xvals.clear();
+    }
     ravg = ct.scf_accuracy;
+    // Below about 1e-10 the energy estimate is dominated by noise (an EXX plateau scatters between 1e-12 and
+    // 1e-14) and a fit to its logarithm finds rising slopes in that noise: on NiO64 with ACE AutoMix halved the
+    // mixing from 0.5 to 0.016 there, and the outer loop then stalled at energies 6e-7 Ha apart in two runs.
+    // Such steps are not used (RMG_AUTOMIX_FLOOR changes the 1e-10; RMG_AUTOMIX=0 turns AutoMix off).
+    static const double automix_floor = [](){ const char *e = std::getenv("RMG_AUTOMIX_FLOOR");
+                                              return e ? std::atof(e) : 1.0e-10; }();
+    static const bool automix_on = [](){ const char *e = std::getenv("RMG_AUTOMIX");
+                                         return !(e && std::atoi(e) == 0); }();
+    if(!automix_on) return ct.mix;
+    if(ct.scf_steps >= 1 && std::fabs(ravg) < automix_floor) return ct.mix;
     if(ct.scf_steps >= 1)
     {
         chist.push_back(log(ravg));
@@ -361,6 +388,9 @@ double AutoMix (void)
         if(coeffs[1] > 0.0)
         {
             newmix = ct.mix/2.0;
+            if(ct.mix > 0.02)
+                rmg::printlog(" AutoMix: SCF energy estimate rising over the last %d steps, charge mixing %.4f -> %.4f "
+                              "and mixing history reset\n", j, ct.mix, newmix);
             if(ct.verbose && pct.gridpe == 0)
             {
                 printf("\nOldmix = %7.4f, Newmix = %7.4f", ct.mix, newmix);
@@ -370,5 +400,7 @@ double AutoMix (void)
         }
 
     }
+    MPI_Bcast(&newmix, 1, MPI_DOUBLE, 0, pct.grid_comm);
+
     return newmix;
 }

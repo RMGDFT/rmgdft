@@ -1,3 +1,4 @@
+#pragma once
 /*
  *
  * Copyright 2019 The RMG Project Developers. See the COPYRIGHT file 
@@ -27,10 +28,11 @@
 
 #include <string>
 #include <vector>
+#include <functional>
 #include <set>
 #include <complex>
 #include <mutex>
-#include "BaseGrid.h"
+#include "rmg_grid.h"
 #include "Lattice.h"
 #include "fftw3.h"
 #include "Pw.h"
@@ -53,8 +55,8 @@ private:
 
     bool gamma_extrapolation;
 
-    BaseGrid &G;
-    BaseGrid &G_h;
+    rmg::grid &G;
+    rmg::grid &G_h;
 
     // Lattice object
     Lattice &L;
@@ -97,6 +99,15 @@ private:
 
     std::vector<double> occ;
 
+    // Occupations indexed by [global kpoint * nstates + state]. Refreshed by SetOccupations
+    // so that smeared occupations at every k-q enter the exchange operator.
+    std::vector<double> occ_k;
+
+    // Exchange q-points. When qpoint_mesh is coarser than kpoint_mesh only the k-k' differences
+    // on the q-mesh are summed (QE nqx); otherwise every k-point is used as before.
+    int num_q = 1;
+    bool subsample_q = false;
+
     // Mmapped serial wavefunction array
     T *psi_s;
 
@@ -114,8 +125,8 @@ private:
     // Local MPI communicator
     MPI_Comm lcomm;
 
-    // BaseGrid instance for local grids
-    BaseGrid *LG;
+    // rmg::grid instance for local grids
+    rmg::grid *LG;
 
     // <psi_i, psi_j> pairs that this MPI task is responsible for
     std::vector< std::pair <int,int> > pairs;
@@ -128,6 +139,7 @@ private:
     double exxdiv = 0.0;
 
 
+    void filter_wfgrid(T *psi, double factor);
     void fftpair_gamma(double *psi_i, double *psi_j, double *p, double *workbuf, double *coul_fac, double *vg);
     void fftpair_gamma(double *psi_i, double *psi_j, double *p, float *workbuf, double *coul_fac, double *vg);
     void fftpair(T *psi_i, T*psi_j, std::complex<double> *p, double *);
@@ -163,13 +175,54 @@ private:
     void UnpadR2C_Accumulate(double *in, double *psi_j, double *vg, double scale);
     void UnpadR2C_Accumulate(float *in, double *psi_j, double *vg, double scale);
 
+    // In memory redistribution between the domain decomposed orbital layout (all states,
+    // pbasis local points each) and whole orbitals on the global grid for a block distribution
+    // of states (rank r gets states [start[r], start[r]+count[r])). Both are collective on G.comm.
+    // Both work in sub steps of a bounded number of orbitals. With a sink (source) the whole
+    // orbital side is not touched: the sink gets the pieces received in each sub step instead of
+    // having them reordered into full, and the source fills the pieces to send for each sub step
+    // (arguments: pieces, orbitals in the sub step, first orbital of the sub step).
+    void StatesToFull(T *local, const std::vector<int> &start, const std::vector<int> &count, T *full,
+                      const std::function<void(T *, int, int)> &sink = nullptr);
+    void FullToStates(T *full, const std::vector<int> &start, const std::vector<int> &count, T *local,
+                      const std::function<void(T *, int, int)> &source = nullptr);
+    // Gamma point exchange potential with the GPU ring (no wavefunction file). Returns false,
+    // on every rank, when it does not apply so that Vexx uses the file based path.
+    bool VexxGammaRing(T *vexx, bool use_float_fft);
+
+#if SYCL_ENABLED
+    // Device FFTs for the k-point pair products of the local-FFT exchange: one in-order queue per
+    // OpenMP thread on the context of ct.sycl_Q, full-grid complex oneMKL transforms. Empty when the
+    // setup failed or does not apply; fftpair then keeps the host FFTW path.
+    std::vector<sycl::queue> exx_q;
+    std::vector<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::SINGLE,
+                                             oneapi::mkl::dft::domain::COMPLEX> *> exx_plan_f;
+    std::vector<oneapi::mkl::dft::descriptor<oneapi::mkl::dft::precision::DOUBLE,
+                                             oneapi::mkl::dft::domain::COMPLEX> *> exx_plan_d;
+    std::vector<std::complex<double> *> exx_dbuf;
+    void setup_sycl_fft(void);
+    void free_sycl_fft(void);
+    bool sycl_fftpair(T *psi_i, T *psi_j, std::complex<float> *workbuf, double *coul_fac, int tid);
+    bool sycl_fftpair(T *psi_i, T *psi_j, std::complex<double> *p, double *coul_fac, int tid);
+    // Whole rows of the k-point exchange potential on the device: the states j this rank handles for one
+    // q are uploaded once (exx_dpsi), then for each psi_i every pair product, both FFTs, the Coulomb kernel
+    // and the accumulation stay on the device, and only the row comes back.
+    std::complex<double> *exx_dpsi = nullptr;
+    size_t exx_dpsi_cap = 0;
+    std::complex<double> *exx_dpi = nullptr;
+    std::complex<double> *exx_dv = nullptr;
+    bool sycl_vexx_upload(std::complex<double> *psi_q, std::vector<int> &myj);
+    bool sycl_vexx_row(std::complex<double> *psi_i, std::vector<int> &myj, std::vector<double> &cj,
+                       bool use_float_fft, std::complex<double> *vrow, MPI_Request *req);
+#endif
+
 
 public:
-    // BaseGrid class (distributed) and half grid
+    // rmg::grid class (distributed) and half grid
 
     Exxbase (
-            BaseGrid &G, 
-            BaseGrid &G_h, 
+            rmg::grid &G, 
+            rmg::grid &G_h, 
             Lattice &L, 
             const std::string &wavefile,
             int nstates,
@@ -182,13 +235,23 @@ public:
     std::vector<T> Hcore, Hcore_kin;
     void Vexx(T *vexx, bool use_float_fft);
     double Exxenergy(T *vexx);
+    // Adaptively compressed exchange. AceBuild turns the exchange vectors W = V_x Psi in vexx into the
+    // projectors xi with V_x = -xi xi^H, exact on the current orbitals (ct.exx_ace_active = true).
+    // AceExpand turns them back into slot vectors for the current orbitals, vexx_i = -xi xi^H psi_i
+    // (ct.exx_ace_active = false); Vexx and Exxenergy call it first, so they always see slot vectors.
+    void AceBuild(T *vexx);
+    void AceExpand(T *vexx);
     void SetHcore(T *Hij, T *Hij_kin, int lda);
+    void SetOccupations(double *occ_all);
+    void UseBareCoulomb(void);
     void Vexx_integrals(std::string &ifile);
     void Vexx_integrals_block(FILE *fp, int ij_start, int ij_end, int kl_start, int kl_end);
     void WriteWfsToSingleFile(void);
     void ReadWfsFromSingleFile(void);
     void kpoints_setup();
-    void Remap(T *inbuf, T *rbuf);
+    // row/nrows: inbuf is row "row" of nrows remapped together; rank r's block then holds all nrows rows
+    // (one after the other, each with its ncomp components), for one MPI_Reduce_scatter over the rows.
+    void Remap(T *inbuf, T *rbuf, int ncomp = 1, int row = 0, int nrows = 1);
 
     // Plane wave object for local grids
     Pw *pwave;
@@ -199,6 +262,9 @@ public:
     double *gfac;
     double *gfac_packed;
     double *gfac_dev;
+    // True while k-point rows run asynchronously on the GPU (ExxGpuKpoint keeps its own copy of the
+    // kernel): setup_gfac then skips the device-wide synchronisation that would wait for them.
+    bool gfac_async_rows = false;
     double *gfac_dev_packed;
 
     std::vector<double> vexx_RMS;

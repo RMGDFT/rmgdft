@@ -1,0 +1,40 @@
+#!/bin/bash
+#SBATCH -A m526
+#SBATCH -C gpu
+#SBATCH -q debug
+#SBATCH -t 0:10:00
+#SBATCH -N 4
+#SBATCH --ntasks-per-node=4
+#SBATCH -c 32
+#SBATCH -J rmg_input
+#SBATCH -o %x-%j.out
+#SBATCH -e %x-%j.err
+##SBATCH -o /dev/null
+##SBATCH -e /dev/null
+#
+
+module purge
+module load craype-x86-milan
+module load cray-fftw
+module load cray-hdf5-parallel
+module load cudatoolkit
+module load nccl
+
+# GPU-aware MPI + Managed Memory enabled in Cray MPICH
+export MPICH_GPU_SUPPORT_ENABLED=1
+
+# Rank binding
+export MPICH_OFI_NIC_POLICY=GPU
+
+# OpenMP and thread settings for Perlmutter (16 physical cores per rank = 32 logical CPUs)
+export OMP_NUM_THREADS=7
+export RMG_NUM_THREADS=5
+
+# Performance regression for GPU aware MPI in some versions of Cray MPICH
+# handled by this preload
+export LD_PRELOAD=/global/homes/e/elbriggs/src/cuptrgetattr_override.so
+
+# Bind 1 GPU per task BEFORE MPI_Init
+srun --cpu-bind=cores --gpus-per-task=1 --gpu-bind=none ~/bin/rmg-gpu input
+
+

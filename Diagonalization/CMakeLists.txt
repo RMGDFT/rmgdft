@@ -13,7 +13,9 @@ FoldedSpectrumGSE.cpp
 FoldedSpectrumScalapackGSE.cpp
 FoldedSpectrumOrtho.cpp
 FoldedSpectrumScalapackOrtho.cpp
-ortho.cpp
+rmg_ortho.cpp
+HS_Scalapack.cpp
+PsiUpdate.cpp
 )
 include_directories("${RMG_SOURCE_DIR}/RMG/Headers/")
 include_directories("${RMG_BINARY_DIR}/RMG/Headers/")

@@ -27,14 +27,16 @@
 #include <stdio.h>
 #include <limits.h>
 #include "transition.h"
+#include <cstddef>
 #include "const.h"
+#include "rmg_hvector.h"
 #include "State.h"
 #include "Kpoint.h"
 #include "BaseThread.h"
 #include "TradeImages.h"
 #include "RmgTimer.h"
 #include "RmgThread.h"
-#include "GlobalSums.h"
+#include "rmg_reduce.h"
 #include "Subdiag.h"
 #include "rmgthreads.h"
 #include "packfuncs.h"
@@ -46,7 +48,8 @@
 #include "GatherScatter.h"
 #include "Solvers.h"
 #include "blas.h"
-#include "ortho.h"
+#include "rmg_ortho.h"
+#include "Functional.h"
 
 
 // Solver that uses multigrid preconditioning and subspace rotations
@@ -67,7 +70,7 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspace (double *vtot
 
 template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double *vtot_psi, double *vxc_psi)
 {
-    bool potential_acceleration = (ct.potential_acceleration_constant_step > 0.0);
+    RmgTimer RT0("3-MgridSubspace");
     int bs = ct.non_local_block_size;
 
     for(int is=0;is < this->nstates;is++) Kstates[is].dptr = NULL;
@@ -76,11 +79,21 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
     int irem = this->nstates % bs;
     for(int ib=0;ib < nb;ib++)
     {
-        MgridSubspace (ib*bs, bs, bs, vtot_psi, vxc_psi);
+#if (HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED)
+         if(ct.coalesce_type == FULL_COALESCE && ct.norm_conserving_pp)
+             MgridSubspaceBlockedGpu (ib*bs, bs, bs, vtot_psi, vxc_psi);
+         else
+#endif
+             MgridSubspace (ib*bs, bs, bs, vtot_psi, vxc_psi);
     }
     if(irem)
     {
-        MgridSubspace (nb*bs, irem, bs, vtot_psi, vxc_psi);
+#if (HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED)
+         if(ct.coalesce_type == FULL_COALESCE && ct.norm_conserving_pp)
+            MgridSubspaceBlockedGpu(nb*bs, irem, bs, vtot_psi, vxc_psi);
+         else
+#endif
+             MgridSubspace (nb*bs, irem, bs, vtot_psi, vxc_psi);
     }
 
 
@@ -93,16 +106,17 @@ template <class KpointType> void Kpoint<KpointType>::MgridSubspaceBlocked(double
 
     // wavefunctions have changed, projectors have to be recalculated */
     RT1 = new RmgTimer("3-MgridSubspace: Beta x psi");
-    this->BetaProjector->project(this, this->newsint_local, 0, nstates * ct.noncoll_factor, this->nl_weight);
+    this->BetaProjector->project(this, this->newsint_local, 0, nstates * ct.noncoll_factor, this->nl_weight_gpu);
     delete(RT1);
 
 }
 
-
 template <class KpointType>
 void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_psi, double *vxc_psi)
 {
-    RmgTimer RT0("3-MgridSubspace"), *RT1;
+    // Called once per state block from MgridSubspaceBlocked, which already times "3-MgridSubspace";
+    // a timer of the same name here counted the cycle time twice.
+    RmgTimer RT0("3-MgridSubspace: cycles"), *RT1;
     BaseThread *T = BaseThread::getBaseThread(0);
     int cfac = 1;
     if(ct.coalesce_states) cfac = pct.coalesce_factor;
@@ -110,9 +124,8 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
     this->G->pe2xyz(pct.gridpe, &my_pe_x, &my_pe_y, &my_pe_z);
     int my_pe_offset = my_pe_x % cfac;
 
-
     KpointType *weight = this->nl_weight;
-#if HIP_ENABLED || CUDA_ENABLED
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
     weight = this->nl_weight_gpu;
 #endif
     bool potential_acceleration = (ct.potential_acceleration_constant_step > 0.0);
@@ -129,8 +142,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
     // Set trade images coalesce_factor
     this->T->set_coalesce_factor(cfac);
 
-    int active_threads = ct.MG_THREADS_PER_NODE;
-    if(ct.mpi_queue_mode && (active_threads > 1)) active_threads--;
+    int active_threads = rmg::get_active_threads();
 
     // When grid coalescing is enabled we need nstates to be an integral
     // multiple of (active_threads * pct.coalesce_factor) in order for the
@@ -140,7 +152,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
     if(N % (active_threads * cfac)) mstates++;
     mstates = mstates * (active_threads * cfac);
 
-    ortho<KpointType> MGOrtho(this->nstates, pbasis_noncoll);
+    rmg::ortho<KpointType> MGOrtho(this->nstates, pbasis_noncoll);
 
     // We adjust the block size here for threading and coalescing
     int block_size = bs;
@@ -156,7 +168,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
     if(ct.use_rmm_diis)
         for(int is=first;is < N+first;is++) 
             Kstates[is].dptr = new diis<KpointType>(4, cfac*pbasis_noncoll);
-
+    std::barrier<> bbarier(active_threads);
     for(int vcycle = 0;vcycle < ct.eig_parm.mucycles;vcycle++)
     {
 
@@ -188,7 +200,7 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
             RT1 = new RmgTimer("3-MgridSubspace: AppNls");
             AppNls(this, newsint, this->Kstates[first + bofs].psi, this->nv, 
                    &this->ns[(first+bofs) * pbasis_noncoll],
-                   bofs, std::min(block_size, mstates - bofs));
+                   bofs, std::min(block_size, mstates - bofs), first + bofs);
             delete(RT1);
             for(int st1=0;st1 < block_size;st1+=active_threads*cfac)
             {
@@ -196,7 +208,6 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
 
                 RT1 = new RmgTimer("3-MgridSubspace: Mg_eig");
                 int istart = my_pe_offset*active_threads;
-                int nthreads = active_threads;
                 for(int ist = 0;ist < active_threads;ist++) {
                     int sindex = bofs + st1 + ist + istart;
                     if(sindex >= mstates)
@@ -221,20 +232,21 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
                         thread_control.ns = (void *)&this->ns[(first+sindex) * pbasis_noncoll];  // ns is not blocked!
                         thread_control.basetag = this->Kstates[first + sindex].istate;
                         thread_control.extratag1 = active_threads;
-                        thread_control.extratag2 = bofs + st1;
                         thread_control.extratag2 = first + bofs + st1;
                         thread_control.extratag3 = st1 + ist + istart;
+                        thread_control.extratag4 = potential_acceleration;
                     }
                     QueueThreadTask(ist, thread_control);
                 }
 
                 // Thread tasks are set up so run them
                 if(!ct.mpi_queue_mode && active_threads) T->run_thread_tasks(active_threads);
-                if(ct.mpi_queue_mode) T->run_thread_tasks(active_threads, Rmg_Q);
                 delete RT1;
             }
             if(!ct.mpi_queue_mode && active_threads) T->run_thread_tasks(active_threads);
+        RT1 = new RmgTimer("3-MgridSubspace: Mg_eig");
             if(ct.mpi_queue_mode) T->run_thread_tasks(active_threads, Rmg_Q);
+        delete RT1;
 
         } // end for ib
 
@@ -248,8 +260,17 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
             Kstates[is].eig[1] = Kstates[is].eig[0];
         }
 
+        // We break after 1 mu_cycle when exact exchange is active which
+        // turns the RMM-DIIS into a single steepest descents step. This
+        // produces slower convergence in the inner loop but is much
+        // more stable. Only needed for the slot vectors: with the ACE operator (a Hermitian operator on any
+        // vector) the full mu-cycles are used; with the break, ACE plus Pulay/Broyden did not converge for Si8.
+        if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active) break;
+
         RmgTimer RTO("3-MgridSubspace: ortho");
-        MGOrtho.orthogonalize(first, this->nstates-first, this->orbital_storage, true);
+        int stop = std::min(first+block_size, this->nstates-first);
+        MGOrtho.orthogonalize(first, stop, this->orbital_storage, true);
+
     }
 
     // Set trade images coalesce factor back to 1 for other routines.
@@ -284,3 +305,233 @@ void Kpoint<KpointType>::MgridSubspace (int first, int N, int bs, double *vtot_p
 }
 
 
+#if (HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED)
+#include "gpu_solver_bridge.hpp"
+#include "rmg_gpu_taps.hpp"
+#include "vloc_gather.hpp"
+
+
+// Blocked gpu version.
+template <class KpointType>
+void Kpoint<KpointType>::MgridSubspaceBlockedGpu(int first, int N, int bs, double *vtot_psi, double *vxc_psi)
+{
+    RmgTimer *RT1;
+    FiniteDiff FD(&Rmg_L, ct.alt_laplacian);
+//    int my_pe_x, my_pe_y, my_pe_z;
+//    this->G->pe2xyz(pct.gridpe, &my_pe_x, &my_pe_y, &my_pe_z);
+//    int my_pe_offset = my_pe_x;
+    int NX = Rmg_G->get_NX_GRID(1);
+    int NY = Rmg_G->get_NY_GRID(1);
+    int NZ = Rmg_G->get_NZ_GRID(1);
+    double key = Rmg_G->get_hxgrid(1);
+    double hx = Rmg_L.get_xside() * Rmg_G->get_hxgrid(1);
+    double hy = Rmg_L.get_yside() * Rmg_G->get_hygrid(1);
+    double hz = Rmg_L.get_zside() * Rmg_G->get_hzgrid(1);
+    double tpiba = 2.0 * PI / L->celldm[0];
+    double tpiba2 = tpiba * tpiba;
+    bool use_32 = !MgUseDoublePrecision();
+
+    GpuSubBox3D my_box = { Rmg_G->get_PX_OFFSET(1), Rmg_G->get_PY_OFFSET(1), Rmg_G->get_PZ_OFFSET(1),
+                           Rmg_G->get_PX0_GRID(1), Rmg_G->get_PY0_GRID(1), Rmg_G->get_PZ0_GRID(1) };
+
+    auto fine_taps_8th = build_rmg_taps_from_fd(FD, ct.kohn_sham_fd_order, hx, hy, hz, this->kp.kvec, key);
+
+    // Levels 1 .. mg_num_levels - 1: 2nd-order coarse grids (2x coarsening per level)
+    std::vector< std::vector< GpuStencilTap > > coarse_taps_2nd;
+    for (int l = 1; l < ct.eig_parm.levels+1; ++l) {
+        double scale = static_cast< double >(1 << l); // 2.0, 4.0, ...
+        coarse_taps_2nd.push_back(build_rmg_taps_from_fd(FD, 2,
+                                  scale * hx, scale * hy, scale * hz,
+                                  this->kp.kvec, key*2.0));
+    }
+
+    int desired_mpi_batch = 1024;
+    int pre_smooth_deg = 3;
+    int post_smooth_deg = 3;
+    int coarsest_solve_deg = 16;
+    KpointType* h_psi_block = this->Kstates[first].psi;
+    KpointType* h_vnl_block = this->nv;
+
+    std::vector< double > global_eigvals;
+    global_eigvals.resize(ct.num_states);
+    for(int is=0;is < ct.num_states;is++) global_eigvals[is] = Kstates[is].eig[0];
+
+    if(!this->mg_bridge)
+    {
+        this->mg_bridge = new GpuSolverBridge<KpointType>(pct.grid_comm,
+                      N,
+                      NX,
+                      NY, 
+                      NZ,
+                      my_box,
+                      ct.eig_parm.levels+1,
+                      fine_taps_8th,
+                      coarse_taps_2nd,
+                      ct.lambda_min,
+                      ct.lambda_max,
+                      -0.0001*tpiba2,
+                      get_vel(),
+                      true,
+                      desired_mpi_batch,
+                      pre_smooth_deg,
+                      post_smooth_deg,
+                      coarsest_solve_deg,
+                      ct.noncoll);
+    }
+    this->mg_bridge->update_stencil_taps(fine_taps_8th, coarse_taps_2nd);
+
+    KpointType *weight = this->nl_weight;
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
+    weight = this->nl_weight_gpu;
+#endif
+    int pbasis_noncoll = pbasis * ct.noncoll_factor;
+
+    rmg::ortho<KpointType> MGOrtho(this->nstates, pbasis_noncoll);
+
+    int block_size = bs;
+
+    std::vector<double> deig(20);
+    std::fill(deig.begin(), deig.end(), 0.0);
+
+    const int halo_r = std::max(4, ct.kohn_sham_fd_order) / 2;
+    if (!ct.noncoll)
+    {
+        if (use_32)
+        {
+            std::vector< float > h_vloc_padded;
+            wfobj<float> vtot_psi_32;
+            for (int i = 0; i < vtot_psi_32.pbasis; i++) vtot_psi_32[i] = static_cast<float>(vtot_psi[i]);
+            gather_vloc_padded(pct.grid_comm, vtot_psi_32.data(), my_box, NX, NY, NZ,
+                               h_vloc_padded, /*periodic=*/true, halo_r);
+            this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
+        }
+        else
+        {
+            std::vector< double > h_vloc_padded;
+            gather_vloc_padded(pct.grid_comm, vtot_psi, my_box, NX, NY, NZ,
+                               h_vloc_padded, /*periodic=*/true, halo_r);
+            this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
+        }
+    }
+    else
+    {
+        // Noncollinear 2x2 Hermitian potential components:
+        //   comp 0: V_uu = vtot_psi + vxc_z
+        //   comp 1: Re(V_ud) = vxc_x
+        //   comp 2: Im(V_ud) = vxc_y
+        //   comp 3: V_dd = vtot_psi - vxc_z
+        const double *vxc_x = &vxc_psi[1 * pbasis];
+        const double *vxc_y = &vxc_psi[2 * pbasis];
+        const double *vxc_z = &vxc_psi[3 * pbasis];
+
+        std::vector< double > v_uu(pbasis);
+        std::vector< double > v_dd(pbasis);
+        for (int i = 0; i < pbasis; ++i) {
+            v_uu[i] = vtot_psi[i] + vxc_z[i];
+            v_dd[i] = vtot_psi[i] - vxc_z[i];
+        }
+        const double *comps[4] = { v_uu.data(), vxc_x, vxc_y, v_dd.data() };
+
+        if (use_32)
+        {
+            std::vector< float > h_vloc_padded;
+            std::vector< float > comp_32(pbasis);
+            for (int c = 0; c < 4; ++c) {
+                for (int i = 0; i < pbasis; ++i) comp_32[i] = static_cast<float>(comps[c][i]);
+                std::vector< float > comp_padded;
+                gather_vloc_padded(pct.grid_comm, comp_32.data(), my_box, NX, NY, NZ,
+                                   comp_padded, /*periodic=*/true, halo_r);
+                h_vloc_padded.insert(h_vloc_padded.end(), comp_padded.begin(), comp_padded.end());
+            }
+            this->mg_bridge->upload_local_potential_32(h_vloc_padded.data());
+        }
+        else
+        {
+            std::vector< double > h_vloc_padded;
+            for (int c = 0; c < 4; ++c) {
+                std::vector< double > comp_padded;
+                gather_vloc_padded(pct.grid_comm, comps[c], my_box, NX, NY, NZ,
+                                   comp_padded, /*periodic=*/true, halo_r);
+                h_vloc_padded.insert(h_vloc_padded.end(), comp_padded.begin(), comp_padded.end());
+            }
+            this->mg_bridge->upload_local_potential_64(h_vloc_padded.data());
+        }
+    }
+
+    for(int vcycle = 0;vcycle < ct.eig_parm.mucycles;vcycle++)
+    {
+
+        // Update betaxpsi        
+        RT1 = new RmgTimer("3-MgridSubspace: Beta x psi");
+        KpointType *newsint = this->newsint_local + first * this->BetaProjector->get_num_nonloc_ions() *
+                    ct.max_nl * ct.noncoll_factor;
+        this->BetaProjector->project(this, newsint,
+              first*ct.noncoll_factor, N * ct.noncoll_factor, weight);
+        delete(RT1);
+
+        if(ct.ldaU_mode != LDA_PLUS_U_NONE)
+        {
+            RmgTimer RTL("3-MgridSubspace: ldaUop x psi");
+            LdaplusUxpsi(this, 0, this->nstates, this->orbitalsint_local);
+        }
+
+        {
+            RT1 = new RmgTimer("3-MgridSubspace: AppNls");
+            AppNls(this, newsint, this->Kstates[first].psi, this->nv, 
+                   &this->ns[first * pbasis_noncoll],
+                   0, std::min(block_size, N), first);
+            delete(RT1);
+
+        }
+
+        // Here insert preconditioner
+        rmg::sync_device();
+        RmgTimer *RT2 = new RmgTimer("3-MgridSubspace: Mg_eig");
+        if(use_32)
+        {
+            this->mg_bridge->solve_block_32(
+                h_psi_block, h_vnl_block, global_eigvals,
+                first, N, ct.eig_parm.mg_timestep);
+        }
+        else
+        {
+            this->mg_bridge->solve_block_64(
+                h_psi_block, h_vnl_block, global_eigvals,
+                first, N, ct.eig_parm.mg_timestep);
+        }
+        delete RT2;
+        rmg::sync_device();
+        for (int is = 0; is < N; is++) Kstates[first + is].eig[0] = global_eigvals[first + is];
+
+        // We break after 1 mu_cycle when exact exchange is active which
+        // turns the RMM-DIIS into a single steepest descents step. This
+        // produces slower convergence in the inner loop but is much
+        // more stable. Only needed for the slot vectors: with the ACE operator (a Hermitian operator on any
+        // vector) the full mu-cycles are used; with the break, ACE plus Pulay/Broyden did not converge for Si8.
+        if(ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active) break;
+
+        RmgTimer RTO("3-MgridSubspace: ortho");
+        int stop = std::min(first+block_size, this->nstates-first);
+        MGOrtho.orthogonalize(first, stop, this->orbital_storage, true);
+        rmg::sync_device();
+
+    }
+
+    /* wavefunctions have changed, projectors have to be recalculated */
+    {
+        RT1 = new RmgTimer("3-MgridSubspace: Beta x psi");
+        KpointType *newsint = this->newsint_local + first * this->BetaProjector->get_num_nonloc_ions() *
+                    ct.max_nl * ct.noncoll_factor;
+        this->BetaProjector->project(this, newsint,
+              first * ct.noncoll_factor, N * ct.noncoll_factor, weight);
+        delete(RT1);
+    }
+
+    if(ct.ldaU_mode != LDA_PLUS_U_NONE)
+    {   
+        RmgTimer RTL("3-MgridSubspace: ldaUop x psi"); 
+        LdaplusUxpsi(this, 0, this->nstates, this->orbitalsint_local);
+    }
+}
+
+#endif

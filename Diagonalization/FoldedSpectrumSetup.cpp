@@ -29,7 +29,7 @@
 #include "typedefs.h"
 #include "rmg_error.h"
 #include "Subdiag.h"
-#include "ErrorFuncs.h"
+
 #include "transition.h"
 
 
@@ -58,45 +58,39 @@ void FoldedSpectrumSetup(int n, int FS_NPES, int THISPE,
                          int *fs_eigstart, int *fs_eigstop, int *fs_eigcounts, int blocksize)
 {
 
+    // Folded spectrum method is parallelized over PE's. Each PE gets assigned a contiguous subset of the
+    // eigenvectors, PE idx owning [idx*n/NPES, (idx+1)*n/NPES). The boundaries used to be rint(t1*idx) for
+    // the start and rint(t1 + t1*idx) for the stop, with t1 = n/NPES. The two differ in floating point, and
+    // where the boundary falls on a half integer rint rounds them apart: one eigenvector was computed by two
+    // PEs (its eigenvalue summed twice, e.g. n=460 on 24 PEs) or by none (e.g. n=458 on 24 PEs), leaving a
+    // zero column, a singular overlap in the Gram-Schmidt step and NaN orbitals. Integer arithmetic gives
+    // boundaries that every PE computes the same way.
     for(int idx = 0;idx < FS_NPES;idx++) {
-        double t1 = (double)n;
-        t1 = t1 / ((double)FS_NPES);
-        double t2 = t1 * (double)idx;
-        fs_eigstart[idx] = (int)rint(t2);
-        fs_eigstop[idx] = (int)rint(t1 + t2);
-        fs_eigcounts[idx] = fs_eigstop[idx] - fs_eigstart[idx];
-        fs_eigstart[idx] *= n;
-        fs_eigstop[idx] *= n;
-        fs_eigcounts[idx] *= n;
-
+        int start = (int)(((long)idx * (long)n) / (long)FS_NPES);
+        int stop = (int)(((long)(idx + 1) * (long)n) / (long)FS_NPES);
+        fs_eigstart[idx] = start * n;
+        fs_eigstop[idx] = stop * n;
+        fs_eigcounts[idx] = (stop - start) * n;
     }
 
-
-    // Folded spectrum method is parallelized over PE's. Each PE gets assigned
-    // a subset of the eigenvectors.
-    double t1 = (double)n;
-    t1 = t1 / ((double)FS_NPES);
-    double t2 = t1 * (double)THISPE;
-    eig_start = (int)rint(t2);
-    eig_stop = (int)rint(t1 + t2);
+    eig_start = (int)(((long)THISPE * (long)n) / (long)FS_NPES);
+    eig_stop = (int)(((long)(THISPE + 1) * (long)n) / (long)FS_NPES);
     eig_step = eig_stop - eig_start;
-    if(THISPE == (FS_NPES - 1)) eig_stop = n;
 
     // Set width of window in terms of a percentage of n. Larger values will be slower but
     // exhibit behavior closer to full diagonalization.
     if((ct.folded_spectrum_width < 0.15) || (ct.folded_spectrum_width > 1.0)) {
-        rmg_printf("Folded spectrum width of %8.4f is outside valid range (0.15,1.0). Resetting to default of 0.3.\n", ct.folded_spectrum_width);
+        rmg::printlog("Folded spectrum width of %8.4f is outside valid range (0.15,1.0). Resetting to default of 0.3.\n", ct.folded_spectrum_width);
         ct.folded_spectrum_width = 0.3;
     }
 
     double r_width = ct.folded_spectrum_width;
-    t1 = (double)n;
-    n_win = (int)(r_width * t1);
+    n_win = (int)(r_width * (double)n);
 
     // Find start of interval
     int ix = n_win - eig_step;
     if(ix < 4)
-        rmg_error_handler(__FILE__, __LINE__, "Too few PE's to use folded spectrum method for this problem");
+        rmg::error("Too few PE's to use folded spectrum method for this problem");
     if(ix % 2) {
         n_win = n_win + 1;
         ix = n_win - eig_step;

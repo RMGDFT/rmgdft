@@ -55,7 +55,12 @@ class kpoint {
 
 eshdfFile::eshdfFile(const string& hdfFileName) {
     remove(hdfFileName.c_str());
-    file = H5Fcreate(hdfFileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    // Close the groups left open by the writers when the file is closed, so that the file
+    // is complete as soon as the destructor returns.
+    hid_t fapl = H5Pcreate(H5P_FILE_ACCESS);
+    H5Pset_fclose_degree(fapl, H5F_CLOSE_STRONG);
+    file = H5Fcreate(hdfFileName.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+    H5Pclose(fapl);
 }
 
 eshdfFile::~eshdfFile() {
@@ -75,7 +80,7 @@ int eshdfFile::wrapped(int i, int size) const {
 // This handles all orbitals for one spin state and kpoint
 void eshdfFile::handleSpinGroup(int kidx, int spin_idx, hid_t groupLoc, double& nocc, fftContainer& cont) {
 
-    vector<double> eigvals;
+    vector<double> eigvals, occs;
     nocc = 0.0;
 
     for (int chIdx = 0; chIdx < ct.num_states; chIdx++)
@@ -96,6 +101,7 @@ void eshdfFile::handleSpinGroup(int kidx, int spin_idx, hid_t groupLoc, double& 
 
         // RMG Porting note - need to know QMCPACK units
         eigvals.push_back(eig_val);
+        occs.push_back(wf_occ);
         nocc += wf_occ;
 
         // write eigfcn to proper place
@@ -110,6 +116,7 @@ void eshdfFile::handleSpinGroup(int kidx, int spin_idx, hid_t groupLoc, double& 
     }
     writeNumsToHDF("number_of_states", ct.num_states, groupLoc);
     writeNumsToHDF("eigenvalues", eigvals, groupLoc);
+    writeNumsToHDF("occupations", occs, groupLoc);
 }
 
 void eshdfFile::readInEigFcn(std::string& wfname, double& eig_value, double& wf_occ, fftContainer& cont) {
@@ -119,16 +126,16 @@ void eshdfFile::readInEigFcn(std::string& wfname, double& eig_value, double& wf_
 
     int fhand = open(wfname.c_str(), O_RDWR, S_IREAD | S_IWRITE);
     if (fhand < 0) {
-        rmg_printf("Can't open restart file %s", wfname.c_str());
-        rmg_error_handler(__FILE__, __LINE__, "Terminating.");
+        rmg::printlog("Can't open restart file %s", wfname.c_str());
+        rmg::error("Terminating.");
     }
     size_t rsize = read (fhand, &H, sizeof(OrbitalHeader));
     if(rsize != sizeof(OrbitalHeader))
-        rmg_error_handler (__FILE__,__LINE__,"error reading");
+        rmg::error("error reading");
 
     //    if((H.nx != (size_t)sizes_c[0]) || (H.ny != (size_t)sizes_c[1]) || (H.nz != (size_t)sizes_c[2])) {
-    //        rmg_printf("Grid size mismatch. %d  %d  %d  %lu  %lu  %lu", sizes_c[0], sizes_c[1], sizes_c[2], H.nx, H.ny, H.nz);
-    //        rmg_error_handler (__FILE__,__LINE__,"Grid size mismatch.");//    }
+    //        rmg::printlog("Grid size mismatch. %d  %d  %d  %lu  %lu  %lu", sizes_c[0], sizes_c[1], sizes_c[2], H.nx, H.ny, H.nz);
+    //        rmg::error("Grid size mismatch.");//    }
 
     eig_value = H.eig;
     wf_occ = H.occ;
@@ -138,7 +145,7 @@ void eshdfFile::readInEigFcn(std::string& wfname, double& eig_value, double& wf_
     double *tbuf = new double[cont.fullSize * factor];
     rsize = read (fhand, tbuf, cont.fullSize * sizeof(double) * factor);
     if(rsize != cont.fullSize * sizeof(double) * factor)
-        rmg_error_handler (__FILE__,__LINE__,"problem reading wf file");
+        rmg::error("problem reading wf file");
     close(fhand);
     for(int idx=0;idx < cont.fullSize*factor;idx++) values.push_back(tbuf[idx]);
     delete [] tbuf;
@@ -386,10 +393,17 @@ void eshdfFile::writeElectrons(void) {
     vector<int> nels;
     int nup_int = static_cast<int>(std::floor(avgNup+0.1));
     int ndn_int = static_cast<int>(std::floor(avgNdn+0.1));
+    if(!ct.noncoll) {
+        std::vector<int> counts = QmcpackElectronCounts(avgNup, avgNdn);
+        nup_int = counts[0];
+        ndn_int = counts[1];
+        std::vector<double> avg{avgNup, avgNdn};
+        writeNumsToHDF("average_number_of_electrons", avg, electrons_group);
+    }
     if(ct.noncoll) {
         //check if avgNup == avgNdn
         if(nup_int != ndn_int) {
-            rmg_error_handler(__FILE__, __LINE__, "SOC case nup ! = ndn");
+            rmg::error("SOC case nup ! = ndn");
         }
         
         ndn_int = -1;
@@ -495,7 +509,7 @@ void eshdfFile::writeLocalizedOrbitals() {
             exit(0);
         }
 
-        read(fhand, Cij.data(),ct.num_states * ct.num_states * sizeof(double));
+        rmg::readfile(fhand, Cij.data(),ct.num_states * ct.num_states * sizeof(double));
         close(fhand);
         std::string Cij_name = "eigenset_" + std::to_string(ispin);
         hsize_t Cij_dims[]={static_cast<hsize_t>(ct.num_states),static_cast<hsize_t>(ct.num_states)};
@@ -594,7 +608,7 @@ void eshdfFile::handleSpinGroup_ON(int spin_idx, hid_t groupLoc, double& nocc) {
                 exit(0);
             }
 
-            read(fhand, phi.data(), ct.states[chIdx].size * sizeof(double));
+            rmg::readfile(fhand, phi.data(), ct.states[chIdx].size * sizeof(double));
             close(fhand);
 
             int dimx = ct.states[chIdx].orbit_nx;
@@ -690,13 +704,13 @@ void eshdfFile::handleRho(hid_t groupLoc) {
         rhofname = rhofname + "_spin" + std::to_string(ispin) + ".rho";
         int fhand = open(rhofname.c_str(), O_RDWR, S_IREAD | S_IWRITE);
         if (fhand < 0) {
-            rmg_printf("Can't open restart file %s", rhofname.c_str());
-            rmg_error_handler(__FILE__, __LINE__, "Terminating.");
+            rmg::printlog("Can't open restart file %s", rhofname.c_str());
+            rmg::error("Terminating.");
         }
 
         size_t rsize = read (fhand, rho_buf, rho_fftCont.fullSize * sizeof(double));
         if(rsize != rho_fftCont.fullSize * sizeof(double))
-            rmg_error_handler (__FILE__,__LINE__,"problem reading rho file");
+            rmg::error("problem reading rho file");
         close(fhand);
         std::string spin_str = "spin_" + std::to_string(ispin);
 
@@ -731,3 +745,18 @@ void eshdfFile::handleRho(hid_t groupLoc) {
     }
 }
 
+
+
+// Integer electron counts for the ES-HDF number_of_electrons field from the k-point averaged
+// occupations of each spin. With smearing and a free moment the averages are not integers
+// (e.g. 21.6 and 20.4). Rounding each one down separately can lose an electron, so the total
+// is rounded and the spin-up count is the nearest integer to its average, with spin down
+// taking the rest. The exact averages are written to average_number_of_electrons and the
+// occupation of every state to the occupations dataset of each spin group.
+std::vector<int> QmcpackElectronCounts(double avgNup, double avgNdn)
+{
+    int ntot = static_cast<int>(std::lround(avgNup + avgNdn));
+    int nup = static_cast<int>(std::lround(avgNup));
+    nup = std::max(0, std::min(nup, ntot));
+    return std::vector<int>{nup, ntot - nup};
+}

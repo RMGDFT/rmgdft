@@ -60,6 +60,9 @@ class Lattice {
 
 private:
 
+    int detect_ibrav (double *a0, double *a1, double *a2);
+    bool standard_vectors (int ibb, double *a0, double *a1, double *a2);
+
     // Grid bravais lattice type 
     int ibrav;
 

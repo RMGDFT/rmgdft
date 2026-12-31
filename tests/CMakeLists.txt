@@ -14,7 +14,26 @@ if (NOT num_proc)
 endif()
 MESSAGE(STATUS "Tests will use ${num_proc} cores. If this will overload your machine try setting it manually using -Dnum_proc=X.")
 
-SUBDIRS(RMG)
-SUBDIRS(RMG_ON)
+# Test groups. The TDDFT code is still experimental (results depend on how well the unoccupied
+# states are converged), so its tests are only built on request: -DRMG_TESTS_TDDFT=ON.
+option(RMG_TESTS_RMG   "Build the RMG (real-space grid) tests" ON)
+option(RMG_TESTS_TDDFT "Build the TDDFT tests (experimental code, for developers)" ON)
+option(RMG_TESTS_ON    "Build the RMG_ON (localized orbital) tests" ON)
+option(RMG_TESTS_NEGF  "Build the NEGF tests" ON)
+
+if(RMG_TESTS_RMG)
+    SUBDIRS(RMG)
+endif()
+if(RMG_TESTS_TDDFT)
+    SUBDIRS(RMG_TDDFT)
+else()
+    MESSAGE(STATUS "TDDFT tests are not built (experimental code). Enable them with -DRMG_TESTS_TDDFT=ON.")
+endif()
+if(RMG_TESTS_ON)
+    SUBDIRS(RMG_ON)
+endif()
+if(RMG_TESTS_NEGF)
+    SUBDIRS(NEGF)
+endif()
 
 

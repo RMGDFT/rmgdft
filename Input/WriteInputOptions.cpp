@@ -58,6 +58,7 @@ std::map<int, std::string > option_headers = {
         {LDAU_OPTIONS, "LDAU options"},
         {TDDFT_OPTIONS, "TDDFT related options"},
         {POISSON_OPTIONS, "Poisson solver options"},
+        {OUTPUT_OPTIONS, "Output options"},
         {TESTING_OPTIONS, "Testing options"},
         {MISC_OPTIONS, "Miscellaneous options"}};
 

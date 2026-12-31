@@ -28,11 +28,13 @@
 #include <limits.h>
 #include "transition.h"
 #include "vhartree.h"
+#include "blas_driver.h"
 #include "common_prototypes.h"
 #include "common_prototypes1.h"
 #include "Functional.h"
 #include "GridObject.h"
 #include "BerryPhase.h"
+#include "Solvers.h"
 
 
 
@@ -47,7 +49,7 @@ template <typename OrbitalType> bool Scf (
 {
     if(ct.verbose) {
         printf("PE: %d  start scf \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
 
 
@@ -80,7 +82,7 @@ template <typename OrbitalType> bool Scf (
         double dipole[3];
         get_dipole(rho.data(), rhoc.data(),dipole);
         //get_dipole(rho.data(),dipole);
-        rmg_printf("\n dipole %f %f %f", dipole[0], dipole[1], dipole[2]);
+        rmg::printlog("\n dipole %f %f %f", dipole[0], dipole[1], dipole[2]);
         DipoleCorrection(dipole,  vh_dipole_corr.data());
     }
     else
@@ -145,15 +147,15 @@ template <typename OrbitalType> bool Scf (
     vh_in = vh;
 
     if(std::isnan(ct.rms))
-        rmg_error_handler(__FILE__, __LINE__, "NaN encountered in computational stream. Terminating.\n");
+        rmg::error("NaN encountered in computational stream. Terminating.\n");
 
     if (ct.scf_steps)
     {
-        //rmg_printf("scf check: <rho dv>   = %8.2e\n", t[0]);
+        //rmg::printlog("scf check: <rho dv>   = %8.2e\n", t[0]);
         RMSdV.emplace_back(t[1]);
         if(ct.poisson_solver == MULTIGRID_SOLVER) 
-            rmg_printf("hartree residual      = %8.2e\n", hartree_residual);
-        rmg_printf("average potential <V> = %8.2e\n", t[2]);
+            rmg::printlog("hartree residual      = %8.2e\n", hartree_residual);
+        rmg::printlog("average potential <V> = %8.2e\n", t[2]);
     }
 
     if(!Verify ("freeze_occupied", true, Kptr[0]->ControlMap)) {
@@ -185,11 +187,22 @@ template <typename OrbitalType> bool Scf (
         // Loop over k-points
         for(int kpt = 0;kpt < ct.num_kpts_pe;kpt++) {
 
+            // Exact exchange with slot vectors (vexx_i added to orbital slot i) needs the multigrid solver:
+            // Davidson expansion vectors have no slot. The ACE operator acts on any vector, so with it
+            // the Davidson solver can be used.
             if (ct.kohn_sham_solver == MULTIGRID_SOLVER || 
                     ((ct.scf_steps < ct.davidson_premg) && (ct.md_steps == 0) && (ct.runflag != RESTART )) ||
-                    (ct.xc_is_hybrid && Functional::is_exx_active())) {
+                    (ct.xc_is_hybrid && Functional::is_exx_active() && !ct.exx_ace_active)) {
+                rmg::sync_device();
                 RmgTimer *RT1 = new RmgTimer("2-Scf steps: MgridSubspace");
                 Kptr[kpt]->MgridSubspaceBlocked(vtot_psi.data(), vxc_psi);
+                // For tddft CVE on the first step make sure we have a good starting point
+                if(ct.forceflag == TDDFT_CVE && ct.md_steps < 1)
+                {
+                    Kptr[kpt]->MgridSubspaceBlocked(vtot_psi.data(), vxc_psi);
+                    Kptr[kpt]->MgridSubspaceBlocked(vtot_psi.data(), vxc_psi);
+                }
+                rmg::sync_device();
                 delete RT1;
             }
             else if(ct.kohn_sham_solver == DAVIDSON_SOLVER) {
@@ -292,40 +305,54 @@ template <typename OrbitalType> bool Scf (
     /* Take care of occupation filling */
     if(ct.verbose) {
         printf("PE: %d  start find Fermi \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     ct.efermi = Fill (Kptr, ct.occ_width, ct.nel, ct.occ_mix, ct.num_states, ct.occ_flag, ct.mp_order);
     if(ct.verbose) {
         printf("PE: %d  done find Fermi \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
 
-    rmg_printf ("\n");
+    rmg::printlog ("\n");
     //progress_tag ();
-    rmg_printf ("FERMI ENERGY = %15.8f eV\n", ct.efermi * Ha_eV);
+    rmg::printlog ("FERMI ENERGY = %15.8f eV\n", ct.efermi * Ha_eV);
 
     // Calculate total energy 
     // Eigenvalues are based on in potentials and density
     if(ct.verbose) {
         printf("PE: %d  start GetTe \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     GetTe (rho, rhocore, rhoc, vh, vxc, Kptr, !ct.scf_steps);
     if(ct.verbose) {
         printf("PE: %d  donet GetTe \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
 
     /* Generate new density */
     RT1 = new RmgTimer("2-Scf steps: GetNewRho");
     if(ct.verbose) {
         printf("PE: %d  start GetNewRho \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     GetNewRho(Kptr, new_rho.data());
+    // Nonmagnetic noncollinear run: drop the magnetization noise from the output density.
+    if(ct.nspin == 4 && ct.noncoll_nonmagnetic)
+        for(size_t ix = (size_t)new_rho.pbasis;ix < 4*(size_t)new_rho.pbasis;ix++) new_rho.data()[ix] = 0.0;
+    else if(ct.nspin == 4 && ct.noncoll_fixed_axis)
+    {
+        // Collinear mode: keep only the component of m along the axis.
+        double *mx = new_rho.data() + new_rho.pbasis, *my = new_rho.data() + 2*new_rho.pbasis, *mz = new_rho.data() + 3*new_rho.pbasis;
+        const double *u = ct.noncoll_axis;
+        for(size_t ix = 0;ix < (size_t)new_rho.pbasis;ix++)
+        {
+            double mp = mx[ix]*u[0] + my[ix]*u[1] + mz[ix]*u[2];
+            mx[ix] = mp*u[0]; my[ix] = mp*u[1]; mz[ix] = mp*u[2];
+        }
+    }
     if(ct.verbose) {
         printf("PE: %d  done GetNewRho \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     new_rho.get_oppo();
     delete(RT1);
@@ -359,12 +386,69 @@ template <typename OrbitalType> bool Scf (
     ct.scf_accuracy = sum[0];
     ct.dr2 = sum[1];
 
+    // The Hartree term above only sees the total density, so a spin-polarized run can pass the
+    // energy test while the moment is still relaxing. As in QE's rho_ddot, add the magnetization
+    // residual e2*fpi/tpi**2 * omega/2 * sum_G |dm(G)|^2 = (1/2pi) * int |dm(r)|^2 dr (Hartree).
+    // up/dw are this rank's spin and the opposite one, so both spin ranks get the same value and
+    // it is not summed over spin_comm (the MAX only guarantees the same stop decision).
+    ct.scf_accuracy_mag = 0.0;
+    if(ct.nspin == 2)
+    {
+        double msum = 0.0;
+        for(int i = 0;i < rho.pbasis;i++)
+        {
+            double dm = (new_rho.up[i] - rho.up[i]) - (new_rho.dw[i] - rho.dw[i]);
+            msum += dm * dm;
+        }
+        msum = rho.vel() * msum / (2.0 * PI);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_MAX, pct.spin_comm);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
+        ct.scf_accuracy_mag = msum;
+    }
+    else if(ct.nspin == 4)
+    {
+        // Noncollinear: the magnetization is the vector (cx, cy, cz). Without this term the inner
+        // loop stopped as soon as the charge was converged, with the magnetization still relaxing.
+        double msum = 0.0;
+        for(int i = 0;i < rho.pbasis;i++)
+        {
+            double dmx = new_rho.cx[i] - rho.cx[i];
+            double dmy = new_rho.cy[i] - rho.cy[i];
+            double dmz = new_rho.cz[i] - rho.cz[i];
+            msum += dmx*dmx + dmy*dmy + dmz*dmz;
+        }
+        msum = rho.vel() * msum / (2.0 * PI);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_SUM, pct.grid_comm);
+        MPI_Allreduce(MPI_IN_PLACE, &msum, 1, MPI_DOUBLE, MPI_MAX, pct.img_comm);
+        ct.scf_accuracy_mag = msum;
+    }
+
     // Compute variational energy correction term if any
     ct.scf_correction = EnergyCorrection(Kptr, rho.data(), new_rho.data(), vh.data(), vh_out.data());
 
     // Check if this convergence threshold has been reached
     if(!Verify ("freeze_occupied", true, Kptr[0]->ControlMap)) {
-        if (ct.scf_steps && fabs(ct.scf_accuracy) < ct.adaptive_thr_energy) CONVERGED = true;
+        // The energy change estimate fluctuates from step to step, and a single value that happens to
+        // land close to zero used to end the loop early. Require energy_convergence_count consecutive
+        // steps below the threshold (1 restores the old single-step test). The count restarts with each
+        // SCF loop (scf_steps == 0), which includes every EXX inner loop.
+        static int energy_below_count = 0;
+        if (ct.scf_steps == 0) energy_below_count = 0;
+        bool energy_below = ct.scf_steps && (fabs(ct.scf_accuracy) + ct.scf_accuracy_mag < ct.adaptive_thr_energy);
+        // Exact exchange inner loops: the energy estimate alone can end a loop with the potential still far
+        // from converged (NiO64 ACE: late inner loops ended with RMS[dV] ~1e-5 against ~1e-7 for the others,
+        // and the outer loop energy scattered by +-5e-7 Ha). The estimate is quadratic in the density change,
+        // so also require RMS[dV] below gate * sqrt(threshold): loose early in the EXX run (threshold 1e-5:
+        // 3e-3), tight on the plateau (1e-12: 1e-6). A gate on rms_convergence_criterion instead held the
+        // deliberately loose early inner loops to max_scf_steps. Gate 1; RMG_EXX_INNER_RMS_GATE overrides it,
+        // 0 turns it off.
+        static const double rms_gate = [](){ const char *e = std::getenv("RMG_EXX_INNER_RMS_GATE");
+                                             return e ? std::atof(e) : 1.0; }();
+        if(energy_below && ct.xc_is_hybrid && Functional::is_exx_active() && rms_gate > 0.0 &&
+           !(t[1] < rms_gate * std::sqrt(ct.adaptive_thr_energy))) energy_below = false;
+        energy_below_count = energy_below ? energy_below_count + 1 : 0;
+        if (energy_below_count >= std::max(1, ct.energy_convergence_count)) CONVERGED = true;
     }
 
     if( (CONVERGED || (ct.scf_steps == (ct.max_scf_steps-1))) )
@@ -373,7 +457,7 @@ template <typename OrbitalType> bool Scf (
         // the loop above is not variational but the following block of code
         // will give us a variational energy.
         if ( (ct.kohn_sham_solver == MULTIGRID_SOLVER
-                    && (!ct.noncoll && ct.potential_acceleration_constant_step > 1.0e-5)) ||
+                    && (ct.potential_acceleration_constant_step > 1.0e-5)) ||
                 (ct.kohn_sham_solver == DAVIDSON_SOLVER) )
 
         {
@@ -396,7 +480,7 @@ template <typename OrbitalType> bool Scf (
             {
                 Kptr[kpt]->BetaProjector->project(Kptr[kpt], Kptr[kpt]->newsint_local, 0, 
                         Kptr[kpt]->nstates*ct.noncoll_factor, 
-                        Kptr[kpt]->nl_weight);
+                        Kptr[kpt]->nl_weight_gpu);
                 if(ct.ldaU_mode != LDA_PLUS_U_NONE)
                 {
                     LdaplusUxpsi(Kptr[kpt], 0, Kptr[kpt]->nstates, Kptr[kpt]->orbitalsint_local);
@@ -404,7 +488,7 @@ template <typename OrbitalType> bool Scf (
                 Kptr[kpt]->Subdiag(vtot_psi.data(), vxc_psi, ct.subdiag_driver, false);
                 Kptr[kpt]->BetaProjector->project(Kptr[kpt], Kptr[kpt]->newsint_local, 0, 
                         Kptr[kpt]->nstates*ct.noncoll_factor, 
-                        Kptr[kpt]->nl_weight);
+                        Kptr[kpt]->nl_weight_gpu);
                 MPI_Barrier(pct.grid_comm);
             }
 
@@ -476,6 +560,19 @@ template <typename OrbitalType> bool Scf (
     /*Takes care of mixing and checks whether the charge density is negative*/
     RT1 = new RmgTimer("2-Scf steps: MixRho");
     MixRho(new_rho.data(), rho.data(), rhocore.data(), vh.data(), vh_out.data(), rhoc.data(), Kptr[0]->ControlMap, false);
+    if(ct.nspin == 4 && ct.noncoll_nonmagnetic)
+        for(size_t ix = (size_t)rho.pbasis;ix < 4*(size_t)rho.pbasis;ix++) rho.data()[ix] = 0.0;
+    else if(ct.nspin == 4 && ct.noncoll_fixed_axis)
+    {
+        // Collinear mode: keep only the component of m along the axis.
+        double *mx = rho.data() + rho.pbasis, *my = rho.data() + 2*rho.pbasis, *mz = rho.data() + 3*rho.pbasis;
+        const double *u = ct.noncoll_axis;
+        for(size_t ix = 0;ix < (size_t)rho.pbasis;ix++)
+        {
+            double mp = mx[ix]*u[0] + my[ix]*u[1] + mz[ix]*u[2];
+            mx[ix] = mp*u[0]; my[ix] = mp*u[1]; mz[ix] = mp*u[2];
+        }
+    }
 
     delete RT1;
 
@@ -484,8 +581,12 @@ template <typename OrbitalType> bool Scf (
 
     /* Make sure we see output, e.g. so we can shut down errant runs */
     fflush( ct.logfile );
+    // fsync only with flush_output. It waits until the log is committed to storage, and on a busy
+    // parallel file system that took ~0.9 s per SCF step on rank 0, with every other rank waiting at
+    // the next collective (Frontier/Orion: NiO64 and diamond64 steps held at ~1.0 s instead of 0.1-0.4 s).
+    // The fflush above is enough for the log to be readable while the run goes on.
 #if !(__CYGWIN__ || __MINGW64__ || _WIN32 || _WIN64)
-    fsync( fileno(ct.logfile) );
+    if(ct.flush_output) fsync( fileno(ct.logfile) );
 #endif
 
     /* release memory */
@@ -494,9 +595,9 @@ template <typename OrbitalType> bool Scf (
     if(Verify ("freeze_occupied", true, Kptr[0]->ControlMap)) {
 
         if(ct.scf_steps && (max_unocc_res < ct.gw_threshold)) {
-            rmg_printf("\nGW: convergence criteria of %10.5e has been met.\n", ct.gw_threshold);
-            rmg_printf("GW:  Highest occupied orbital index              = %d\n", Kptr[0]->highest_occupied);
-            //            rmg_printf("GW:  Highest unoccupied orbital meeting criteria = %d\n", Kptr[0]->max_unocc_res_index);
+            rmg::printlog("\nGW: convergence criteria of %10.5e has been met.\n", ct.gw_threshold);
+            rmg::printlog("GW:  Highest occupied orbital index              = %d\n", Kptr[0]->highest_occupied);
+            //            rmg::printlog("GW:  Highest unoccupied orbital meeting criteria = %d\n", Kptr[0]->max_unocc_res_index);
 
             CONVERGED = true;
         }
@@ -506,7 +607,7 @@ template <typename OrbitalType> bool Scf (
     vh = vh_out;
     if(ct.verbose) {
         printf("PE: %d  done scf \n", pct.gridpe);
-        fflush(NULL);
+        if(ct.flush_output) fflush(NULL);
     }
     return CONVERGED;
 }                               /* end scf */

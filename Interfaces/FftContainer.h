@@ -48,7 +48,7 @@ class fftContainer {
 };
 
 
-fftContainer::fftContainer(int _nx, int _ny, int _nz) {
+inline fftContainer::fftContainer(int _nx, int _ny, int _nz) {
   nx = _nx;
   ny = _ny;
   nz = _nz;
@@ -58,17 +58,17 @@ fftContainer::fftContainer(int _nx, int _ny, int _nz) {
   Plan = fftw_plan_dft_3d(nx, ny, nz, rspace, kspace, -1, FFTW_ESTIMATE);
 }
 
-fftContainer::~fftContainer() {
+inline fftContainer::~fftContainer() {
   fftw_destroy_plan(Plan);
   fftw_free(rspace);
   fftw_free(kspace);
 }
 
-void fftContainer::executeFFT() {
+inline void fftContainer::executeFFT() {
   fftw_execute(Plan);
 }
 
-double fftContainer::getL2NormRS() const {
+inline double fftContainer::getL2NormRS() const {
   double l2norm = 0.0;
   for (int i = 0; i < fullSize; i++) {
     l2norm += (rspace[i][0]*rspace[i][0] + rspace[i][1]*rspace[i][1]);
@@ -76,7 +76,7 @@ double fftContainer::getL2NormRS() const {
   return l2norm;
 }
 
-double fftContainer::getL2NormKS() const {
+inline double fftContainer::getL2NormKS() const {
   double l2norm = 0.0;
   for (int i = 0; i < fullSize; i++) {
     l2norm += (kspace[i][0]*kspace[i][0] + kspace[i][1]*kspace[i][1]);
@@ -84,19 +84,19 @@ double fftContainer::getL2NormKS() const {
   return l2norm;
 }
 
-double fftContainer::getRsValue(int x, int y, int z, int cplex) const {
+inline double fftContainer::getRsValue(int x, int y, int z, int cplex) const {
   return rspace[getIndex(x,y,z)][cplex];
 }
 
-void fftContainer::setRsValue(int x, int y, int z, int cplex, double value) {
+inline void fftContainer::setRsValue(int x, int y, int z, int cplex, double value) {
   rspace[getIndex(x,y,z)][cplex] = value;
 }
 
-double fftContainer::getKsValue(int x, int y, int z, int cplex) const {
+inline double fftContainer::getKsValue(int x, int y, int z, int cplex) const {
   return kspace[getIndex(x,y,z)][cplex];
 }
 
-void fftContainer::setKsValue(int x, int y, int z, int cplex, double value) {
+inline void fftContainer::setKsValue(int x, int y, int z, int cplex, double value) {
   kspace[getIndex(x,y,z)][cplex] = value;
 }
 

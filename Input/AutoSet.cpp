@@ -31,7 +31,7 @@
 #include <climits> 
 #include <unordered_map>
 #include <boost/lexical_cast.hpp>
-#include "BaseGrid.h"
+#include "rmg_grid.h"
 #include "transition.h"
 
 #include "const.h"
@@ -128,8 +128,8 @@ void AutoSet(CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<std::string, Inpu
 
 
     // Set grid object up
-    Rmg_G = new BaseGrid(NX_GRID, NY_GRID, NZ_GRID, pelc.pe_x, pelc.pe_y, pelc.pe_z, 0, lc.FG_RATIO);
-    Rmg_halfgrid = new BaseGrid(NX_GRID/2, NY_GRID/2, NZ_GRID/2, pelc.pe_x, pelc.pe_y, pelc.pe_z, 0, 2);
+    Rmg_G = new rmg::grid(NX_GRID, NY_GRID, NZ_GRID, pelc.pe_x, pelc.pe_y, pelc.pe_z, 0, lc.FG_RATIO);
+    Rmg_halfgrid = new rmg::grid(NX_GRID/2, NY_GRID/2, NZ_GRID/2, pelc.pe_x, pelc.pe_y, pelc.pe_z, 0, 2);
 
     int FNX_GRID = NX_GRID * lc.FG_RATIO;
     int FNY_GRID = NY_GRID * lc.FG_RATIO;
@@ -158,6 +158,28 @@ void AutoSet(CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<std::string, Inpu
     // If the user has not specifically set the number of kohn-sham multigrid levels use 2
     if(lc.eig_parm.levels == -1) lc.eig_parm.levels = 3;
 
+    // First check if the grid dimensions in each coordinate direction are an even
+    // power of 3. If they are then a multigrid coarsening factor of 3 is possible.
+    // We check for two levels. This is on the global grid only. Processor grid
+    // possibilities are checked later.
+    int levels_3 = 0;
+    lc.eig_parm.coarse_factors.resize(MAX_MG_LEVELS);
+    std::fill(lc.eig_parm.coarse_factors.begin(), lc.eig_parm.coarse_factors.end(), 2);
+    if(!(NX_GRID % 3) && !(NY_GRID % 3) && !(NZ_GRID % 3))
+    {
+        levels_3++;
+        lc.eig_parm.coarse_factors[0] = 3;
+        int nextx = NX_GRID/3;
+        int nexty = NY_GRID/3;
+        int nextz = NZ_GRID/3;
+        if(!(nextx % 3) && !(nexty % 3) && !(nextz % 3))
+        {
+            levels_3++;
+            lc.eig_parm.coarse_factors[1] = 3;
+        }
+    }
+    //if(pct.gridpe==0)printf("Levels_3 =  %d\n", levels_3);
+
     int checklevel;
 
     for(checklevel = 1;checklevel < lc.eig_parm.levels;checklevel++) {
@@ -175,5 +197,7 @@ void AutoSet(CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<std::string, Inpu
             break;
         }
     }
-
+    // No point in going to down to super tiny coarse grids.
+    int minpts = std::min(NX_GRID, std::min(NY_GRID, NZ_GRID));
+    if(minpts <= 32 && lc.eig_parm.levels > 2) lc.eig_parm.levels = 2;
 }

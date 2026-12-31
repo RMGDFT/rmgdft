@@ -37,7 +37,7 @@
 #include "common_prototypes.h"
 #include "common_prototypes1.h"
 #include "transition.h"
-#include "GlobalSums.h"
+#include "rmg_reduce.h"
 #include "RmgException.h"
 #include "InputKey.h"
 #include "InputOpts.h"
@@ -46,6 +46,17 @@ void CheckSetDefault(void)
 {
 #if !(CUDA_ENABLED || HIP_ENABLED)
     ct.tddft_gpu = false;
+#else
+//    ct.tddft_tiledMM = 1;
+#endif
+
+    int my_rank;
+    MPI_Comm_rank(MPI_COMM_WORLD, &my_rank);
+
+#if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
+    // Without tiling every projector gemm would copy all the projectors to the GPU.
+    if(ct.projectors_on_host && !ct.use_cublasxt)
+        rmg::error("projectors_on_host = \"true\" requires use_cublasxt = \"true\".\n");
 #endif
 
     if(ct.tddft_noscf || ct.restart_tddft)
@@ -97,7 +108,7 @@ void CheckSetDefault(void)
         }
         if(!pp_has_so)
         {
-            rmg_error_handler (__FILE__, __LINE__, "no pseudopotential has spin-orbit.\n");
+            rmg::error("no pseudopotential has spin-orbit.\n");
         }
         ct.noncoll = true;
     }
@@ -119,16 +130,25 @@ void CheckSetDefault(void)
             ct.norm_conserving_pp = false;
         }
     }
-    if(nc_count && us_count)
+    if(nc_count && us_count && my_rank == 0)
     {
-        rmg_error_handler (__FILE__, __LINE__, "Mixing norm conserving and ultrasoft pseudopotentials is not supported. Check your input files.\n");
+        rmg::error("Mixing norm conserving and ultrasoft pseudopotentials is not supported. Check your input files.\n");
     }
 
-    if(us_count && ct.use_rmm_diis)
+    if(us_count && ct.use_rmm_diis && my_rank == 0)
     {
         printf("Ultrasoft pseudopotentials detected. RMM-DIIS disabled and preconditioner threshold set to 1.0e-1.\n");
         ct.use_rmm_diis = false;
         ct.preconditioner_thr = 1.0e-1;
+    }
+
+    // Noncollinear (and especially spin-orbit) runs need the multigrid eigensolver in double precision
+    // much earlier than collinear ones: with the default threshold spin-orbit CdTe took 26 (CPU) and
+    // 40 (GPU) SCF steps, and 14 on both with the switch at 1e-7.
+    if(ct.noncoll && ct.preconditioner_thr < 1.0e-7)
+    {
+        ct.preconditioner_thr = 1.0e-7;
+        if(my_rank == 0) printf("Noncollinear calculation: preconditioner_threshold raised to 1.0e-7.\n");
     }
 
     // For USPP force a minimum of 2
@@ -144,7 +164,7 @@ void CheckSetDefault(void)
     ct.is_gamma = ct.is_gamma && (ct.kpoint_is_shift[1] == 0);
     ct.is_gamma = ct.is_gamma && (ct.kpoint_is_shift[2] == 0);
     ct.is_gamma = ct.is_gamma && (!ct.noncoll);
-    ct.is_gamma = ct.is_gamma && (ct.tddft_mode != VECTOR_POT);
+    //ct.is_gamma = ct.is_gamma && (ct.tddft_mode != VECTOR_POT);
     if(ct.is_use_symmetry == 2)
     {
         ct.is_use_symmetry = 1;
@@ -162,6 +182,7 @@ void CheckSetDefault(void)
     {
         ct.kohn_sham_fd_order = 12;
         ct.afd_cfac = 0.5;
+        ct.localize_projectors = false;
         if( ct.force_grad_order != 0)  
         {
             ct.force_grad_order = 12;
@@ -175,15 +196,28 @@ void CheckSetDefault(void)
         }
     }
 
+    if(ct.tot_magnetization > -9999.0)
+    {
+        if(!ct.spin_flag)
+            rmg::error("tot_magnetization requires spin_polarization = \"true\".\n");
+        if(ct.occ_flag == OCC_NONE)
+            rmg::error("tot_magnetization requires smeared occupations; with occupations_type = \"Fixed\" set the spin up and down occupations instead.\n");
+    }
+
     if(ct.write_qmcpack_restart)
     {
         ct.localize_localpp = false;
-        ct.exxdiv_treatment= EXX_DIV_NONE;
-        ct.gamma_extrapolation = false;
+        // RMG_BASE sets EXX_DIV_NONE in Quench only for the post-SCF Hartree-Fock energy, so that
+        // a hybrid SCF keeps the requested divergence treatment.
+        if(ct.rmg_branch != RMG_BASE)
+        {
+            ct.exxdiv_treatment= EXX_DIV_NONE;
+            ct.gamma_extrapolation = false;
+        }
         ct.exx_mode = EXX_LOCAL_FFT;
 
         if(!ct.norm_conserving_pp)
-            rmg_error_handler (__FILE__, __LINE__, "qmcpack restart only worked with norm-conserving pseudopotentials.\n");
+            rmg::error("qmcpack restart only worked with norm-conserving pseudopotentials.\n");
     }
 
     if(ct.AFM)
@@ -191,16 +225,105 @@ void CheckSetDefault(void)
         ct.is_use_symmetry = 1;
     }
 
-    if(ct.forceflag== TDDFT)
+    if((ct.forceflag == TDDFT) || (ct.forceflag == TDDFT_CVE))
     {
         if(ct.checkpoint <= 0) ct.checkpoint = 500;
         ct.potential_acceleration_constant_step = 0.0;
         ct.interp_flag = PROLONG_INTERPOLATION;
-
+        if(ct.forceflag == TDDFT_CVE)
+        {
+            ct.tddft_time_step = ct.iondt / (double)(ct.tddft_steps);
+            if(my_rank==0) printf("Tddft timestep adjusted to an integral divisor of ionic time step.\n");
+            if(my_rank==0) printf("Ionic = %14.8f,  tddft = %14.8f\n", ct.iondt, ct.tddft_time_step);
+        }
     }
     if(ct.checkpoint <= 0) ct.checkpoint = 5;
+    // Time reversal flips the magnetization, so it is not a symmetry of a magnetic noncollinear (or
+    // spin-orbit) run. With it on, k-points were folded with k -> -k and the orbitals at -k were built
+    // as time reversed spinors, (u, d) -> (-conj(d), conj(u)), which turns a majority spinor of a
+    // ferromagnet into a minority one (exact exchange then mixed the two spin channels). As in QE
+    // (time_reversal = .NOT. (noncolin .AND. domag)) it is turned off. Operations that combine a
+    // rotation with time reversal (Symmetry time_rev) are still used.
+    if(ct.noncoll && ct.time_reversal)
+    {
+        bool magnetic = (ct.noncoll_magnetization == NONCOLL_MAG_FREE) ||
+                        (ct.noncoll_magnetization == NONCOLL_MAG_COLLINEAR);
+        if(ct.noncoll_magnetization == NONCOLL_MAG_AUTOMATIC)
+        {
+            for(auto &Atom : Atoms)
+            {
+                double m2 = Atom.init_spin_x*Atom.init_spin_x + Atom.init_spin_y*Atom.init_spin_y +
+                            Atom.init_spin_z*Atom.init_spin_z;
+                if(m2 > 1.0e-24) magnetic = true;
+            }
+        }
+        if(magnetic)
+        {
+            ct.time_reversal = false;
+            if(my_rank == 0) printf("\nTime reversal symmetry is not used for a magnetic noncollinear calculation.\n");
+        }
+    }
+
     if(ct.wannier90) {
         ct.frac_symm = false;
         ct.time_reversal = false;
+    }
+
+    // 0 means autoset
+    if(ct.scalapack_block_factor == 0)
+    {
+        ct.scalapack_block_factor = 32;
+    }
+
+    // Block diagonalization is only implemented through Subdiag_Scalapack. The automatic driver is
+    // resolved later in Init, which repeats this check once the driver is known.
+    if((ct.subdiag_driver != SUBDIAG_SCALAPACK) && (ct.subdiag_driver != SUBDIAG_ELPA) &&
+       (ct.subdiag_driver != SUBDIAG_AUTO))
+    {
+        if(ct.use_block_diag)
+        {
+            if(my_rank==0) printf("Disabling use_block_diag as it's only available for scalapack or elpa drivers.\n");
+            ct.use_block_diag = false;
+        }
+    }
+
+    // Some coalescing checks. Still needs work.
+    if(ct.coalesce_type == NO_COALESCE)
+    {
+        ct.coalesce_states = false;
+    }
+    else if(ct.coalesce_type == PARTIAL_COALESCE)
+    {
+        ct.coalesce_states = true;
+    }
+    else if(ct.coalesce_type == FULL_COALESCE)
+    {
+        // Full coalesce is controlled by coalesce_type so turn partials off
+        pct.coalesce_factor = 1;
+        ct.coalesce_states = false;
+#if !(HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED)
+        ct.coalesce_type = NO_COALESCE;
+        if(my_rank==0)
+            printf("Disabling full coalescence as it's only available for CUDA, HIP and SYCL builds.\n");
+#endif
+        if(!ct.norm_conserving_pp && ct.coalesce_type == FULL_COALESCE)
+        {
+            ct.coalesce_type = NO_COALESCE;
+            if(my_rank==0)
+                printf("Disabling full coalescence as it's only available for norm conserving pseudopotentials.\n");
+        }
+
+    }
+    else if(ct.coalesce_type == AUTO_COALESCE)
+    {
+        ct.coalesce_type = NO_COALESCE;
+#if (HIP_ENABLED || CUDA_ENABLED)
+        if(ct.norm_conserving_pp)
+        {
+            ct.coalesce_type = FULL_COALESCE;
+            if(my_rank==0)
+                printf("GPU build with norm conserving pseudopotentials so full coalescence is turned on.\n");
+        }
+#endif
     }
 }

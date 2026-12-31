@@ -1,3 +1,4 @@
+#pragma once
 
 #ifndef RMG_TYPEDEFS_H
 #define RMG_TYPEDEFS_H 1
@@ -28,6 +29,28 @@
     #include <complex.h>
     typedef complex double   DoubleC;
 #endif
+#include <type_traits>
+
+// 1. Primary template: handles scalar types (float, double, etc.)
+template <typename T>
+struct get_scalar {
+    using type = T;
+};
+
+// 2. Partial specialization: handles std::complex types
+template <typename T>
+struct get_scalar<std::complex<T>> {
+    using type = T;
+};
+
+// 3. Helper alias (Optional but recommended for modern C++)
+template <typename T>
+using get_scalar_t = typename get_scalar<T>::type;
+
+// --- Usage ---
+//using TypeA = get_scalar_t<float>;                // Result: float
+//using TypeB = get_scalar_t<std::complex<float>>;  // Result: float
+
 
 /*Structure for storing PDB information
  * Each ion should have it*/
@@ -117,6 +140,7 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
 #endif
     #include <hip/hip_runtime.h>
     #define gpuError_t hipError_t
+    #define gpuStream_t hipStream_t
     #define gpublasStatus_t hipblasStatus_t
     #define gpuMemcpyKind hipMemcpyKind
     #define gpuMemcpyHostToHost hipMemcpyHostToHost
@@ -131,9 +155,23 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuHostRegisterDefault hipHostRegisterDefault
     #define gpuHostRegisterPortable hipHostRegisterPortable 
     #define gpuHostRegisterMapped hipHostRegisterMapped
+    #define gpuMemcpy2DAsync hipMemcpy2DAsync
+    #define gpuMemset hipMemset
+    #define gpuMemsetAsync hipMemsetAsync
+    #define gpuDeviceSynchronize hipDeviceSynchronize
+    #define gpuStreamCreate hipStreamCreate
+    #define gpuStreamDestroy hipStreamDestroy
+    #define gpuMalloc hipMalloc
+    #define gpuSuccess hipSuccess
+    #define gpuErrorNotReady hipErrorNotReady
+    #define gpuGetLastError hipGetLastError
+    #define gpuGetErrorString hipGetErrorString
+    #define gpuStreamQuery hipStreamQuery
+    #define gpuMemGetInfo hipMemGetInfo
 
 #elif CUDA_ENABLED
     #define gpuError_t cudaError_t
+    #define gpuStream_t cudaStream_t
     #define gpublasStatus_t cublasStatus_t
     #define gpuMemcpyKind cudaMemcpyKind
     #define gpuMemcpyHostToHost cudaMemcpyHostToHost
@@ -148,10 +186,28 @@ typedef struct {int species; int ip; int l; int m; int proj_index;} PROJ_INFO;
     #define gpuHostRegisterDefault cudaHostRegisterDefault
     #define gpuHostRegisterPortable cudaHostRegisterPortable 
     #define gpuHostRegisterMapped cudaHostRegisterMapped
+    #define gpuMemcpy2DAsync cudaMemcpy2DAsync
+    #define gpuMemset cudaMemset
+    #define gpuMemsetAsync cudaMemsetAsync
+    #define gpuDeviceSynchronize cudaDeviceSynchronize
+    #define gpuStreamCreate cudaStreamCreate
+    #define gpuStreamDestroy cudaStreamDestroy
+    #define gpuMalloc cudaMalloc
+    #define gpuSuccess cudaSuccess
+    #define gpuErrorNotReady cudaErrorNotReady
+    #define gpuGetLastError cudaGetLastError
+    #define gpuGetErrorString cudaGetErrorString
+    #define gpuStreamQuery cudaStreamQuery
+    #define gpuMemGetInfo cudaMemGetInfo
+
 #elif SYCL_ENABLED
     #define gpuError_t int
     #define gpuMemcpyHostToDevice 0
     #define gpuMemcpyDeviceToHost 1
+    #define gpuMemcpyDefault 2
+    #define gpuMemcpyDeviceToDevice 3
+    #define gpuMemcpyHostToHost 4
+    #define gpuSuccess 0
 #endif
 
 #endif

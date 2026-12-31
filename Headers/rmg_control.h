@@ -1,7 +1,9 @@
+#pragma once
 #ifndef RMG_control_H
 #define RMG_control_H 1
 #include <vector>
 #include <complex>
+#include <cmath>
 
 #if CUDA_ENABLED
     #include <cusolverDn.h>
@@ -124,18 +126,6 @@ public:
     bool compressed_infile;
     bool compressed_outfile;
 
-    /** whether to mmap the weights for the projectors weights, work space and orbitals */
-    bool nvme_weights;
-    bool nvme_work;
-    bool nvme_orbitals;
-    int nvme_orbital_fd;
-    int nvme_work_fd;
-    int nvme_weight_fd;
-    std::string nvme_weights_path;
-    std::string nvme_work_path;
-    std::string nvme_orbitals_path;
-    std::string qfunction_path;
-
     /** Input file name to read wavefunctions from when doing a restart */
     char infile[2*MAX_PATH];
 
@@ -147,11 +137,21 @@ public:
     char outfile_tddft[2*MAX_PATH];
     bool restart_tddft;
     bool tddft_noscf;
-    bool tddft_gpu =1;
+    bool tddft_gpu = 1;
+    bool tddft_tiledMM = 0;
+    bool tddft_floatprecision = 0;
+    bool tddft_energy = 0;
+    bool tddft_predictor = 0;
     int tddft_mode;
-    double tddft_frequency;
+    bool tddft_laser_pulse;
+    double tddft_laser_pulse_para[3];
+    //  tddft_laser_pulse_para[0]: omega
+    //  tddft_laser_pulse_para[1]: t0
+    //  tddft_laser_pulse_para[2]: tau
+    //  E(t) = E0 * cos(omega t) exp[-(t-t0)^2/tau^2];
     double tddft_qpos[3];
     double tddft_qgau;
+    int tddft_ehpair[4];
     
 
     /** Prepended to pseudopotential name */
@@ -188,10 +188,20 @@ public:
 
     /* Exx computation mode */
     int exx_mode;
+
+    /* Noncollinear magnetization mode (NONCOLL_MAG_*) and the resolved setting.
+       When noncoll_nonmagnetic is true the magnetization components of the density are held
+       at zero and only the charge density enters exchange-correlation. */
+    int noncoll_magnetization;
+    bool noncoll_nonmagnetic = false;
+    /* Collinear mode: the magnetization is held along noncoll_axis (a unit vector). */
+    bool noncoll_fixed_axis = false;
+    double noncoll_axis[3] = {0.0, 0.0, 1.0};
     int exxchol_max=8;
     bool ExxIntChol;
     int exxdiv_treatment;
     bool gamma_extrapolation;
+    double exx_filter_fraction;
 
     /* Exx convergence multiplier. Threshold checked in the inner (Scf) is multiplied by this */
     double exx_convergence_factor;
@@ -243,10 +253,15 @@ public:
     /* estimated total energy  convergence criterion */
     double thr_energy;  // input value
     double adaptive_thr_energy;  // value checked against in Scf.cpp
+    int energy_convergence_count; // consecutive SCF steps below the energy threshold needed to converge
 
     double thr_stress; 
     /* preconditioner single/double precision switch threshold */
     double preconditioner_thr;
+
+    /* Set once the multigrid/density path has switched to double precision in the current SCF loop
+       (MgUseDoublePrecision); cleared by Quench at the start of each SCF loop. */
+    bool mg_double_latched;
 
     /* force convergence criterion */
     double thr_frc;
@@ -265,6 +280,9 @@ public:
     
     /** Flag for verbose output. Read from input file. 0=short output, 1=verbose */
     bool verbose;
+
+    /** flag to immediately flush output during the SCF loop. */
+    bool flush_output;
 
     /** Flag for write the pseudopotential  */
     bool write_pp_flag;
@@ -295,8 +313,14 @@ public:
     /** the sprocessor topology used during a restart run */
     bool write_serial_restart;
 
-    /** If true also implies write_serial_restart */
+    /** Write the QMCPACK file at the end of the run. The legacy writer also needs the serial restart files. */
     bool write_qmcpack_restart;
+
+    /** Write the QMCPACK file from memory with all ranks, without serial restart files */
+    bool qmcpack_restart_parallel;
+
+    /** Number of states per k-point and spin written to the QMCPACK file (0 = all) */
+    int qmcpack_restart_states;
     bool write_qmcpack_restart_localized;
     int qmc_nband;
 
@@ -343,6 +367,7 @@ public:
     
     /* Coalesce states */
     bool coalesce_states;
+    int coalesce_type;
 
     /* Renormalize forcecs */
     bool renormalize_forces;
@@ -373,6 +398,8 @@ public:
 
     /** GGA guard value for low density regions */
     double epsg_guard;
+    /** GGA guard for the spin-polarized gradient exchange (same scale as epsg_guard) */
+    double epsg_guard_spin;
 
     /** Total charge in supercell */
     double tcharge;
@@ -440,6 +467,9 @@ public:
     /*Order of Broyden mixing for charge density*/
     int charge_broyden_order;
 
+    /*Weight of the magnetization in the Broyden metric, in units of 1/pi (0 = charge only)*/
+    double charge_broyden_mag_weight;
+
     /* Resta beta parameter. Should be conventional unit cell A0 */
     double resta_beta;
 
@@ -501,6 +531,15 @@ public:
     double nel_up;
     double nel_down;
 
+    /* Fixed total magnetization (up minus down electrons) with smeared occupations.
+       Values <= -9999 (the default) leave the magnetization free. */
+    double tot_magnetization;
+
+    /* Wall time in seconds after which a quench writes its restart files and stops
+       (0 means no limit), and whether that happened. */
+    double max_run_seconds;
+    bool run_time_limit_reached;
+
     int occ_flag;
     int dos_flag;
     double gaus_broad;
@@ -547,11 +586,28 @@ public:
     /* Kohn sham solver type */
     int kohn_sham_solver;
 
+    /* Where the new charge density is built in GPU builds: GPU_DENSITY_AUTO, _GPU or _HOST */
+    int gpu_density;
+
     /* Use RMM-DIIS? */
     bool use_rmm_diis;
 
+    /* Multigrid solver with an LCAO start: after the initial diagonalization the unoccupied states are
+       replaced by smooth random states (Init, RandomStart.h). */
+    bool random_unoccupied_start;
+
     /* Use blocked diagonalization */
     bool use_block_diag;
+
+    // Adaptively compressed exchange (ACE, Lin Lin 2016) in the EXX inner loop (input exx_ace).
+    bool exx_ace;
+    // True while Kpoint::vexx holds the ACE projectors xi (V_x = -xi xi^H) instead of the slot vectors
+    // vexx_i = V_x psi_i; set by Exxbase::AceBuild, cleared by Exxbase::AceExpand.
+    bool exx_ace_active;
+    // Set when a new ACE operator is built: the next charge mixing step starts a fresh history.
+    bool exx_ace_mix_reset;
+    // exx_ace was turned on because kohn_sham_solver is davidson and the input did not set it.
+    bool exx_ace_auto;
 
     /*Charge Mixing type*/
     int charge_mixing_type;
@@ -637,8 +693,25 @@ public:
     // Exit criteria from EXX loop
     double exx_convergence_criterion;
 
+    // Optional exit criterion on |exx_delta| = |f1 - (f0+f2)/2| in Ha, the quantity QE calls dexx. 0 = off.
+    double exx_energy_convergence_criterion;
+
     // Single/double precision delta fft threshold for EXX Vexx computation
     double vexx_fft_threshold;
+    // Adaptive Vexx FFT precision: double once vexx_rms < this * exx_convergence_criterion (0: off).
+    double vexx_fft_precision_switch;
+
+    // Fraction of the new exchange potential kept at each EXX step (k-points): 1 replaces it, less damps the outer loop.
+    double exx_vexx_mixing;
+    // Mixing factor used by the current Vexx call: exx_vexx_mixing if set (> 0), otherwise the automatic
+    // over-relaxation factor chosen in Quench. 0 (unset) means exx_vexx_mixing or 1.
+    double exx_vexx_mixing_used;
+    // The EXX outer loop may also stop once the total energy has converged (input exx_energy_stop).
+    bool exx_energy_stop;
+
+    // Davidson multigrid preconditioner and density accumulation for all states at once
+    bool batch_preconditioner;
+    bool batch_density;
 
     /* fermi energy */
     double efermi;
@@ -723,6 +796,9 @@ public:
 
     /* 2nd order convergence term  (Vh_out - Vh_in)*(rho_out - rho_in) */
     double scf_accuracy;
+
+    /* Magnetization residual (1/2pi) * int |m_out - m_in|^2, added to scf_accuracy in the energy stop test */
+    double scf_accuracy_mag;
     double ns_occ_rms;
 
     /* (rho_new - rho)^2 */
@@ -770,10 +846,6 @@ public:
     // GPU memory for the usable devices
     size_t gpu_mem[MAX_GPU_DEVICES];
 
-    // Default is to use managed memory for non-local weights but if GPU memory
-    // is constrained performance is much better using pinned memory.
-    bool pin_nonlocal_weights;
-
     // Flag indicating whether all of the gpu devices we plan on using support managed memory
     bool gpus_support_managed_memory;
 
@@ -787,6 +859,7 @@ public:
     // Cuda devices
     CUdevice  cu_dev;
     CUdevice  cu_devices[MAX_GPU_DEVICES];
+    int smemSize[MAX_GPU_DEVICES];
 
     // Cuda device context
     CUcontext cu_context;
@@ -807,7 +880,7 @@ public:
 
 #if HIP_ENABLED
 
-    // Cuda version
+    // Hip version
     int hip_version;
 
     // Hip devices
@@ -836,6 +909,7 @@ public:
     std::vector<cl::sycl::device> sycl_devs;
     cl::sycl::queue sycl_Q;
     int host_dev;
+    bool use_cublasxt;
 #endif
 
     /* RMG2BGW options */
@@ -1001,12 +1075,6 @@ public:
    // of std::complex. In that case setting this flag lets you use an alternate implementation.
    bool use_alt_zgemm;
 
-   // Default is false. RMG will still be able to use transparent huge pages but
-   // certain special optimizations will be disabled. If you set this to true then
-   // RMG assumes that sufficient huge pages are available to meet all memory
-   // requirements and bad results may occur if that is not true.
-   bool require_huge_pages;
-
    // Controls how far below the Nyquist frequency potentials are cutoff. Default is 0.25
    double filter_factor;
 
@@ -1032,7 +1100,7 @@ public:
    bool use_async_allreduce;
 
    bool ON_read_from_RMG;
-   char infile_ON_from_RMG[2*MAX_PATH];
+   std::string infile_ON_from_RMG;
    int freeze_rho_steps;
    bool use_cpdgemr2d;
 
@@ -1066,7 +1134,20 @@ public:
    // Memory usage options
    size_t q_alloc[3];
    size_t beta_alloc[3];
+
+   // Keep the beta functions in host memory only (needs use_cublasxt)
+   bool projectors_on_host;
    size_t psi_alloc[3];
+
+   /* Estimated device memory per GPU of the coalesced GPU multigrid path (coalesce_type full):
+      [item][min,max,total] in bytes for band, diis, mg, ortho, staging, density, tiles, all (see
+      GpuMemoryEstimate.h), and the smallest free device memory per GPU at startup. */
+   bool gpu_path_mem_valid;
+   double gpu_path_mem[8][3];
+   double gpu_free_mem_min;
+   double gpu_beta_mem[3];      /* device copy of the beta functions per GPU, bytes: min, max, total */
+   double gpu_path_over_max;    /* largest (estimate - free) over all GPUs, bytes */
+   bool gpu_density_on_host;    /* density built on the host (gpu_density host, or auto when the GPU path would not fit) */
    size_t vexx_alloc[3];
    int LocalizedOrbitalLayout=1;
 
@@ -1097,56 +1178,50 @@ public:
    int kpoint_units = 0;
 
    // Parameters for Chebyshev smoothing.
-   double lambda_max;
+   double sradius;         // approximate spectral radius of fine grid hamiltonian
+   double cradius;         // approximate spectral radius of coarse grid smoother
+   double lambda_mul;      // Fudge factor for the spectral radius
+   double lambda_max;      // values used to compute chebyshev coeffs based on sradius and lambda_mul
    double lambda_min;
 
-   // Global matrix used for diag and ortho routines. We use a global here that is
-   // only allocated once since allocation on GPU architectures can be so slow.
-   void *gmatrix;
-   size_t gmatrix_size;
-
-   void *get_gmatrix(size_t size)
-   {
-       if(!this->gmatrix)
-       {
-#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
-           gpuMallocHost((void **)&this->gmatrix, size);
-#else
-           this->gmatrix = malloc(size);
+#if __LIBXC
+   const char *libxc_version;
+   const char *libxc_reference;
+   const char *libxc_reference_doi;
+   std::vector<std::string> libxc_func_references;
 #endif
-           this->gmatrix_size = size;
-       }
-       else if(size > this->gmatrix_size)
-       {
-#if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
-           gpuFreeHost(this->gmatrix);
-           gpuMallocHost((void **)&this->gmatrix, size);
-#else
-           free(this->gmatrix);
-           this->gmatrix = malloc(size);
-#endif
-           this->gmatrix_size = size;
-       }
-       return gmatrix;
-   }
-   void free_gmatrix(void)
-   {
-       if(this->gmatrix_size)
-       {
-#if CUDA_ENABLED || HIP_ENABLED || SYCL_ENABLED
-           gpuFreeHost(this->gmatrix);
-#else
-           free(this->gmatrix);
-#endif
-           this->gmatrix = NULL;
-           this->gmatrix_size = 0;
-       }
-   }
 };
 
 
 /* Extern declaration for the main control structure */
 extern CONTROL ct;
 extern std::vector<ION> Atoms;
+extern rmg::ions allatoms;
 extern std::vector<SPECIES> Species;
+
+// Precision switch for the multigrid eigensolver (CPU MgEigState and GPU solver bridge): single
+// precision until the SCF is close to convergence, then double. "Close" is taken from whichever
+// measure falls below preconditioner_threshold first: the potential RMS (ct.rms, computed before
+// the eigensolver in each SCF step) or, from the second step of an SCF loop on, the energy change
+// estimate of the previous step (|scf_accuracy| + scf_accuracy_mag), which usually leads ct.rms.
+// The CPU used only ct.rms and the GPU only scf_accuracy, so the two switched at different points.
+// Everything that follows the multigrid precision (the GPU solver bridge, GPU density accumulation
+// in GetNewRhoGpu, the Subdiag reduction) must use this function, so a step never mixes precisions.
+// Within an SCF loop the switch is one-way (ct.mg_double_latched), so the precision does not flip
+// back and forth near the threshold. Quench clears the latch at the start of every SCF loop, so each
+// EXX inner loop and each ionic or MD step starts again in single precision.
+// Neither test is used in the first step of an SCF loop: there ct.rms compares the potential with one
+// built from the same density (it is ~0, the log prints ******** for it) and there is no energy change
+// yet. Testing ct.rms in step 0 latched double precision at once for every SCF loop, whatever
+// preconditioner_threshold was, and the whole run went through the multigrid solver in 64 bit.
+inline bool MgUseDoublePrecision(void)
+{
+    if(ct.BerryPhase) return true;
+    if(ct.mg_double_latched) return true;
+    if(ct.scf_steps == 0) return false;
+    bool dbl = (ct.rms < ct.preconditioner_thr) ||
+               ((std::fabs(ct.scf_accuracy) + ct.scf_accuracy_mag) < ct.preconditioner_thr);
+    if(dbl) ct.mg_double_latched = true;
+    return dbl;
+}
 #endif

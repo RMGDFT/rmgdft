@@ -21,6 +21,8 @@
 */
 
 
+#include <cstdlib>
+#include <algorithm>
 #include <stdio.h>
 #include <time.h>
 #include <math.h>
@@ -31,6 +33,11 @@
 #include "RmgParallelFft.h"
 #include "transition.h"
 #include "Functional.h"
+
+#if __LIBXC
+#include "xc.h"
+#include "InputOpts.h"
+#endif
 
 static void init_write_pos (void);
 
@@ -144,6 +151,9 @@ void WriteHeader (void)
     case TDDFT:
         if(pct.imgpe==0) fprintf(ct.logfile, "Time dependent DFT (TDDFT) calculation \n");
         break;
+    case TDDFT_CVE:
+        if(pct.imgpe==0) fprintf(ct.logfile, "Time dependent DFT (TDDFT) calculation with Ehrenfest dynamics. \n");
+        break;
     case Exx_only:
         if(pct.imgpe==0) fprintf(ct.logfile, "calculate Exx integral's from saveed wave functions \n");
         break;
@@ -156,7 +166,7 @@ void WriteHeader (void)
 
 
     default:
-        rmg_error_handler (__FILE__,__LINE__,"Unknown molecular dynamics method.");
+        rmg::error("Unknown molecular dynamics method.");
     }
     if(pct.imgpe==0) fprintf(ct.logfile, "    Description:              %s\n", ct.description.c_str());
     if(pct.imgpe==0) fprintf(ct.logfile, "    Orbital Initialization:   ");
@@ -198,6 +208,31 @@ void WriteHeader (void)
 	default:
             if(pct.imgpe==0) fprintf(ct.logfile, "Unknown start mode\n");
     }
+#if __LIBXC
+    if(pct.imgpe==0) fprintf(ct.logfile, "\nUsing libxc version %s\n", ct.libxc_version);
+    if(pct.imgpe==0) fprintf(ct.logfile, "    %s\n", ct.libxc_reference);
+    if(pct.imgpe==0) fprintf(ct.logfile, "    DOI: %s\n\n", ct.libxc_reference_doi);
+#if 0
+    int func_id = xc_functional_get_number(reordered_xc_type[ct.xctype].c_str());
+    static xc_func_type func;
+    if(func_id > 0)
+    {
+       int retval = xc_func_init(&func, func_id, XC_UNPOLARIZED);
+       if(retval == 0)
+        {
+            const xc_func_info_type *info = xc_func_get_info(&func);
+            const func_reference_type *ref;
+
+            for(int i = 0; xc_func_info_get_references(info, i) == 0; i++) {
+                ref = xc_func_info_get_references(info, i);
+                fprintf(ct.logfile, "Reference %d: %s\n", i+1, ref->ref);
+            }
+            xc_func_end(&func);
+        }
+    }
+#endif
+#endif
+
     const std::string tstr = Functional::get_dft_name_rmg();
     if(pct.imgpe==0) fprintf(ct.logfile, "    Exchange Correlation:     %s\n", tstr.c_str());
     if(pct.imgpe==0) fprintf(ct.logfile, "    Spin Polarization:        ");
@@ -386,7 +421,19 @@ void WriteHeader (void)
 	    if(pct.imgpe==0) fprintf(ct.logfile, "Pulay  (Order:%d Scale:%4.2f Refresh:%d)\n", ct.charge_pulay_order, ct.mix, ct.charge_pulay_refresh);
 	    break;
 	case 2:
-	    if(pct.imgpe==0) fprintf(ct.logfile, "Broyden\n");
+	    if(pct.imgpe==0)
+            {
+                fprintf(ct.logfile, "Broyden  (Order:%d Scale:%4.2f", ct.charge_broyden_order, ct.mix);
+                if(ct.nspin > 1)
+                {
+                    // Same rule as BroydenMagWeightScale in RMG/Common/BroydenPotential.cpp, which the
+                    // ON and NEGF executables do not link: RMG_BROYDEN_MAG_WEIGHT overrides the key.
+                    const char *e = std::getenv("RMG_BROYDEN_MAG_WEIGHT");
+                    double mag_weight = e ? std::max(0.0, std::atof(e)) : ct.charge_broyden_mag_weight;
+                    fprintf(ct.logfile, " Magnetization weight:%4.2f/pi", mag_weight);
+                }
+                fprintf(ct.logfile, ")\n");
+            }
 	    break;
         default:
             if(pct.imgpe==0) fprintf(ct.logfile, "Unknown charge mixing method\n");
@@ -479,6 +526,9 @@ void WriteHeader (void)
             break;
         case SUBDIAG_ROCSOLVER:
             if(pct.imgpe==0) fprintf(ct.logfile, "Rocsolver\n");
+            break;
+        case SUBDIAG_ELPA:
+            if(pct.imgpe==0) fprintf(ct.logfile, "Elpa\n");
             break;
         default:
             if(pct.imgpe==0) fprintf(ct.logfile, "Unknown diagonalization method");
@@ -674,7 +724,7 @@ void WriteHeader (void)
     }
 
     if(pct.imgpe==0) fprintf(ct.logfile, "\n\n");
-    if(pct.imgpe==0) fprintf(ct.logfile, "Memory usage (Mbytes):     Min        Max       Total\n");
+    if(pct.imgpe==0) fprintf(ct.logfile, "Host Memory  (Mbytes):   Min        Max       Total\n");
     if(pct.imgpe==0) fprintf(ct.logfile, "    wave functions      %8.2f   %8.2f   %8.2f\n",
                             (double)ct.psi_alloc[1] / 1000.0 / 1000.0,
                             (double)ct.psi_alloc[2] / 1000.0 / 1000.0,
@@ -697,6 +747,57 @@ void WriteHeader (void)
                                 (double)ct.vexx_alloc[2] / 1000.0 / 1000.0,
                                 (double)ct.vexx_alloc[0] / 1000.0 / 1000.0);
     }
+
+#if HIP_ENABLED || CUDA_ENABLED || SYCL_ENABLED
+    if(pct.imgpe==0 && ct.beta_alloc[1] > 0)
+    {
+        fprintf(ct.logfile, "\nGPU Memory   (Mbytes):   Min        Max       Total\n");
+        fprintf(ct.logfile, "    beta-functions      %8.2f   %8.2f   %8.2f%s\n",
+                ct.gpu_beta_mem[0] / 1.0e6, ct.gpu_beta_mem[1] / 1.0e6, ct.gpu_beta_mem[2] / 1.0e6,
+                ct.gpu_beta_mem[1] > 0.0 ? "" : "   (in host memory)");
+    }
+    if(ct.gpu_path_mem_valid)
+    {
+        // Estimated device memory of the coalesced GPU multigrid path (GpuMemoryEstimate.h), per GPU.
+        const char *names[8] = {"band buffers", "RMM-DIIS history", "multigrid", "orbital copy",
+                                "MPI staging", "density scratch", "gemm tiles", "total"};
+        fprintf(ct.logfile, "\nGPU multigrid path, estimated device memory per GPU (Mbytes):\n");
+        for(int i = 0; i < 8; i++)
+            fprintf(ct.logfile, "    %-20s%8.2f   %8.2f   %8.2f\n", names[i],
+                    ct.gpu_path_mem[i][0] / 1.0e6, ct.gpu_path_mem[i][1] / 1.0e6, ct.gpu_path_mem[i][2] / 1.0e6);
+        fprintf(ct.logfile, "    free at startup     %8.2f (smallest over all GPUs, after allocating the beta-functions)\n", ct.gpu_free_mem_min / 1.0e6);
+        if(ct.gpu_density_on_host && ct.gpu_density == GPU_DENSITY_AUTO)
+        {
+            const char *msg = "NOTE: the GPU multigrid path fits in device memory only without the density scratch and "
+                              "fine-grid density, so the density is built on the host (slower). Use more GPUs to keep "
+                              "it on the GPU.\n";
+            fprintf(ct.logfile, "%s", msg);
+            printf("%s", msg);
+        }
+        if(ct.gpu_path_over_max > 0.0)
+        {
+            double scaling = ct.gpu_path_mem[0][1] + ct.gpu_path_mem[1][1] + ct.gpu_path_mem[2][1] + ct.gpu_path_mem[3][1];
+            double fixed = ct.gpu_path_mem[4][1] + (ct.gpu_density_on_host ? 0.0 : ct.gpu_path_mem[5][1]) + ct.gpu_path_mem[6][1];
+            char msg[1024];
+            snprintf(msg, sizeof(msg),
+                "WARNING: the GPU multigrid path needs an estimated %.1f GB per GPU, more than the device memory "
+                "free on at least one GPU (by %.1f GB), so the run will probably fail with an out of memory error. "
+                "The solver buffers, %.1f GB, fall in proportion to the number of GPUs; the staging, density "
+                "scratch and gemm tiles, %.1f GB, do not. Use more GPUs (nodes) or fewer states per GPU.\n",
+                ct.gpu_path_mem[7][1] / 1.0e9, ct.gpu_path_over_max / 1.0e9, scaling / 1.0e9, fixed / 1.0e9);
+            fprintf(ct.logfile, "\n%s", msg);
+            printf("\n%s", msg);
+            if(ct.gpu_beta_mem[1] > 0.0)
+            {
+                snprintf(msg, sizeof(msg),
+                    "The nonlocal projectors already use up to %.1f GB per GPU. projectors_on_host = \"true\" with "
+                    "use_cublasxt = \"true\" keeps them in host memory instead (slower).\n", ct.gpu_beta_mem[1] / 1.0e9);
+                fprintf(ct.logfile, "%s", msg);
+                printf("%s", msg);
+            }
+        }
+    }
+#endif
 
     if(pct.imgpe==0) fprintf(ct.logfile, "\n");
 

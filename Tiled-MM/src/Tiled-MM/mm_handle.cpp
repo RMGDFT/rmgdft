@@ -76,7 +76,7 @@ void mm_handle<Scalar>::set_full_sizes(int m, int n, int k) {
     assert(n > 0);
     assert(k > 0);
 
-    full_c_buff.resize(m * n);
+    full_c_buff.resize((std::size_t)m * n);
 }
 
 // tries to: either grow the current tile size if necessary and possible
