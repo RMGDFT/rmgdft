@@ -150,6 +150,11 @@ private:
     double *h_ain[2] = {nullptr, nullptr};    // pinned, only with host staging
     double *d_aloc = nullptr;                 // this step's accumulator contributions
     bool host_staging = true;
+    // Single precision ring transfers (ring_float_transfers): chunks and accumulators travel as
+    // floats; computation and accumulation stay in double.
+    bool xfer_float = false;
+    float *d_travf[2] = {nullptr, nullptr};   // maxj*pbasis floats each
+    float *d_ainf[2] = {nullptr, nullptr};
     void *d_work = nullptr;        // batch*rdist reals
     void *d_fftwork = nullptr;
     size_t fftwork_size = 0;

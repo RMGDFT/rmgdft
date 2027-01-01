@@ -39,6 +39,9 @@
 #include "rmgtypedefs.h"
 #include "rmg_error.h"
 #include "gpu_launch.h"
+#include "RmgTimer.h"
+#include "rmg_printlog.h"
+#include <chrono>
 #if SYCL_ENABLED
 #include <mkl_version.h>
 #include <mutex>
@@ -152,6 +155,18 @@ __global__ void vec_add(double *__restrict__ y, const double *__restrict__ x, si
 {
     for(size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x)
         y[i] += x[i];
+}
+
+// Conversions for single precision ring transfers.
+__global__ void vec_d2f(float *__restrict__ y, const double *__restrict__ x, size_t n)
+{
+    for(size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x)
+        y[i] = (float)x[i];
+}
+__global__ void vec_f2d(double *__restrict__ y, const float *__restrict__ x, size_t n)
+{
+    for(size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (size_t)gridDim.x * blockDim.x)
+        y[i] = (double)x[i];
 }
 
 #if SYCL_ENABLED
@@ -320,6 +335,9 @@ struct RingPool
 {
     double *buf[4] = {nullptr, nullptr, nullptr, nullptr};   // two chunk buffers, two accumulator buffers
     size_t bytes = 0;
+    // The same for single precision transfers (ring_float_transfers): MPI sees these instead.
+    float *fbuf[4] = {nullptr, nullptr, nullptr, nullptr};
+    size_t fbytes = 0;
 };
 RingPool &ring_pool(void)
 {
@@ -329,6 +347,21 @@ RingPool &ring_pool(void)
 
 // MPI on pinned host buffers instead of device buffers: always without GPU aware MPI, and on
 // request (RMG_EXX_RING_HOST_MPI=1) with it.
+bool ring_host_staging(void);
+
+// Chunks and accumulators travel around the ring in single precision when the exchange FFTs run
+// in single precision (the pair products already carry float rounding then), with GPU aware MPI.
+// Each chunk is rounded once, by its owner, and forwarded unchanged; an accumulator is rounded
+// each time a rank adds to it. RMG_EXX_RING_FLOAT=0 keeps double transfers; =1 uses float
+// transfers with double FFTs too (for testing their effect on accuracy).
+static bool ring_float_transfers(bool single_precision)
+{
+    if(ring_host_staging()) return false;
+    const char *e = std::getenv("RMG_EXX_RING_FLOAT");
+    if(e && *e) return std::atoi(e) != 0;
+    return single_precision;
+}
+
 bool ring_host_staging(void)
 {
 #if GPU_AWARE_MPI
@@ -369,7 +402,7 @@ bool ExxGpuRing::ChooseSizes(int nx, int ny, int nz, bool single_precision, int 
 
     size_t freeb = 0, totalb = 0;
     if(gpuMemGetInfo(&freeb, &totalb) != gpuSuccess) return false;
-    freeb += 4 * ring_pool().bytes;   // held by the ring between calls, reusable
+    freeb += 4 * ring_pool().bytes + 4 * ring_pool().fbytes;   // held by the ring between calls, reusable
     size_t budget = freeb / 4 * 3;
 
     // Up to a quarter of the budget for batched transforms (buffer plus a work area of similar size).
@@ -377,17 +410,19 @@ bool ExxGpuRing::ChooseSizes(int nx, int ny, int nz, bool single_precision, int 
     size_t reserve = 2 * bres * slot;
     if(reserve >= budget) return false;
     // Orbitals that fit: 2 per row (orbital, accumulator), 5 per chunk slot (two chunk buffers, two
-    // travelling accumulators and one local accumulator for the symmetric ring).
+    // travelling accumulators and one local accumulator for the symmetric ring), plus 2 with single
+    // precision transfers (four float buffers).
     long norb = (long)((budget - reserve) / ob);
+    const long per_chunk = ring_float_transfers(single_precision) ? 7L : 5L;
 
     C = env_int("RMG_EXX_RING_CHUNK");
     T = env_int("RMG_EXX_ROW_TILE");
     if(!C) C = (int)std::min<long>({(long)occ_needed, 16L, std::max(1L, norb / 8)});
-    if(!T) T = (int)std::min<long>((long)rows_needed, (norb - 5L * C) / 2);
+    if(!T) T = (int)std::min<long>((long)rows_needed, (norb - per_chunk * C) / 2);
     if(T < 1 && !env_int("RMG_EXX_RING_CHUNK"))
     {
         C = 1;
-        T = (int)std::min<long>((long)rows_needed, (norb - 5L) / 2);
+        T = (int)std::min<long>((long)rows_needed, (norb - per_chunk) / 2);
     }
     C = std::min(C, occ_needed);
     T = std::min(T, rows_needed);
@@ -451,6 +486,29 @@ ExxGpuRing::ExxGpuRing(int nx_in, int ny_in, int nz_in,
             }
         }
         rmg::error(gpuMalloc((void **)&d_aloc, need));
+        xfer_float = ring_float_transfers(single);
+        if(xfer_float)
+        {
+            // Pooled like the double buffers: MPI caches IPC mappings by address.
+            size_t fneed = (size_t)maxj * npts * sizeof(float);
+            if(pool.fbytes < fneed)
+            {
+                float *nb[4] = {nullptr, nullptr, nullptr, nullptr};
+                for(int k = 0; k < 4; k++)
+                    rmg::error(gpuMalloc((void **)&nb[k], fneed));
+                for(int k = 0; k < 4; k++)
+                {
+                    if(pool.fbuf[k]) gpuFree(pool.fbuf[k]);
+                    pool.fbuf[k] = nb[k];
+                }
+                pool.fbytes = fneed;
+            }
+            for(int k = 0; k < 2; k++)
+            {
+                d_travf[k] = pool.fbuf[k];
+                d_ainf[k] = pool.fbuf[2 + k];
+            }
+        }
 
         // Half of the remaining free memory for the batch buffer plus the rocFFT work area.
         size_t slot = rdist * (single ? sizeof(float) : sizeof(double));
@@ -742,6 +800,98 @@ void ExxGpuRing::add_block(const double *d_jblock, int j0, int nbj, int i0, int 
     rmg::error(gpuGetLastError());
 }
 
+// Ring timers (rank 0's view, summed over the ring steps of every exchange application):
+//   compute      from the launch of a step's device work until the device has finished it
+//                (with host staging this includes the host-to-device copy of the chunk)
+//   chunk wait   time the chunk transfer ran on after the device finished: the part of the
+//                chunk transfer that was not hidden behind the step's work
+//   accumulator  symmetric ring only: adding this rank's contribution to the chunk's accumulator,
+//                forwarding it and waiting for the next one, which also waits for the right
+//                neighbour to finish its step
+static const char *ring_timer_compute = "5-Functional: Exx ring: compute";
+static const char *ring_timer_chunk = "5-Functional: Exx ring: chunk wait";
+static const char *ring_timer_accum = "5-Functional: Exx ring: accumulator";
+
+// Per-rank totals of the three ring timers for one ring pass, reported as min/avg/max over the
+// ring's ranks at the end of the pass (ring_report). The ring moves at the pace of its slowest
+// rank, so a large spread in compute with matching accumulator waits on the other ranks points
+// at one slow device; an even spread points at the ring structure.
+struct RingStats {
+    double compute = 0.0, chunk = 0.0, accum = 0.0;
+};
+using ring_clock = std::chrono::steady_clock;
+static double ring_seconds(ring_clock::time_point a, ring_clock::time_point b)
+{
+    return std::chrono::duration<double>(b - a).count();
+}
+
+// Waits for the step's device work and the chunk transfers, progressing MPI meanwhile, and
+// splits the time between the compute and chunk-wait timers. RTc and t0 were started before the
+// step's device work was launched.
+static void ring_wait_step(gpuStream_t stream, int n, MPI_Request *reqs, RmgTimer *RTc,
+                           ring_clock::time_point t0, RingStats &rs)
+{
+    bool gpu_done = false;
+    int comm_done = (n == 0);
+    RmgTimer *RTw = nullptr;
+    ring_clock::time_point tg = t0;
+    while(!gpu_done || !comm_done)
+    {
+        if(!comm_done) MPI_Testall(n, reqs, &comm_done, MPI_STATUSES_IGNORE);
+        if(!gpu_done)
+        {
+            gpuError_t st = gpuStreamQuery(stream);
+            if(st == gpuSuccess)
+            {
+                gpu_done = true;
+                tg = ring_clock::now();
+                delete RTc;
+                RTc = nullptr;
+                if(!comm_done) RTw = new RmgTimer(ring_timer_chunk);
+            }
+            else if(st != gpuErrorNotReady) rmg::error(st);
+        }
+    }
+    delete RTc;
+    delete RTw;
+    rs.compute += ring_seconds(t0, tg);
+    rs.chunk += ring_seconds(tg, ring_clock::now());
+}
+
+// One line per ring pass from the ring's rank 0: min / avg / max over the ring's ranks, and the
+// ring rank with the most compute. The log file gets the ring containing world rank 0; every
+// ring's line also goes to stdout. Only with RMG_EXX_RING_REPORT=1 (the reductions are collective,
+// so the variable must be set the same way on all ranks, as it is for a job's environment); the
+// ring timers are recorded either way.
+static void ring_report(MPI_Comm comm, const char *kind, const RingStats &rs)
+{
+    static const bool report = [] {
+        const char *e = std::getenv("RMG_EXX_RING_REPORT");
+        return e && std::atoi(e) != 0;
+    }();
+    if(!report) return;
+    int P = 1, r = 0, wr = 0;
+    MPI_Comm_size(comm, &P);
+    MPI_Comm_rank(comm, &r);
+    MPI_Comm_rank(MPI_COMM_WORLD, &wr);
+    double v[3] = {rs.compute, rs.chunk, rs.accum};
+    double vmin[3], vmax[3], vsum[3];
+    MPI_Reduce(v, vmin, 3, MPI_DOUBLE, MPI_MIN, 0, comm);
+    MPI_Reduce(v, vmax, 3, MPI_DOUBLE, MPI_MAX, 0, comm);
+    MPI_Reduce(v, vsum, 3, MPI_DOUBLE, MPI_SUM, 0, comm);
+    struct { double val; int rank; } mine = {rs.compute, r}, slowest;
+    MPI_Reduce(&mine, &slowest, 1, MPI_DOUBLE_INT, MPI_MAXLOC, 0, comm);
+    if(r != 0) return;
+    char line[512];
+    std::snprintf(line, sizeof(line),
+        "Exx ring (%s, %d ranks, world rank %d): compute %.2f/%.2f/%.2f  chunk wait %.2f/%.2f/%.2f  "
+        "accumulator %.2f/%.2f/%.2f s (min/avg/max); most compute on ring rank %d\n",
+        kind, P, wr, vmin[0], vsum[0] / P, vmax[0], vmin[1], vsum[1] / P, vmax[1],
+        vmin[2], vsum[2] / P, vmax[2], slowest.rank);
+    rmg::printlog("%s", line);
+    if(wr != 0) { std::fputs(line, stdout); std::fflush(stdout); }
+}
+
 void ExxGpuRing::Run(MPI_Comm comm, const std::vector<int> &jstart, const std::vector<int> &jcount)
 {
     int P = 1, r = 0;
@@ -756,14 +906,25 @@ void ExxGpuRing::Run(MPI_Comm comm, const std::vector<int> &jstart, const std::v
 
     // One orbital is the unit of transfer so that counts stay small.
     MPI_Datatype orb;
-    MPI_Type_contiguous(pbasis, MPI_DOUBLE, &orb);
+    MPI_Type_contiguous(pbasis, xfer_float ? MPI_FLOAT : MPI_DOUBLE, &orb);
     MPI_Type_commit(&orb);
 
-    // This rank's chunk was loaded into d_trav[0]. With host staging MPI needs it in h_trav[0].
-    double **mbuf = host_staging ? h_trav : d_trav;
+    // This rank's chunk was loaded into d_trav[0]. With host staging MPI needs it in h_trav[0];
+    // with single precision transfers it travels as floats from d_travf.
+    void *mbuf[2];
+    for(int k = 0; k < 2; k++)
+        mbuf[k] = host_staging ? (void *)h_trav[k] : (xfer_float ? (void *)d_travf[k] : (void *)d_trav[k]);
     if(host_staging && jcount[r] > 0)
         gpuMemcpy(h_trav[0], d_trav[0], (size_t)jcount[r] * ob, gpuMemcpyDeviceToHost);
+    if(xfer_float && jcount[r] > 0)
+    {
+        size_t n = (size_t)jcount[r] * (size_t)pbasis;
+        GPU_LAUNCH((vec_d2f), grid_blocks(n), THREADS, 0, stream, d_travf[0], d_trav[0], n);
+        rmg::error(gpuGetLastError());
+        gpuStreamSynchronize(stream);
+    }
 
+    RingStats rs;
     int cur = 0;
     for(int step = 0; step < P; step++)
     {
@@ -780,25 +941,24 @@ void ExxGpuRing::Run(MPI_Comm comm, const std::vector<int> &jstart, const std::v
             if(nbj > 0) MPI_Isend(mbuf[cur], nbj, orb, left, tag, comm, &reqs[nreq++]);
         }
 
+        RmgTimer *RTc = new RmgTimer(ring_timer_compute);
+        ring_clock::time_point t0 = ring_clock::now();
         if(host_staging && nbj > 0)
             gpuMemcpyAsync(d_trav[cur], h_trav[cur], (size_t)nbj * ob, gpuMemcpyHostToDevice, stream);
+        // A received chunk arrived as floats; the own chunk (step 0) is used in double as loaded.
+        if(xfer_float && step > 0 && nbj > 0)
+        {
+            size_t n = (size_t)nbj * (size_t)pbasis;
+            GPU_LAUNCH((vec_f2d), grid_blocks(n), THREADS, 0, stream, d_trav[cur], d_travf[cur], n);
+            rmg::error(gpuGetLastError());
+        }
         if(ni > 0 && nbj > 0) add_block(d_trav[cur], jstart[b], nbj, 0, 0, nullptr, nullptr);
 
         // Progress the transfers while the device works, then wait for both.
-        bool gpu_done = false;
-        int comm_done = (nreq == 0);
-        while(!gpu_done || !comm_done)
-        {
-            if(!comm_done) MPI_Testall(nreq, reqs, &comm_done, MPI_STATUSES_IGNORE);
-            if(!gpu_done)
-            {
-                gpuError_t st = gpuStreamQuery(stream);
-                if(st == gpuSuccess) gpu_done = true;
-                else if(st != gpuErrorNotReady) rmg::error(st);
-            }
-        }
+        ring_wait_step(stream, nreq, reqs, RTc, t0, rs);
         cur = 1 - cur;
     }
+    ring_report(comm, xfer_float ? "plain, float transfers" : "plain", rs);
 
     MPI_Type_free(&orb);
 }
@@ -828,36 +988,37 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
     const double *d_wrow = d_w + occ_row0;
 
     MPI_Datatype orb;
-    MPI_Type_contiguous(pbasis, MPI_DOUBLE, &orb);
+    MPI_Type_contiguous(pbasis, xfer_float ? MPI_FLOAT : MPI_DOUBLE, &orb);
     MPI_Type_commit(&orb);
 
-    double **mbuf = host_staging ? h_trav : d_trav;
-    double **abuf = host_staging ? h_ain : d_ain;
+    // Transfer buffers: pinned host buffers with host staging, float device buffers with single
+    // precision transfers (chunks rounded once by their owner and forwarded unchanged; an
+    // accumulator converted to double, added to and rounded again only on ranks that add to it),
+    // the double device buffers otherwise.
+    void *mbuf[2], *abuf[2];
+    for(int k = 0; k < 2; k++)
+    {
+        mbuf[k] = host_staging ? (void *)h_trav[k] : (xfer_float ? (void *)d_travf[k] : (void *)d_trav[k]);
+        abuf[k] = host_staging ? (void *)h_ain[k] : (xfer_float ? (void *)d_ainf[k] : (void *)d_ain[k]);
+    }
     if(host_staging && jcount[r] > 0)
         gpuMemcpy(h_trav[0], d_trav[0], (size_t)jcount[r] * ob, gpuMemcpyDeviceToHost);
+    if(xfer_float && jcount[r] > 0)
+    {
+        size_t n = (size_t)jcount[r] * (size_t)pbasis;
+        GPU_LAUNCH((vec_d2f), grid_blocks(n), THREADS, 0, stream, d_travf[0], d_trav[0], n);
+        rmg::error(gpuGetLastError());
+        gpuStreamSynchronize(stream);
+    }
     // The accumulator of the own chunk starts at zero.
     if(jcount[r] > 0)
     {
         if(host_staging) std::memset(h_ain[0], 0, (size_t)jcount[r] * ob);
+        else if(xfer_float) rmg::error(gpuMemset(d_ainf[0], 0, (size_t)jcount[r] * (size_t)pbasis * sizeof(float)));
         else rmg::error(gpuMemset(d_ain[0], 0, (size_t)jcount[r] * ob));
     }
 
-    auto wait_gpu_and = [&](int n, MPI_Request *reqs) {
-        // Progress the transfers while the device works, then wait for both.
-        bool gpu_done = false;
-        int comm_done = (n == 0);
-        while(!gpu_done || !comm_done)
-        {
-            if(!comm_done) MPI_Testall(n, reqs, &comm_done, MPI_STATUSES_IGNORE);
-            if(!gpu_done)
-            {
-                gpuError_t st = gpuStreamQuery(stream);
-                if(st == gpuSuccess) gpu_done = true;
-                else if(st != gpuErrorNotReady) rmg::error(st);
-            }
-        }
-    };
-
+    RingStats rs;
     int cur = 0;
     for(int step = 0; step < P; step++)
     {
@@ -887,10 +1048,19 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
         }
 
         bool sym = false;
+        RmgTimer *RTc = new RmgTimer(ring_timer_compute);
+        ring_clock::time_point t0 = ring_clock::now();
         if(nbj > 0)
         {
             if(host_staging)
                 gpuMemcpyAsync(d_trav[cur], h_trav[cur], (size_t)nbj * ob, gpuMemcpyHostToDevice, stream);
+            // A received chunk arrived as floats; the own chunk (step 0) is used in double as loaded.
+            if(xfer_float && step > 0)
+            {
+                size_t n = (size_t)nbj * (size_t)pbasis;
+                GPU_LAUNCH((vec_f2d), grid_blocks(n), THREADS, 0, stream, d_trav[cur], d_travf[cur], n);
+                rmg::error(gpuGetLastError());
+            }
             if(step == 0)
             {
                 if(ni > 0) add_block(d_trav[cur], jstart[b], nbj, 0, 0, nullptr, nullptr);
@@ -913,10 +1083,12 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
         // This step's work and the chunk transfers. The incoming accumulator is not waited for here:
         // it is sent only after the right neighbour's step, and waiting for it before passing on our
         // own accumulator would make every rank wait on the next one around the ring.
-        wait_gpu_and(np, rp);
+        ring_wait_step(stream, np, rp, RTc, t0, rs);
 
         // Pass the held chunk's accumulator on, with this rank's contributions added. Its incoming
         // value arrived during the previous step (or is zero for the own chunk).
+        RmgTimer *RTa = new RmgTimer(ring_timer_accum);
+        ring_clock::time_point ta = ring_clock::now();
         if(nbj > 0 && P > 1)
         {
             if(sym)
@@ -924,17 +1096,30 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
                 size_t n = (size_t)nbj * (size_t)pbasis;
                 if(host_staging)
                     gpuMemcpyAsync(d_ain[cur], h_ain[cur], n * sizeof(double), gpuMemcpyHostToDevice, stream);
+                if(xfer_float)
+                {
+                    GPU_LAUNCH((vec_f2d), grid_blocks(n), THREADS, 0, stream, d_ain[cur], d_ainf[cur], n);
+                    rmg::error(gpuGetLastError());
+                }
                 GPU_LAUNCH((vec_add), grid_blocks(n), THREADS, 0, stream, d_ain[cur], d_aloc, n);
                 rmg::error(gpuGetLastError());
                 if(host_staging)
                     gpuMemcpyAsync(h_ain[cur], d_ain[cur], n * sizeof(double), gpuMemcpyDeviceToHost, stream);
+                if(xfer_float)
+                {
+                    GPU_LAUNCH((vec_d2f), grid_blocks(n), THREADS, 0, stream, d_ainf[cur], d_ain[cur], n);
+                    rmg::error(gpuGetLastError());
+                }
                 gpuStreamSynchronize(stream);
             }
             MPI_Isend(abuf[cur], nbj, orb, left, atag, comm, &ra[na++]);
         }
         MPI_Waitall(na, ra, MPI_STATUSES_IGNORE);
+        delete RTa;
+        rs.accum += ring_seconds(ta, ring_clock::now());
         cur = 1 - cur;
     }
+    ring_report(comm, xfer_float ? "symmetric, float transfers" : "symmetric", rs);
 
     // The own chunk's accumulator came back from the right (sent at its last step) and is added
     // to the rows the chunk was taken from. With one rank nothing travelled and there is nothing to add.
@@ -944,6 +1129,11 @@ void ExxGpuRing::RunSym(MPI_Comm comm, const std::vector<int> &jstart, const std
         // Received during the last step into abuf[cur] (the buffer index has flipped since).
         if(host_staging)
             gpuMemcpyAsync(d_ain[cur], h_ain[cur], n * sizeof(double), gpuMemcpyHostToDevice, stream);
+        if(xfer_float)
+        {
+            GPU_LAUNCH((vec_f2d), grid_blocks(n), THREADS, 0, stream, d_ain[cur], d_ainf[cur], n);
+            rmg::error(gpuGetLastError());
+        }
         GPU_LAUNCH((vec_add), grid_blocks(n), THREADS, 0, stream, d_acc + (size_t)chunk_row0 * (size_t)pbasis, d_ain[cur], n);
         rmg::error(gpuGetLastError());
         gpuStreamSynchronize(stream);
@@ -1001,6 +1191,8 @@ void ExxGpuRing::release(void)
     if(d_outer) gpuFree(d_outer);
     if(d_aloc) gpuFree(d_aloc);
     d_aloc = nullptr;
+    for(int k = 0; k < 2; k++)
+        d_travf[k] = d_ainf[k] = nullptr;   // owned by the ring pool
     if(d_slab) gpuFree(d_slab);
     if(d_rank_of) gpuFree(d_rank_of);
     if(d_rinfo) gpuFree(d_rinfo);
