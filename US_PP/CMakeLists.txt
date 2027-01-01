@@ -14,6 +14,9 @@ InitLocalizedOrbital.cpp
 InitWeightOne.cpp
 InitDelocalizedObject.cpp
 InitSemilocalBessel.cpp
+InitGaussianECP.cpp
+GaussianECP.cpp
+SolvePseudoAtom.cpp
 #PackFine2Rhogrid.cpp
 FindFftwPhaseLocalpp.cpp
 Radius2grid.cpp

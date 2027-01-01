@@ -6,6 +6,7 @@
 #include <vector>
 #include "Atomic.h"
 #include "const.h"
+#include "GaussianECP.h"
 
 #include <boost/functional/hash.hpp>
 #include <unordered_map>
@@ -37,6 +38,8 @@ public:
     void InitSpinOrbit (void);
     void InitPseudo (Lattice &L, rmg::grid *G, bool write_flag);
     void InitSemilocalBessel (void);
+    void InitGaussianECP (Lattice &L);
+    void InitGaussianECP_g (void);
     void InitWeights(bool localize)
     {
         if(localize)
@@ -92,6 +95,11 @@ public:
 
     /** semi-local pp flag */
     int is_semi_local;
+
+    /** Gaussian semilocal ecp (e.g. ccECP) that is evaluated in closed form */
+    bool is_gaussian_ecp = false;
+    GaussianECP ecp;
+    std::vector<EcpChannel> ecp_channels;
 
     /** is included in ldaU projections */
     bool is_ldaU;

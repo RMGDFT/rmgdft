@@ -81,6 +81,28 @@ static void WarnFewUnoccupied(int given, int rule, int rec, const char *source)
         rmg::printlog("WARNING: random_unoccupied_start is off.\n");
 }
 
+// When occupations are given explicitly the charge of the system follows from them and system_charge
+// is not otherwise used. Warn if the two are not consistent since that is usually a mistake, such as
+// keeping the occupations after switching to pseudopotentials with a different valence.
+static void WarnOccupationCharge(void)
+{
+    static bool done = false;          // init_states runs for every k-point
+    if(done || pct.imgpe != 0) return;
+    done = true;
+    double occ_charge = ct.ionic_charge - ct.nel;
+    if(std::abs(occ_charge - ct.system_charge) < 0.01) return;
+
+    char buf[1024];
+    snprintf(buf, sizeof(buf),
+             "WARNING: the specified occupations contain %.2f electrons and the pseudopotentials have a total valence "
+             "of %.2f so the system has a charge of %+.2f, but system_charge is %+.2f. The occupations are being used. "
+             "If this is intended set system_charge=\"%.2f\" to remove this warning. Otherwise correct the occupations, "
+             "which should contain %.2f electrons.\n",
+             ct.nel, ct.ionic_charge, occ_charge, ct.system_charge, occ_charge, ct.ionic_charge - ct.system_charge);
+    rmg::printlog("%s", buf);
+    printf("%s", buf);
+}
+
 template void Kpoint<double>::init_states(void);
 template void Kpoint<std::complex <double> >::init_states(void);
 template int Kpoint<double>::get_nstates(void);
@@ -249,6 +271,7 @@ template <class KpointType> void Kpoint<KpointType>::init_states(void)
         int total_occ_states = std::round(ct.nel / divisor);
         int given_unocc = num_states_spf[0] - total_occ_states;
         ct.background_charge = ct.nel - ct.ionic_charge;
+        WarnOccupationCharge();
         WarnFewUnoccupied(given_unocc, std::max(10, int(ct.nel * 0.5 * 0.2)), P.rec_unoccupied,
                           "the occupation string (states_count_and_occupation)");
 

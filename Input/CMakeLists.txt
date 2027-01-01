@@ -20,6 +20,7 @@ LoadPseudo.cpp
 LoadUpfPseudo.cpp
 LoadAllElectronPseudo.cpp
 LoadXmlPseudo.cpp
+LoadGaussianECP.cpp
 ReadPseudo.cpp
 ReadTFAtoms.cpp
 WriteInputOptions.cpp

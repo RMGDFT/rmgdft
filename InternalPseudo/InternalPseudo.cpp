@@ -109,6 +109,12 @@ std::string GetInternalPseudo(const char *symbol)
    if(ct.internal_pseudo_type == NORM_CONSERVING_STANDARD)
        return GetInternalPseudo_ncpp_standard(symbol);
 
+   if(ct.internal_pseudo_type == INTERNAL_CCECP)
+       return GetInternalPseudo_ccecp(symbol, false);
+
+   if(ct.internal_pseudo_type == INTERNAL_CCECP_SOFT)
+       return GetInternalPseudo_ccecp(symbol, true);
+
    return std::string("");
 }
 

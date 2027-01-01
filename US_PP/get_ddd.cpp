@@ -158,7 +158,11 @@ void get_ddd (double * veff, double *vxc, bool ddd0_flag)
                 for(int is1 = 0; is1 <2; is1++)
                     for(int is2 = 0; is2 <2; is2++)
                     {
-                        iptr->dnmI_so[ih *nh + jh + (is1*2+is2) * nh * nh] = DnmTransform(ih,jh,is1,is2,Ia,*sp);
+                        // Ia is zero for norm conserving species so avoid the nh^4 transform
+                        if(sp->is_norm_conserving)
+                            iptr->dnmI_so[ih *nh + jh + (is1*2+is2) * nh * nh] = 0.0;
+                        else
+                            iptr->dnmI_so[ih *nh + jh + (is1*2+is2) * nh * nh] = DnmTransform(ih,jh,is1,is2,Ia,*sp);
                     }
 
                 if(ddd0_flag)

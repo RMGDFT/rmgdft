@@ -1,0 +1,26 @@
+test_energy="-21.71119103"
+description="CO with ccECPs evaluated in closed form"
+wavefunction_grid="72 72 72"
+occupations_type = "Fixed"
+unoccupied_states_per_kpoint="2"
+bravais_lattice_type="Cubic Primitive"
+a_length="10.0"
+b_length="10.0"
+c_length="10.0"
+start_mode="LCAO Start"
+calculation_mode="Quench Electrons"
+kohn_sham_solver="davidson"
+charge_mixing_type = "Broyden"
+max_scf_steps="40"
+energy_convergence_criterion = "1.0e-12"
+rms_convergence_criterion = "1.0e-10"
+renormalize_forces="false"
+atomic_coordinate_type="Absolute"
+pseudopotential="
+C C.ccECP.nwchem
+O O.ccECP.nwchem
+"
+atoms = "
+C   3.9316601  5.0  5.0 1
+O  6.0683399  5.0  5.0  1
+"

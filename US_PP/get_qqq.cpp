@@ -120,6 +120,10 @@ void get_qqq ()
 
         for(int idx = 0; idx < nh*nh*4; idx++) iptr->qqq_so[idx] = 0.0;
 
+        // qqq and therefore qqq_so are zero for norm conserving species. The transform scales as
+        // nh^4 so skipping it matters for species with a large number of projectors.
+        if(sp->is_norm_conserving) continue;
+
         if(sp->is_spinorb)
         {
             for(int ih =0; ih < nh; ih++)

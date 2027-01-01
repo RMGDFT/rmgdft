@@ -246,7 +246,7 @@ void WriteHeader (void)
     }
     if (fabs(ct.background_charge) > 1e-6)
     {
-	if(pct.imgpe==0) fprintf(ct.logfile, "    System charge:            %6.2f\n", ct.background_charge);
+	if(pct.imgpe==0) fprintf(ct.logfile, "    System charge:            %6.2f\n", -ct.background_charge);
     }
     else
     {

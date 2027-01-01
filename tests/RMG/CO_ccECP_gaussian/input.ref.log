@@ -1,0 +1,674 @@
+RMG initialization ... 1 image(s) total, 1 per node. 2 MPI processes/image. Thread level 2.
+C ecp: l = 0  10 projectors
+Warning: localized projectors selected but their diameter exceeds cell size. Switching to delocalized.
+O ecp: l = 0  8 projectors
+
+ EXTERNAL ELECTRIC FIELD INITIALIZATION 
+ ====================================== 
+
+ Electric Field: (  0.00000000,   0.00000000,   0.00000000) Ha/bohr
+
+Disabling use_block_diag as it's only available for scalapack or elpa drivers.
+
+
+                     * * * * * * * * * *
+                     *    R   M   G    *
+                     * * * * * * * * * *
+
+     -- A Real Space Multigrid Electronic structure code --
+     --      More information at www.rmgdft.org          --
+
+Code Revision:     8.0.0-develop-12d9058
+Build Date:        Jan  1 2027  09:41:49
+Start time:        Fri Jan  1 10:47:09 2027
+
+NOTICE: RMG internal pseudopotentials have switched to
+ONCVP from Ultrasoft. You can revert to Ultrasoft by
+adding the input tag internal_pseudo_type="ultrasoft" to
+your input files.
+
+
+Files
+   Control input file:        input
+   Data output file:          Waves/wave.out
+
+Run Setup
+    Calculation type:         Quench electrons - Fixed ions SCF calculation
+    Description:              CO with ccECPs evaluated in closed form
+    Orbital Initialization:   LCAO (8 LCAO and 0 random orbitals)
+    Exchange Correlation:     pbe
+    Spin Polarization:        OFF
+    System charge:            Neutral
+
+Processor Topology
+   Total PEs:                 2
+   X direction:               2
+   Y direction:               1
+   Z direction:               1
+   MG Threads/PE:             1
+   OMP Threads/PE:            1
+
+Grid Points  (Linear Anisotropy: 1.000)
+    X:  Total: 72   Per PE: 36   Spacing:0.139 a0  
+    Y:  Total: 72   Per PE: 72   Spacing:0.139 a0  
+    Z:  Total: 72   Per PE: 72   Spacing:0.139 a0  
+
+    Equivalent energy cutoffs (psi,rho):   511.640   2046.561 Ry
+
+    Charge density grid:         2 times finer
+
+Coordinate planes
+  Planar Anisotropy: 1.000
+  A0-A1 density:    51.840
+  A0-A2 density:    51.840
+  A1-A2 density:    51.840
+
+
+Lattice (Cell) Setup
+    Type:                       Cubic_primitive
+    Volume (a0^3):               1000.00
+    Boundary conditions:        Periodic
+
+    X Basis Vector:      10.000       0.000       0.000 a0
+    Y Basis Vector:       0.000      10.000       0.000 a0
+    Z Basis Vector:       0.000       0.000      10.000 a0
+    X Reci Vector:       0.100       0.000       0.000 a0
+    Y Reci Vector:       0.000       0.100       0.000 a0
+    Z Reci Vector:       0.000       0.000       0.100 a0
+
+K-points
+    Gamma Point Only (real orbitals)
+
+Atoms and States
+    Number of ions:                          2
+    Number of species:                       2
+    Number of states:                        7
+
+Run Parameters
+    SCF Convergence criterion (potential):   1.00e-10
+    SCF Convergence criterion (energy):      1.00e-12
+    Max SCF steps:                           40
+
+SCF Cycle Settings
+    Charge density mixing:                   Broyden  (Order:10 Scale:0.50)
+    Hartree Solver:                          PFFT
+    Interpolation type:                      FFT
+
+Adaptive Interpolation
+    On: cmix                                 1.255463936
+
+Finite Difference parameters
+    Kohn Sham FD Order:                      8   
+    Force Gradient Order:                    8   
+    Adaptive Finite Differencing:            On
+    Adaptive CFAC:                           0.447989698
+
+Subspace Diagonalization Options
+    Frequency:                               every 1 SCF step(s)
+    Driver:                                  Lapack
+    Initial diagonalization:                 ON
+    Folded spectrum:                         OFF
+
+Filtering Cutoff  Parameters
+    Wavefunction grid (cparm):               0.800
+    Charge density grid (rhocparm):          1.000
+    Filter factor:                           1.000
+
+Multigrid (MG) Parameters
+    Psi MG levels:                           3
+    Psi global step:                         0.660 
+    Psi pre:                                 2
+    Psi post:                                2
+
+Davidson Parameters
+    Davidson multiplier:                     4
+    Davidson max step:                       8
+    Davidson unocc tol factor:               1000.000
+
+Blas Libraries
+    CPU support with openblas-parallel.
+
+
+Atomic Species Information
+(PP = Pseudopotential, US = Ultrasoft, NC = Norm Conserving)
+-------------------------------------------------------------------------
+|Index|Symbol| Mass|Valence| PP |  Comp  |Local| Local|Nlocal|    PP    |
+|     |      |     |       |Type|Gaussian|  l  |Radius|Radius|Functional|
+-------------------------------------------------------------------------
+|    1|     C| 12.0|   4.00|  NC|    0.50|    1|  8.44|  7.00|       PBE|
+|    2|     O| 15.0|   6.00|  NC|    0.50|    1|  8.44|  7.00|       PBE|
+-------------------------------------------------------------------------
+
+Pseudopotential generation information:
+   C pseudopotential file: C.ccECP.nwchem
+      Generation info     : Closed form evaluation of C.ccECP.nwchem
+      Author info         : 
+   O pseudopotential file: O.ccECP.nwchem
+      Generation info     : Closed form evaluation of O.ccECP.nwchem
+      Author info         : 
+
+
+Host Memory  (Mbytes):   Min        Max       Total
+    wave functions         41.81      41.81      83.62
+    beta-functions         29.86      29.86      59.72
+
+
+
+Initial Ionic Positions And Displacements (Bohr)
+Species      X           Y           Z           dX          dY          dZ
+  C        3.9317      5.0000      5.0000      0.0000      0.0000      0.0000
+  O        6.0683      5.0000      5.0000      0.0000      0.0000      0.0000
+
+
+Initial Ionic Positions And Displacements (Angstrom)
+Species      X           Y           Z           dX          dY          dZ
+  C        2.0805      2.6459      2.6459      0.0000      0.0000      0.0000
+  O        3.2112      2.6459      2.6459      0.0000      0.0000      0.0000
+
+Diagonalization using lapack for step=0  count=1
+
+
+
+KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
+
+[kpt   0  -1   0]   -29.8870 [2.000]   -14.5236 [2.000]   -12.0224 [2.000]   -12.0224 [2.000]    -8.9587 [2.000]
+[kpt   0  -1   1]    -1.9033 [0.000]    -1.9033 [0.000]    17.2454 [0.000]
+
+
+spinup:  valence band maximum = -8.958750 eV, conduction band minumm = -1.903341 eV
+spinup:  Band gap = 7.055409 eV
+WriteRestart: Restart file Waves/wave.out_init opened...
+WriteData: total size of each of the 2 files = 12.7 Mb
+WriteData: writing took 0.3 seconds, writing speed 46.773 Mbps 
+WriteRestart: writing took 0.3 seconds 
+Davidson converged in 5 steps
+
+FERMI ENERGY =     -9.49762947 eV
+@@ EIGENVALUE SUM     =       -5.957515 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -14.539181 Ha
+@@ VXC                =       -6.385940 Ha
+@@ EXC                =       -4.921617 Ha
+@@ TOTAL ENERGY       =      -21.741285 Ha
+@@ estimated error    =   ****************
+Charge density mixing: Broyden
+WriteRestart: Restart file Waves/wave.out opened...
+WriteData: total size of each of the 2 files = 12.5 Mb
+WriteData: writing took 0.3 seconds, writing speed 46.482 Mbps 
+WriteRestart: writing took 0.3 seconds 
+
+
+KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
+
+[kpt   0   0   0]   -31.1600 [2.000]   -15.1807 [2.000]   -12.6089 [2.000]   -12.6089 [2.000]    -9.4976 [2.000]
+[kpt   0   0   1]    -2.0198 [0.000]    -2.0198 [0.000]
+
+
+spinup:  valence band maximum = -9.497629 eV, conduction band minumm = -2.019809 eV
+spinup:  Band gap = 7.477821 eV
+
+Total charge in supercell =      10.00000000
+
+ Vdd took 0.005922 seconds
+
+
+VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
+
+      Ion  Species      Charge
+       1      C           0.097
+       2      O          -0.097
+ quench: [md:   0/100  scf:   0/40  step time:   2.76  scf time:     3.37 secs  RMS[dV]: ******** ]
+
+
+average potential <V> = 3.07e-04
+Davidson converged in 3 steps
+
+FERMI ENERGY =     -8.63193409 eV
+@@ EIGENVALUE SUM     =       -5.207527 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.311198 Ha
+@@ VXC                =       -6.577688 Ha
+@@ EXC                =       -5.069099 Ha
+@@ TOTAL ENERGY       =      -21.719047 Ha
+@@ estimated error    =        8.99e-02 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   1/40  step time:   2.48  scf time:     5.85 secs  RMS[dV]: 2.14e-02 ]
+
+
+average potential <V> = 1.46e-04
+Davidson converged in 2 steps
+
+FERMI ENERGY =     -8.16421655 eV
+@@ EIGENVALUE SUM     =       -5.316868 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.189911 Ha
+@@ VXC                =       -6.554440 Ha
+@@ EXC                =       -5.051194 Ha
+@@ TOTAL ENERGY       =      -21.712444 Ha
+@@ estimated error    =        3.55e-02 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   2/40  step time:   2.42  scf time:     8.26 secs  RMS[dV]: 1.76e-02 ]
+
+
+average potential <V> = 6.59e-05
+Davidson converged in 1 steps
+
+FERMI ENERGY =     -8.11234768 eV
+@@ EIGENVALUE SUM     =       -5.226603 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.284563 Ha
+@@ VXC                =       -6.578988 Ha
+@@ EXC                =       -5.070084 Ha
+@@ TOTAL ENERGY       =      -21.711174 Ha
+@@ estimated error    =        5.82e-03 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   3/40  step time:   2.31  scf time:    10.58 secs  RMS[dV]: 7.64e-03 ]
+
+
+average potential <V> = 2.42e-05
+Davidson converged in 3 steps
+
+FERMI ENERGY =     -8.12025072 eV
+@@ EIGENVALUE SUM     =       -5.217234 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.294694 Ha
+@@ VXC                =       -6.582212 Ha
+@@ EXC                =       -5.072576 Ha
+@@ TOTAL ENERGY       =      -21.711204 Ha
+@@ estimated error    =        2.75e-04 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   4/40  step time:   2.50  scf time:    13.08 secs  RMS[dV]: 2.27e-03 ]
+
+
+average potential <V> = 6.95e-06
+Davidson converged in 2 steps
+
+FERMI ENERGY =     -8.15359577 eV
+@@ EIGENVALUE SUM     =       -5.235164 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.275595 Ha
+@@ VXC                =       -6.577229 Ha
+@@ EXC                =       -5.068749 Ha
+@@ TOTAL ENERGY       =      -21.711190 Ha
+@@ estimated error    =        5.25e-05 Ha
+Charge density mixing: Broyden
+WriteRestart: Restart file Waves/wave.out opened...
+WriteData: total size of each of the 2 files = 11.2 Mb
+WriteData: writing took 0.3 seconds, writing speed 40.806 Mbps 
+WriteRestart: writing took 0.3 seconds 
+
+
+KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
+
+[kpt   0   5   0]   -28.4855 [2.000]   -13.0634 [2.000]   -10.7627 [2.000]   -10.7627 [2.000]    -8.1536 [2.000]
+[kpt   0   5   1]    -0.7745 [0.000]    -0.7745 [0.000]
+
+
+spinup:  valence band maximum = -8.153596 eV, conduction band minumm = -0.774461 eV
+spinup:  Band gap = 7.379135 eV
+
+Total charge in supercell =      10.00000000
+ quench: [md:   0/100  scf:   5/40  step time:   2.46  scf time:    15.80 secs  RMS[dV]: 8.82e-04 ]
+
+
+average potential <V> = 1.86e-06
+Davidson converged in 3 steps
+
+FERMI ENERGY =     -8.14687304 eV
+@@ EIGENVALUE SUM     =       -5.231994 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.278961 Ha
+@@ VXC                =       -6.578141 Ha
+@@ EXC                =       -5.069466 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        1.86e-06 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   6/40  step time:   2.73  scf time:    18.54 secs  RMS[dV]: 4.07e-04 ]
+
+
+average potential <V> = 1.14e-06
+Davidson converged in 2 steps
+
+FERMI ENERGY =     -8.15118962 eV
+@@ EIGENVALUE SUM     =       -5.233937 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276884 Ha
+@@ VXC                =       -6.577568 Ha
+@@ EXC                =       -5.069026 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        8.02e-07 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   7/40  step time:   2.58  scf time:    21.12 secs  RMS[dV]: 1.45e-04 ]
+
+
+average potential <V> = 2.86e-07
+Davidson converged in 5 steps
+
+FERMI ENERGY =     -8.15271807 eV
+@@ EIGENVALUE SUM     =       -5.234473 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276313 Ha
+@@ VXC                =       -6.577421 Ha
+@@ EXC                =       -5.068914 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        2.73e-08 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   8/40  step time:   2.88  scf time:    24.01 secs  RMS[dV]: 5.79e-05 ]
+
+
+average potential <V> = 1.98e-07
+Davidson converged in 2 steps
+
+FERMI ENERGY =     -8.15159718 eV
+@@ EIGENVALUE SUM     =       -5.234028 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276789 Ha
+@@ VXC                =       -6.577550 Ha
+@@ EXC                =       -5.069013 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        3.86e-08 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:   9/40  step time:   2.65  scf time:    26.65 secs  RMS[dV]: 2.74e-05 ]
+
+
+average potential <V> = 1.29e-07
+Davidson converged in 3 steps
+
+FERMI ENERGY =     -8.15093193 eV
+@@ EIGENVALUE SUM     =       -5.233812 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.277021 Ha
+@@ VXC                =       -6.577619 Ha
+@@ EXC                =       -5.069066 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        3.39e-09 Ha
+Charge density mixing: Broyden
+WriteRestart: Restart file Waves/wave.out opened...
+WriteData: total size of each of the 2 files = 10.8 Mb
+WriteData: writing took 0.3 seconds, writing speed 39.742 Mbps 
+WriteRestart: writing took 0.3 seconds 
+
+
+KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
+
+[kpt   0  10   0]   -28.4799 [2.000]   -13.0616 [2.000]   -10.7586 [2.000]   -10.7586 [2.000]    -8.1509 [2.000]
+[kpt   0  10   1]    -0.7727 [0.000]    -0.7727 [0.000]
+
+
+spinup:  valence band maximum = -8.150932 eV, conduction band minumm = -0.772679 eV
+spinup:  Band gap = 7.378253 eV
+
+Total charge in supercell =      10.00000000
+
+ Vdd took 0.007479 seconds
+
+
+VORONOI DEFORMATION DENSITY PARTIAL CHARGES 
+
+      Ion  Species      Charge
+       1      C           0.055
+       2      O          -0.055
+ quench: [md:   0/100  scf:  10/40  step time:   2.69  scf time:    29.63 secs  RMS[dV]: 2.99e-05 ]
+
+
+average potential <V> = 5.01e-08
+Davidson converged in 3 steps
+
+FERMI ENERGY =     -8.15123319 eV
+@@ EIGENVALUE SUM     =       -5.233914 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276912 Ha
+@@ VXC                =       -6.577588 Ha
+@@ EXC                =       -5.069042 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        1.20e-09 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:  11/40  step time:   2.76  scf time:    32.39 secs  RMS[dV]: 9.94e-06 ]
+
+
+average potential <V> = 2.82e-09
+Davidson converged in 4 steps
+
+FERMI ENERGY =     -8.15122175 eV
+@@ EIGENVALUE SUM     =       -5.233909 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276917 Ha
+@@ VXC                =       -6.577590 Ha
+@@ EXC                =       -5.069043 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        4.94e-12 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:  12/40  step time:   2.87  scf time:    35.26 secs  RMS[dV]: 6.90e-07 ]
+
+
+average potential <V> = 1.55e-09
+Davidson converged in 1 steps
+
+FERMI ENERGY =     -8.15121856 eV
+@@ EIGENVALUE SUM     =       -5.233908 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276918 Ha
+@@ VXC                =       -6.577590 Ha
+@@ EXC                =       -5.069044 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        9.83e-13 Ha
+
+Diagonalization using lapack for step=13  count=2
+
+@@ EIGENVALUE SUM     =       -5.233908 Ha
+@@ ION_ION            =       -2.708911 Ha
+@@ ELECTROSTATIC      =      -15.276918 Ha
+@@ VXC                =       -6.577590 Ha
+@@ EXC                =       -5.069044 Ha
+@@ TOTAL ENERGY       =      -21.711191 Ha
+@@ estimated error    =        2.25e-13 Ha
+Charge density mixing: Broyden
+ quench: [md:   0/100  scf:  13/40  step time:   3.79  scf time:    39.05 secs  RMS[dV]: 8.83e-07 ]
+
+
+
+ Convergence criterion reached: Energy variation (2.25e-13) is lower than threshold (1.00e-12)
+
+potential convergence has been achieved. stopping ...
+
+[   0  14   14       47 ] common_prototypes1.h: 
+final total energy from eig sum =     -21.71119103 Ha
+
+
+KOHN SHAM EIGENVALUES [eV] AT K-POINT [  0]:       0.000000      0.000000      0.000000
+
+[kpt   0  14   0]   -28.4802 [2.000]   -13.0619 [2.000]   -10.7588 [2.000]   -10.7588 [2.000]    -8.1512 [2.000]
+[kpt   0  14   1]    -0.7730 [0.000]    -0.7730 [0.000]
+
+
+spinup:  valence band maximum = -8.151219 eV, conduction band minumm = -0.772992 eV
+spinup:  Band gap = 7.378226 eV
+
+Total charge in supercell =      10.00000000
+
+
+
+  IONIC POSITIONS [a0] AND FORCES [Ha/a0]
+  Charge analysis using: Voronoi Deformation Density
+
+@ION  Ion  Species       X           Y           Z       Charge  Mag       FX          FY         FZ      Movable
+@ION    1     C      3.9316601   5.0000000   5.0000000    0.055  0.000  -0.0016816  -0.0000000   0.0000000  1 1 1
+@ION    2     O      6.0683399   5.0000000   5.0000000   -0.055  0.000   0.0004372   0.0000000   0.0000000  1 1 1
+
+ mean FX      =   0.00105943 Ha/a0
+ mean FY      =   0.00000001 Ha/a0
+ mean FZ      =   0.00000001 Ha/a0
+
+ max FX       =   0.00168164 Ha/a0   (ion 1)
+ max FY       =   0.00000002 Ha/a0   (ion 2)
+ max FZ       =   0.00000002 Ha/a0   (ion 2)
+ max F[x,y,z] =   0.00168164 Ha/a0
+ max |F|      =   0.00168164 Ha/a0   (ion 1)
+
+ sum FX       =  -0.00124442 Ha/a0
+ sum FY       =   0.00000002 Ha/a0
+ sum FZ       =   0.00000002 Ha/a0
+ Average      =   0.00041482 Ha/a0
+ sqrt < F^2 > =   0.00070935 Ha/a0
+
+ volume and energy per atom =        74.09235569       -295.39578350 eV
+WriteRestart: Restart file Waves/wave.out opened...
+WriteData: total size of each of the 2 files = 10.8 Mb
+WriteData: writing took 0.2 seconds, writing speed 62.780 Mbps 
+WriteRestart: writing took 0.2 seconds 
+WriteRestart: Restart file Waves/wave.out opened...
+WriteData: total size of each of the 2 files = 10.8 Mb
+WriteData: writing took 0.2 seconds, writing speed 63.459 Mbps 
+WriteRestart: writing took 0.2 seconds 
+
+
+--------TIMING INFORMATION FOR Processor owned the most atoms----------------
+                                        Total time               Per SCF/step
+
+1-TOTAL                                            47.96                3.43
+-----------------------------------------------------------------------------
+  1-TOTAL: Init                                     7.47                0.53
+  1-TOTAL: run                                     40.50                2.89
+  ---------------------------------------------------------------------------
+    1-TOTAL: run: Force                             0.71                0.05
+    1-TOTAL: run: Scf steps                        37.89                2.71
+
+2-Force                                             0.71                0.05
+-----------------------------------------------------------------------------
+  2-Force: core correction                          0.00                0.00
+  2-Force: corrections                              0.00                0.00
+  2-Force: ion-ion                                  0.00                0.00
+  2-Force: local                                    0.63                0.05
+  2-Force: non-local                                0.07                0.00
+  2-Force: non-local-betaxpsi                       0.03                0.00
+  2-Force: non-local-get gamma                      0.00                0.00
+  2-Force: non-local-nlforce_par_Q                  0.02                0.00
+  2-Force: non-local-nlforce_par_gamma              0.00                0.00
+  2-Force: non-local-nlforce_par_omega              0.00                0.00
+  2-Force: non-local-partial gamma                  0.00                0.00
+  2-Force: non-local-veff grad                      0.02                0.00
+
+2-Init                                              7.47                0.53
+-----------------------------------------------------------------------------
+  2-Init: KpointClass                               0.58                0.04
+  2-Init: LcaoGetPsi                                0.06                0.00
+  2-Init: LcaoGetRho                                0.17                0.01
+  2-Init: ReinitIonicPotentials                     0.69                0.05
+  2-Init: betaxpsi                                  0.01                0.00
+  2-Init: exchange/correlation                      0.80                0.06
+  2-Init: hartree                                   0.34                0.02
+  2-Init: normalization                             0.00                0.00
+  2-Init: radial potentials                         0.72                0.05
+  2-Init: subdiag                                   0.05                0.00
+  2-Init: weights                                   0.15                0.01
+
+2-Scf steps                                        37.89                2.71
+-----------------------------------------------------------------------------
+  2-Scf steps: Davidson                             4.96                0.35
+  2-Scf steps: GetNewRho                            1.12                0.08
+  2-Scf steps: Hartree                              7.23                0.52
+  2-Scf steps: MixRho                               6.91                0.49
+  2-Scf steps: exchange/correlation                12.53                0.90
+
+3-ReinitIonicPotentials                             0.69                0.05
+-----------------------------------------------------------------------------
+  3-ReinitIonicPotentials: GetNlop                  0.01                0.00
+  3-ReinitIonicPotentials: GetWeight                0.11                0.01
+  3-ReinitIonicPotentials: get_QI                   0.00                0.00
+  3-ReinitIonicPotentials: get_qqq                  0.00                0.00
+  3-ReinitIonicPotentials: init_nuc                 0.56                0.04
+
+4-Diagonalization                                   0.11                0.01
+-----------------------------------------------------------------------------
+  4-Diagonalization: Eigensolver                    0.00                0.00
+  4-Diagonalization: Hpsi                           0.08                0.01
+  4-Diagonalization: Update orbitals                0.02                0.00
+  4-Diagonalization: dsygvx/zhegvx/folded           0.00                0.00
+  4-Diagonalization: lapack                         0.00                0.00
+  4-Diagonalization: matrix setup/reduce            0.01                0.00
+
+5-Functional                                       13.18                0.94
+-----------------------------------------------------------------------------
+  5-Functional: 1ocal                               1.99                0.14
+  5-Functional: FFT filter                          3.94                0.28
+  5-Functional: grad                                7.21                0.51
+  ---------------------------------------------------------------------------
+    5-Functional: grad: apply gradient              1.48                0.11
+    5-Functional: grad: gcx                         5.12                0.37
+  5-Functional: nonlocal                            0.00                0.00
+
+6-Davidson                                          4.96                0.35
+-----------------------------------------------------------------------------
+  6-Davidson: Betaxpsi                              0.58                0.04
+  6-Davidson: apply hamiltonian                     1.31                0.09
+  6-Davidson: diagonalization                       0.01                0.00
+  6-Davidson: generate residuals                    0.40                0.03
+  6-Davidson: matrix setup/reduce                   0.57                0.04
+  6-Davidson: normalization                         0.15                0.01
+  6-Davidson: orthogonalization                     0.37                0.03
+  6-Davidson: precondition                          1.36                0.10
+  6-Davidson: refresh h_psi and s_psi               0.02                0.00
+  6-Davidson: reset hr,sr,vr                        0.00                0.00
+  6-Davidson: rotate orbitals                       0.19                0.01
+
+AppNls                                              0.63                0.04
+-----------------------------------------------------------------------------
+  AppNls: data_rearrange                            0.00                0.00
+  ---------------------------------------------------------------------------
+    AppNls: data_rearrange: alloc/zeros             0.00                0.00
+    AppNls: data_rearrange: dnm                     0.00                0.00
+    AppNls: data_rearrange: sint                    0.00                0.00
+  AppNls: nv                                        0.53                0.04
+  AppNls: nv_work                                   0.00                0.00
+
+App_gradient                                        1.21                0.09
+
+Init                                                6.89                0.49
+
+Init Voronoi                                        0.33                0.02
+-----------------------------------------------------------------------------
+  MgridOrtho:                                       0.37                0.03
+  MgridOrtho: 1st stage                             0.37                0.03
+  MgridOrtho: 1st stage allreduce                   0.01                0.00
+  MgridOrtho: 1st stage gemm                        0.19                0.01
+  MgridOrtho: 1st stage update                      0.17                0.01
+
+Mix rho                                             6.91                0.49
+-----------------------------------------------------------------------------
+  Mix rho: Broyden                                  6.81                0.49
+
+Orbital                                             0.06                0.00
+-----------------------------------------------------------------------------
+  Orbital: phase and set                            0.06                0.00
+  Orbital: proj cal                                 0.06                0.00
+
+Prolong tradeimages                                 0.06                0.00
+-----------------------------------------------------------------------------
+  VhDriver: filter                                  0.00                0.00
+
+VhPfft                                              7.13                0.51
+-----------------------------------------------------------------------------
+  VhPfft: fft                                       6.67                0.48
+
+Weight                                              0.09                0.01
+-----------------------------------------------------------------------------
+  fft3d: 1d ffts                                    6.16                0.44
+  fft3d: remap                                     12.20                0.87
+  ---------------------------------------------------------------------------
+    fft3d: remap: pack                              3.98                0.28
+    fft3d: remap: unpack                            6.48                0.46
+    fft3d: remap: wait                              1.72                0.12
+
+radial beta                                         0.29                0.02
+
+rmg_reduce                                          0.12                0.01
+
+
+------------------------- TIMING INFORMATION FOR THREADS  -------------------
+
+                                           Min            Max            Avg
+Prolong tradeimages                0.08           0.08           0.08
+-----------------------------------------------------------------------------
+
+rmg_reduce                         0.01           0.01           0.01
+-----------------------------------------------------------------------------

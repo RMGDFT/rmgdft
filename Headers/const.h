@@ -260,6 +260,7 @@
 // Pseudopotential file formats
 #define UPF_FORMAT  0
 #define QMC_FORMAT  1
+#define ECP_FORMAT  2
 
 // Atomic grid types
 #define LOG_GRID 0
@@ -299,6 +300,8 @@
 #define NORM_CONSERVING_ACCURACY  2
 #define NORM_CONSERVING_STANDARD  3
 #define ALL_ELECTRON 4
+#define INTERNAL_CCECP 5
+#define INTERNAL_CCECP_SOFT 6
 #define NORM_CONSERVING_DEFAULT 10
 
 #define KPOINT_LATT_UNIT 0

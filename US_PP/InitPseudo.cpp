@@ -46,8 +46,10 @@ void SPECIES::InitPseudo (Lattice &L, rmg::grid *G, bool write_flag)
 
     RmgTimer *RT0 = new RmgTimer("2-Init: radial potentials");
 
+    // Projectors for these are generated here so this must come before InitSpinOrbit
+    if(this->is_gaussian_ecp) InitGaussianECP(L);
     if(ct.noncoll) InitSpinOrbit();
-    if(ct.semilocal_pp && ct.use_bessel_projectors) InitSemilocalBessel();
+    if(ct.semilocal_pp && ct.use_bessel_projectors && !this->is_gaussian_ecp) InitSemilocalBessel();
 
     char newname[MAX_PATH];
     FILE *psp = NULL;
@@ -66,7 +68,14 @@ void SPECIES::InitPseudo (Lattice &L, rmg::grid *G, bool write_flag)
     // Might need to adjust this depending on filtering changes. Also assumes that all beta have roughly the same range
     if(this->nbeta)
     {
-        this->nlradius = ct.projector_expansion_factor * 4.5 * GetRange(&this->beta[0][0], this->r, this->rab, this->rg_points, 0.999999999);
+        double beta_range = GetRange(&this->beta[0][0], this->r, this->rab, this->rg_points, 0.999999999);
+        if(this->is_gaussian_ecp)
+        {
+            // The range can vary a lot between angular momentum channels
+            for(int ip = 1;ip < this->nbeta;ip++)
+                beta_range = std::max(beta_range, GetRange(&this->beta[ip][0], this->r, this->rab, this->rg_points, 0.999999999));
+        }
+        this->nlradius = ct.projector_expansion_factor * 4.5 * beta_range;
         this->nlradius = std::max(this->nlradius, ct.min_nlradius);
         this->nlradius = std::min(this->nlradius, ct.max_nlradius);
     }
@@ -318,6 +327,9 @@ void SPECIES::InitPseudo (Lattice &L, rmg::grid *G, bool write_flag)
         }
 
     }                       /* end for ip */
+
+    // Replace the numerical transforms with the closed forms
+    if(this->is_gaussian_ecp) InitGaussianECP_g();
 
     if (pct.gridpe == 0 && write_flag) fclose (psp);
 

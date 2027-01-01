@@ -5,6 +5,7 @@
 #include <vector>
 #include <string>
 #include <sstream>
+#include <filesystem>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <boost/algorithm/string.hpp>
@@ -45,11 +46,27 @@ void LoadPseudo(SPECIES *sp)
     
     if((sp->pseudo_filename == std::string("./@Internal")) || (sp->pseudo_filename.length() == 0)) {
 #if INTERNAL_PP
+        if(ct.internal_pseudo_type == INTERNAL_CCECP || ct.internal_pseudo_type == INTERNAL_CCECP_SOFT)
+        {
+            sp->ftype = ECP_FORMAT;
+            LoadGaussianECP(sp);
+            return;
+        }
         LoadUpfPseudo(sp);
 #else
         throw RmgFatalException() << "This version of RMG was not built with internal pseudopotential support. You need to "
                                   << "specify a pseudopotential for " << sp->atomic_symbol << " in the input file.\n";
 #endif
+        return;
+    }
+
+    // Gaussian semilocal potentials (ccECP) in NWChem format
+    std::string ecp_extension = std::filesystem::path(sp->pseudo_filename).extension().string();
+    boost::to_upper(ecp_extension);
+    if(ecp_extension == ".NWCHEM" || ecp_extension == ".ECP")
+    {
+        sp->ftype = ECP_FORMAT;
+        LoadGaussianECP(sp);
         return;
     }
 

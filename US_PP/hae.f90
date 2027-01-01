@@ -21,7 +21,7 @@ use iso_c_binding
 IMPLICIT NONE
 PRIVATE
 SAVE
-PUBLIC :: aeo, aii, sratom, lschfb, tfapot
+PUBLIC :: aeo, aii, sratom, lschfb, tfapot, vout
 
 CONTAINS
 
@@ -305,7 +305,7 @@ CONTAINS
 ! term to add to eigenvalue sum
 
  subroutine vout(mode,rho,rhoc,vo,vxc,zion,eeel,eexc, &
-&                rr,mmax,iexc)
+&                rr,mmax,iexc) bind(c, name="hamann_vout")
 
 !mode  1=> add rhoc to rho, 0 => don't
 !rho  total charge density or valence/pseudovalence charge density

@@ -129,6 +129,7 @@ void LdaplusUxpsi (Kpoint<KpointType> *kptr, int, int, KpointType *);
 template <typename DataType>
 double ApplyAOperator (Lattice *L, TradeImages *T, DataType *a, DataType *b, int dimx, int dimy, int dimz, double gridhx, double gridhy, double gridhz, int order);
 void LoadPseudo(SPECIES *sp);
+void LoadGaussianECP(SPECIES *sp);
 void LoadUpfPseudo(SPECIES *sp);
 void LoadXmlPseudo(SPECIES *sp);
 void LoadAllElectronPseudo(SPECIES *sp);

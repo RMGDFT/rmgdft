@@ -757,6 +757,9 @@ public:
     /** Number of semilocal projectors */
     int semilocal_projectors;
 
+    /** Tolerance (Ha) used to select the number of projectors for gaussian ecps */
+    double ecp_projector_tolerance;
+
     /** The maximum l quantum number for any species */
     int max_l;
 
