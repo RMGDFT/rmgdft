@@ -224,6 +224,7 @@ template <class T> Exxbase<T>::Exxbase (
         T *psi_in, int mode_in) : G(G_in), G_h(G_h_in), L(L_in), wavefile(wavefile_in), nstates(nstates_in), init_occ(occ_in), psi(psi_in), mode(mode_in)
 {
 vxrms.resize(nstates_in);
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     RmgTimer RT0("5-Functional: Exx init");
     for(int st=0;st < nstates;st++) occ.push_back(init_occ[st]);
     // Until SetOccupations is called every k-point uses the occupations passed in.
@@ -1390,6 +1391,7 @@ template <> bool Exxbase<double>::VexxGammaRing(double *vexx, bool use_float_fft
 // and writes the result into vfile.
 template <> void Exxbase<double>::Vexx(double *vexx, bool use_float_fft)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     // Slot vectors of the previous operator for the current orbitals (prev_vexx, mixing, vexx_RMS).
     AceExpand(vexx);
     RmgTimer RT0("5-Functional: Exx potential");
@@ -1645,6 +1647,7 @@ template void Exxbase<double>::AceBuild(double *);
 template void Exxbase<std::complex<double>>::AceBuild(std::complex<double> *);
 template <class T> void Exxbase<T>::AceBuild(T *vexx)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     if(ct.exx_ace_active) return;
     RmgTimer RT0("5-Functional: Exx ACE");
     const bool is_cmplx = (typeid(T) == typeid(std::complex<double>));
@@ -1729,6 +1732,7 @@ template void Exxbase<double>::AceExpand(double *);
 template void Exxbase<std::complex<double>>::AceExpand(std::complex<double> *);
 template <class T> void Exxbase<T>::AceExpand(T *vexx)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     if(!ct.exx_ace_active) return;
     RmgTimer RT0("5-Functional: Exx ACE");
     const bool is_cmplx = (typeid(T) == typeid(std::complex<double>));
@@ -1757,6 +1761,7 @@ template <class T> void Exxbase<T>::AceExpand(T *vexx)
 
 template <> double Exxbase<double>::Exxenergy(double *vexx)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     AceExpand(vexx);
     double energy = 0.0;
     for(int st=0;st < nstates;st++)
@@ -1774,6 +1779,7 @@ template <> double Exxbase<double>::Exxenergy(double *vexx)
 
 template <> double Exxbase<std::complex<double>>::Exxenergy(std::complex<double> *vexx)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     AceExpand(vexx);
     double energy = 0.0;
     for(int ik = 0; ik < ct.num_kpts_pe; ik++)
@@ -2033,6 +2039,7 @@ template <> void Exxbase<double>::Vexx_integrals_block(FILE *fp,  int ij_start, 
 // and writes the result into vfile.
 template <> void Exxbase<double>::Vexx_integrals(std::string &vfile)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
 
     double scale = 1.0 / (double)pwave->global_basis;
 
@@ -2264,6 +2271,7 @@ template <> void Exxbase<double>::Vexx_integrals(std::string &vfile)
 
 template <> void Exxbase<std::complex<double>>::Vexx_integrals(std::string &hdf_filename)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     double tol = 1.0e-5;
     int my_rank = G.get_rank();
     if(!ct.ExxIntChol){
@@ -2814,6 +2822,7 @@ template void Exxbase<double>::ReadWfsFromSingleFile();
 template void Exxbase<std::complex<double>>::ReadWfsFromSingleFile();
 template <class T> void Exxbase<T>::ReadWfsFromSingleFile()
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     // Write the domain distributed wavefunction array and map it to psi_s
     MPI_Datatype wftype = MPI_DOUBLE;
     if(typeid(T) == typeid(std::complex<double>)) wftype = MPI_DOUBLE_COMPLEX;
@@ -2879,6 +2888,7 @@ template void Exxbase<double>::WriteWfsToSingleFile();
 template void Exxbase<std::complex<double>>::WriteWfsToSingleFile();
 template <class T> void Exxbase<T>::WriteWfsToSingleFile()
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     // Write the domain distributed wavefunction array and map it to psi_s
     MPI_Datatype wftype = MPI_DOUBLE;
     if(typeid(T) == typeid(std::complex<double>)) wftype = MPI_DOUBLE_COMPLEX;
@@ -2965,6 +2975,7 @@ template <class T> void Exxbase<T>::WriteWfsToSingleFile()
 
 template <> void Exxbase<std::complex<double>>::Vexx(std::complex<double> *vexx, bool use_float_fft)
 {
+    RmgTimer RTF("5-Functional");   // exchange counts in the Functional total
     // Slot vectors of the previous operator for the current orbitals (prev_vexx, mixing, vexx_RMS).
     AceExpand(vexx);
     RmgTimer RT0("5-Functional: Exx potential");

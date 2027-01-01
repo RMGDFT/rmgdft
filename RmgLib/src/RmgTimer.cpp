@@ -40,6 +40,12 @@
 #include <ratio>
 #include <chrono>
 #include "RmgTimer.h"
+#include <string_view>
+#include <unordered_map>
+
+// Number of running timers of each name on this thread (see RmgTimer::nested). Timer names are
+// string literals or other strings that outlive the timer, so a string_view key is safe.
+static thread_local std::unordered_map<std::string_view, int> running_timers;
 
 
 std::chrono::high_resolution_clock::time_point start_time;
@@ -55,10 +61,21 @@ RmgTimer::RmgTimer(const char *what)
     if(!RmgTimer::enabled) return;
     start_time = std::chrono::high_resolution_clock::now();
     sname = what;
+    if(what)
+    {
+        nested = (running_timers[std::string_view(what)]++ > 0);
+        tracked = true;
+    }
 }
 
 RmgTimer::~RmgTimer(void) 
 {
+    if(tracked)
+    {
+        auto it = running_timers.find(std::string_view(sname));
+        if(it != running_timers.end() && --(it->second) == 0) running_timers.erase(it);
+    }
+    if(nested) return;
     if(!RmgTimer::enabled) return;
     if(!sname) return;  // Bit of a hack for the temporary C interfaces
     end_time = std::chrono::high_resolution_clock::now();

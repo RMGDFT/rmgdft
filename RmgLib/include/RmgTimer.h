@@ -48,7 +48,12 @@ class RmgTimer {
 private:
     std::chrono::high_resolution_clock::time_point start_time;
     std::chrono::high_resolution_clock::time_point end_time;
-    const char *sname;
+    const char *sname = nullptr;
+    // A timer started while another timer of the same name is running on the same thread does not
+    // record: its time is already inside the outer one. This lets a top level timer such as
+    // "5-Functional" be started in every routine that belongs to it, however they call each other.
+    bool nested = false;
+    bool tracked = false;
 
 public:
     RmgTimer(const char *what);
