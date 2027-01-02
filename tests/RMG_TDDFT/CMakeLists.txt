@@ -1,6 +1,7 @@
 set(tests "Si-8atom-gamma-double-tiledMM")
 list(APPEND tests "Si-8atom-2x2x2-double-tiledMM")
 list(APPEND tests "benzene")
+list(APPEND tests "Si-8atom-gamma-crank-nicolson")
 
 SET(RMG_EXE "${CMAKE_BINARY_DIR}/${rmg}")
 foreach(test ${tests})

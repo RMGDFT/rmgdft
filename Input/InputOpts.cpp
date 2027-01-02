@@ -27,6 +27,11 @@
         {"EH pair", EH_PAIR}
         };
 
+ std::unordered_map<std::string, int> tddft_propagator = {
+        {"magnus", TDDFT_MAGNUS},
+        {"crank-nicolson", TDDFT_CRANK_NICOLSON}
+        };
+
  std::unordered_map<std::string, int> atomic_orbital_type = {
         {"localized", LOCALIZED},
         {"delocalized", DELOCALIZED}};

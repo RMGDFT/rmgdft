@@ -1,0 +1,40 @@
+description="./cifs/Si.cif"  
+wavefunction_grid="24 24 24"  
+potential_grid_refinement="2"  
+start_mode          ="LCAO Start"
+calculation_mode="TDDFT"
+omp_threads_per_node = "1"
+rmg_threads_per_node = "1"
+kohn_sham_solver    ="davidson"
+subdiag_driver = "scalapack"
+max_scf_steps = "100"
+tddft_mode = "vector potential"
+unoccupied_states_per_kpoint = "8"
+electric_field_tddft = "0.001 0 0 "
+tddft_time_step = "0.20000000"
+use_symmetry = "1"
+time_reversal = "true"
+internal_pseudo_type = "sg15"
+kpoint_mesh="1  1  1  "  
+kpoint_is_shift="0 0 0" 
+bravais_lattice_type="Cubic Primitive"
+crds_units = "Bohr"  
+lattice_units = "Bohr"  
+a_length="     10.18"  
+b_length="     10.18"  
+c_length="     10.18"  
+atomic_coordinate_type="Cell Relative"
+atoms = "
+Si   0.0   0.0   0.0   1 1  1  0.0  90.0 00.0    
+Si   0.5   0.5   0.0   1 1  1  0.0  90.0 00.0    
+Si   0.0   0.5   0.5   1 1  1  0.0  90.0 00.0    
+Si   0.5   0.0   0.5   1 1  1  0.0  90.0 00.0    
+Si   0.25   0.25   0.25   1 1  1  0.0  90.0 00.0    
+Si   0.75   0.75   0.25   1 1  1  0.0  90.0 00.0    
+Si   0.25   0.75   0.75   1 1  1  0.0  90.0 00.0    
+Si   0.75   0.25   0.75   1 1  1  0.0  90.0 00.0    
+"
+tddft_propagator = "crank-nicolson"
+energy_convergence_criterion = "1e-14"
+rms_convergence_criterion = "1e-11"
+tddft_steps = "20"

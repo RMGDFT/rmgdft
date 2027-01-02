@@ -7,6 +7,7 @@
 
 extern std::unordered_map<std::string, int> bravais_lattice_type;
 extern std::unordered_map<std::string, int> tddft_mode;
+extern std::unordered_map<std::string, int> tddft_propagator;
 extern std::unordered_map<std::string, int> atomic_orbital_type;
 extern std::unordered_map<std::string, int> internal_pseudo_type;
 extern std::unordered_map<std::string, int> energy_output_units;

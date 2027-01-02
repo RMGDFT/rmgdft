@@ -232,6 +232,14 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
                      "(an electron-hole pair excitation, see tddft_ehpair). ",
                      "tddft_mode must be 'electric field', 'point charge', 'vector potential' or 'EH pair'. Terminating. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
+    If.RegisterInputKey("tddft_propagator", NULL, &lc.tddft_propagator, "magnus",
+                     CHECK_AND_TERMINATE, OPTIONAL, tddft_propagator,
+                     "Time propagation method for TDDFT. magnus propagates the density matrix in the basis of the "
+                     "ground state orbitals. crank-nicolson propagates the occupied orbitals directly on the "
+                     "wavefunction grid, so the result does not depend on the number of unoccupied states. It always "
+                     "uses complex orbitals, also at the gamma point. ",
+                     "tddft_propagator must be 'magnus' or 'crank-nicolson'. Terminating. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
+
     If.RegisterInputKey("restart_tddft", &lc.restart_tddft, false, 
                         "restart TDDFT", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
     If.RegisterInputKey("tddft_gpu", &lc.tddft_gpu, true, 
@@ -718,6 +726,11 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
             "Laser pulse parameters omega (eV), t0 and tau (atomic units) for tddft_laser_pulse: "
             "E(t) = E_0 cos(omega t) exp[-(t-t0)^2/tau^2], with E_0 from electric_field_tddft. ",
             "tddft_laser_pulse_para needs three values: omega, t0 and tau. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
+
+    If.RegisterInputKey("tddft_cn_tolerance", &lc.tddft_cn_tolerance, 1.0e-14, 1.0e-4, 1.0e-10,
+            CHECK_AND_FIX, OPTIONAL,
+            "Relative residual at which the linear solver of the crank-nicolson TDDFT propagator stops. ",
+            "tddft_cn_tolerance must be between 1.0e-14 and 1.0e-4. Resetting to the default value of 1.0e-10. ", TDDFT_OPTIONS|EXPERIMENTAL_OPTION);
 
     If.RegisterInputKey("tddft_time_step", &lc.tddft_time_step, 0.0, DBL_MAX, 0.2, 
             CHECK_AND_TERMINATE, OPTIONAL,

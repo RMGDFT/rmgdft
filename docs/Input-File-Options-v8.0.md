@@ -2103,6 +2103,17 @@
     <b>Default:</b>      "true"
     <b>Description:</b>  Flag indicating whether or not to renormalize forces. 
 
+    <b>Key name:</b>     tddft_cn_tolerance
+    <b>Required:</b>     no
+    <b>Key type:</b>     double
+    <b>Expert:</b>       No
+    <b>Experimental:</b> Yes
+    <b>Min value:</b>    1.000000e-14
+    <b>Max value:</b>    1.000000e-04
+    <b>Default:</b>      1.000000e-10
+    <b>Description:</b>  Relative residual at which the linear solver of the 
+                  crank-nicolson TDDFT propagator stops. 
+
     <b>Key name:</b>     tddft_time_step
     <b>Required:</b>     no
     <b>Key type:</b>     double
@@ -2549,6 +2560,20 @@
     <b>Experimental:</b> Yes
     <b>Default:</b>      "false"
     <b>Description:</b>  tddft predictor 
+
+    <b>Key name:</b>     tddft_propagator
+    <b>Required:</b>     no
+    <b>Key type:</b>     string
+    <b>Expert:</b>       No
+    <b>Experimental:</b> Yes
+    <b>Default:</b>      "magnus"
+    <b>Allowed:</b>      "crank-nicolson" "magnus" 
+    <b>Description:</b>  Time propagation method for TDDFT. magnus propagates the density 
+                  matrix in the basis of the ground state orbitals. crank-nicolson 
+                  propagates the occupied orbitals directly on the wavefunction 
+                  grid, so the result does not depend on the number of unoccupied 
+                  states. It always uses complex orbitals, also at the gamma 
+                  point. 
 
     <b>Key name:</b>     tddft_qgau
     <b>Required:</b>     no

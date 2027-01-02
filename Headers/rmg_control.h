@@ -143,6 +143,9 @@ public:
     bool tddft_energy = 0;
     bool tddft_predictor = 0;
     int tddft_mode;
+    int tddft_propagator;
+    // Relative residual for the linear systems of the Crank-Nicolson propagator
+    double tddft_cn_tolerance;
     bool tddft_laser_pulse;
     double tddft_laser_pulse_para[3];
     //  tddft_laser_pulse_para[0]: omega

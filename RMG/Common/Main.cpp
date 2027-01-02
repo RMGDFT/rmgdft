@@ -45,6 +45,7 @@
 #include "RmgThread.h"
 #include "rmgthreads.h"
 #include "rmg_tddft.h"
+#include "rmg_tddft_orbital.h"
 #include "../Interfaces/WriteEshdf.h"
 
 
@@ -476,7 +477,19 @@ template <typename OrbitalType> void run (
                 Relax<OrbitalType> (0, vxc, vh, vnuc, rho, rhocore, rhoc, Kptr);
             }
             ct.cube_rho = false;
-            if(ct.tddft_mode == VECTOR_POT)
+            if(ct.tddft_propagator == TDDFT_CRANK_NICOLSON)
+            {
+                if constexpr (std::is_same_v<OrbitalType, std::complex<double>>)
+                {
+                    rmg::tddft_orbital tddftobj(vxc, vh, vnuc, rho, rhocore, rhoc, Kptr);
+                    tddftobj.run();
+                }
+                else
+                {
+                    rmg::error("The crank-nicolson TDDFT propagator needs complex orbitals.");
+                }
+            }
+            else if(ct.tddft_mode == VECTOR_POT)
             {
                 rmg::tddft<OrbitalType, std::complex<double>> tddftobj(vxc, vh, vnuc, rho, rhocore, rhoc, Kptr);
                 tddftobj.tddft_md(); 

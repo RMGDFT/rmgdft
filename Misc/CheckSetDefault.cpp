@@ -170,7 +170,15 @@ void CheckSetDefault(void)
         ct.is_use_symmetry = 1;
         if(ct.is_gamma) ct.is_use_symmetry = 0;
     }
-    if(!ct.is_gamma && ct.is_use_symmetry == 0 && pct.worldrank == 0)
+    if((ct.forceflag == TDDFT_CVE) && (ct.tddft_propagator != TDDFT_MAGNUS))
+        rmg::error("calculation_mode = \"TDDFT CVE\" needs tddft_propagator = \"magnus\".");
+    if((ct.forceflag == TDDFT) && (ct.rmg_branch != RMG_BASE) && (ct.tddft_propagator != TDDFT_MAGNUS))
+        rmg::error("TDDFT with localized orbitals needs tddft_propagator = \"magnus\".");
+    // Propagated orbitals are complex, also at gamma. This comes after the default for the symmetry is set
+    // because a gamma point run should not use symmetry just because its orbitals are complex.
+    bool complex_gamma = ct.is_gamma && (ct.forceflag == TDDFT) && (ct.tddft_propagator == TDDFT_CRANK_NICOLSON);
+    if(complex_gamma) ct.is_gamma = false;
+    if(!ct.is_gamma && !complex_gamma && ct.is_use_symmetry == 0 && pct.worldrank == 0)
     {
         printf("\n **********************************************************************");
         printf("\n WARNING: You turned off the symmetry for non-gamma point calculation ");

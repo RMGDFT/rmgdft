@@ -132,6 +132,7 @@ void ReadKpoints(char *cfile, CONTROL& lc, std::unordered_map<std::string, Input
 
     lc.is_gamma = true;
     if(lc.noncoll) lc.is_gamma = false;
+    if(lc.forceflag == TDDFT && lc.tddft_propagator == TDDFT_CRANK_NICOLSON) lc.is_gamma = false;
     if(ct.kpoint_units == KPOINT_LATT_UNIT)
     {
 

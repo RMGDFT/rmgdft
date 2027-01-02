@@ -270,6 +270,10 @@
 #define POINT_CHARGE 1
 #define VECTOR_POT 2
 #define EH_PAIR 3
+
+/* TDDFT propagators */
+#define TDDFT_MAGNUS 0
+#define TDDFT_CRANK_NICOLSON 1
 #define LASER_PAUSE 4
 // Projector types
 #define LOCALIZED 0
