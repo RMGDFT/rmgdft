@@ -32,6 +32,9 @@
 
 static const double pi = 3.14159265358979323846;
 
+// Kinetic energy (Ha) above which the accuracy required of the projectors is reduced
+static const double ecp_t0 = 5.0;
+
 // Dawson integral from Rybicki's method with a series for small x
 static double dawson(double x)
 {
@@ -175,8 +178,9 @@ void EcpChannel::Build(double gmax, double tol)
         }
         node[i] = 0.5 * gmax * (y + 1.0);
         double wt = gmax / ((1.0 - y*y)*dp*dp);
-        // Scaling by (1+T)^(-1/2) weights the error by kinetic energy
-        s[i] = std::sqrt(2.0 * wt / pi) * node[i] / std::sqrt(1.0 + 0.5*node[i]*node[i]);
+        // Wavefunctions have very little weight at G-vectors close to the cutoff so there is no need
+        // for the projectors to be accurate there. The error is weighted to take this into account.
+        s[i] = std::sqrt(2.0 * wt / pi) * node[i] * std::pow(1.0 + 0.5*node[i]*node[i]/ecp_t0, -1.5);
     }
     for(int i = 0;i < nq;i++)
         for(int k = 0;k < nq;k++) M[i*(size_t)nq + k] = s[i] * s[k] * EcpKernel(terms, l, node[i], node[k]);

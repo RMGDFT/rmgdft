@@ -1342,12 +1342,12 @@ void ReadCommon(char *cfile, CONTROL& lc, PE_CONTROL& pelc, std::unordered_map<s
     If.RegisterInputKey("use_bessel_projectors", &lc.use_bessel_projectors, false,
             "When a semi-local pseudopotential is being used projectors will be generated using Bloechl's procedure with Bessel functions as the basis set if this is true.", PSEUDO_OPTIONS|EXPERIMENTAL_OPTION);
 
-    If.RegisterInputKey("ecp_projector_tolerance", &lc.ecp_projector_tolerance, 1.0e-8, 1.0e-2, 1.0e-5,
+    If.RegisterInputKey("ecp_projector_tolerance", &lc.ecp_projector_tolerance, 1.0e-8, 1.0e-2, 1.0e-4,
             CHECK_AND_FIX, OPTIONAL,
             "Gaussian effective core potentials such as ccECPs (pseudopotential files with a .nwchem or .ecp extension) are "
             "converted to separable form by diagonalizing the exact kernel. This sets the accuracy of the separable "
-            "form in Ha. Smaller values are more accurate but generate more non-local projectors. ",
-            "ecp_projector_tolerance must lie in the range (1.0e-8,1.0e-2). Resetting to the default value of 1.0e-5. ", PSEUDO_OPTIONS);
+            "form in Ha for the low energy components that dominate the wavefunctions. Smaller values are more accurate but generate more non-local projectors. ",
+            "ecp_projector_tolerance must lie in the range (1.0e-8,1.0e-2). Resetting to the default value of 1.0e-4. ", PSEUDO_OPTIONS);
 
     If.RegisterInputKey("write_orbital_overlaps", &lc.write_orbital_overlaps, false,
             "If true the orbital overlap matrix from successive MD steps is written.", OUTPUT_OPTIONS);

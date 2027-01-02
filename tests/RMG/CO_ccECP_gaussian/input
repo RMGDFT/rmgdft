@@ -1,4 +1,4 @@
-test_energy="-21.71119103"
+test_energy="-21.71119687"
 description="CO with ccECPs evaluated in closed form"
 wavefunction_grid="72 72 72"
 occupations_type = "Fixed"

@@ -34,7 +34,8 @@ double EcpKernel(const EcpTerms &t, int l, double G, double K, int dl = 0);
 //     dV = sum_n D[n] |beta_n Ylm><beta_n Ylm|
 //
 // The projectors are obtained by diagonalizing the exact kernel for |G| < gmax so that
-// |<psi| dV - dV_separable |psi>| <= tol * <psi| 1 + T |psi>  for any psi with that cutoff.
+// |<psi| dV - dV_separable |psi>| <= tol * <psi| (1 + T/T0)^3 |psi>  for any psi with that cutoff
+// where T is the kinetic energy and T0 is 5 Ha. Components close to the cutoff are not important.
 class EcpChannel
 {
 public:
